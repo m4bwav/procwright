@@ -118,6 +118,32 @@ class TestGrids(unittest.TestCase):
         golden = hashlib.sha256(json.dumps(pcg.rhythm(7, bars=4), sort_keys=True).encode()).hexdigest()[:16]
         self.assertEqual(golden, "4fa6103f5aad78ac")
 
+    def test_quest_grammar_rules(self):
+        for d in (0, 1, 3, 6):
+            for sd in range(1, 121):
+                q = pcg.quest(sd, d)
+                st = pcg.quest_stats(q)
+                self.assertEqual(st["non_atomic"], 0)
+                self.assertTrue(st["completable"], (sd, d))
+                self.assertTrue(st["within_bound"], (sd, d))
+        for m in pcg.QUEST_STRATEGIES:
+            self.assertEqual(pcg.quest(3, 2, m)["motivation"], m)
+        for rules in pcg.QUEST_RULES.values():  # base rule closes every branch
+            self.assertTrue(all(a in pcg.QUEST_ATOMIC for a in rules[0]))
+        bad = {"motivation": "x", "strategy": "x", "depth_bound": 1,
+               "tree": [{"action": "give", "target": "t"}, {"action": "report", "target": "t"}]}
+        self.assertEqual(pcg.quest_stats(bad)["blocked"], 2)
+        self.assertGreater(max(pcg.quest_stats(pcg.quest(s, 6))["actions"] for s in range(1, 60)), 20)
+        self.assertEqual(pcg.quest(5), pcg.quest(5))
+        golden = hashlib.sha256(json.dumps(pcg.quest(7, 4), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "93d966429948e758")
+        for extra in (["--motivation", "nope"], ["--depth", "9"]):
+            r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "quest"] + extra,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, extra)
+            self.assertIn("quest:", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
     def test_rhythm_bad_args_are_clean_errors(self):
         for extra in (["--scale", "nope"], ["--voices", "kick:9"], ["--low", "60", "--high", "61"]):
             r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "rhythm", "--steps", "8"] + extra,

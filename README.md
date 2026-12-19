@@ -31,6 +31,7 @@ python skills/procwright/scripts/pcg.py grammar skills/procwright/examples/tale.
 python skills/procwright/scripts/pcg.py markov skills/procwright/examples/names.txt -n 10
 python skills/procwright/scripts/pcg.py loot table.json --mode bag -n 20   # weighted drops; --mode prd bounds droughts
 python skills/procwright/scripts/pcg.py rhythm --seed 3 --scale dorian --bars 4   # Euclidean drums + Markov melody note list
+python skills/procwright/scripts/pcg.py quest --seed 4 --depth 4   # Doran-Parberry quest tree, every leaf an atomic action
 python skills/procwright/scripts/pcg.py affix skills/procwright/examples/affixes.json -n 10   # rarity tiers, affix groups, value budget
 python skills/procwright/scripts/pcg.py noise --kind simplex --seed a --out simplex.png
 python skills/procwright/scripts/pcg.py chunks --kind worley --size 16 --count 4

@@ -1,0 +1,1 @@
+Build a quest generator for my RPG like Doran and Parberry: NPC motivations turn into action trees with subquests, recursion capped at some depth. Check every quest ends in real actions and can actually be finished.
