@@ -38,3 +38,8 @@ Procedural lessons for [SKILL.md](SKILL.md), carried in from the owner's generat
 - Trigger: mapwright word seeds ruling 2026-11-14.
 - Rule: derive seeds with blake2b of normalised text, never `hash()`.
 - Evidence: `hash()` on str differs per process unless PYTHONHASHSEED is set; `pcg.py determinism` runs with two different values.
+
+### L-007 · 2026-12-19 · `decide-on-printed-value`
+- Trigger: galaxy 0.29.0, `galaxy --range 20` reported 587 rule breaks.
+- Rule: when a stats pass re-checks a rule from the emitted output, round first and decide (kind, flag) on the rounded value; rounding after the decision makes the re-check disagree at small magnitudes.
+- Evidence: orbits rounded to 3 decimals for M dwarfs; switched to 4 significant figures decided on the printed value, rule_breaks 0 over 20 seeds.
