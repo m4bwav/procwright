@@ -1,0 +1,1 @@
+My minesweeper clone keeps dealing boards where the player has to guess a 50/50 near the end. How do I generate boards that are always solvable by pure logic from the first click, and check that over a batch of seeds?

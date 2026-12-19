@@ -153,8 +153,33 @@ def render_populate(out):
     cv.save(out)
 
 
+DIGITS = {"1": "010110010010111", "2": "111001111100111", "3": "111001111001111", "4": "101101111001001",
+          "5": "111100111001111", "6": "111100111101111", "7": "111001001001001", "8": "111101111101111"}
+MINE_INK = [None, BLUE, GREEN, RED, (0x20, 0x20, 0x80), (0x80, 0x20, 0x20), (0x20, 0x80, 0x80), INK, GREY]
+
+
+def render_minesweeper(out):
+    """Expert no-guess board (30x16, 99 mines): mines red, numbers in 3x5 digits, first click green."""
+    b = pcg.minesweeper(3, 30, 16, 99)
+    rows, s = pcg.mine_text(b).splitlines(), 16
+    cv = Canvas(30 * s, 16 * s)
+    cx, cy = b["click"]
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            cv.box(x * s, y * s, s, (0xc8, 0xc0, 0xac))
+            cv.box(x * s + 1, y * s + 1, s - 2, GREEN if (x, y) == (cx, cy) else PAPER)
+            if ch == "*":
+                cv.box(x * s + 4, y * s + 4, s - 8, RED)
+            elif ch in DIGITS:
+                for i, bit in enumerate(DIGITS[ch]):
+                    if bit == "1":
+                        cv.box(x * s + 4 + (i % 3) * 3, y * s + 1 + (i // 3) * 3, 3, MINE_INK[int(ch)])
+    cv.save(out)
+
+
 RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, "path": render_path,
-           "dmap": render_dmap, "populate": render_populate}
+           "dmap": render_dmap, "populate": render_populate,
+           "minesweeper": render_minesweeper}
 
 
 def main():

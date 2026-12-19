@@ -43,6 +43,7 @@ python skills/procwright/scripts/pcg.py autotile --gen cave --seed 3 --png tiles
 python skills/procwright/scripts/pcg.py streets --seed 1 --segments 800 --out city.png   # planar city road graph; blocks from faces
 python skills/procwright/scripts/pcg.py streets --seed 1 --lots --out town.png     # a floorplan building on every street lot, doors on the street
 python skills/procwright/scripts/pcg.py galaxy --seed 1 --stars 4000 --arms 3 --out galaxy.png   # spiral arms; --system ID for one star's planets
+python skills/procwright/scripts/pcg.py minesweeper --seed 3 --width 30 --height 16 --mines 99   # no-guess boards: a logic-only solver clears them from the first click
 python skills/procwright/scripts/pcg.py affix skills/procwright/examples/affixes.json -n 10   # rarity tiers, affix groups, value budget
 python skills/procwright/scripts/pcg.py noise --kind simplex --seed a --out simplex.png
 python skills/procwright/scripts/pcg.py chunks --kind worley --size 16 --count 4

@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.66.0"
+VERSION = "0.67.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -9970,6 +9970,205 @@ def crossword_text(puz):
     return out
 
 
+# --- minesweeper: boards a logic solver clears from the first click without a guess
+
+def mine_nbrs(w, h):
+    return [[yy * w + xx for yy in range(y - 1, y + 2) for xx in range(x - 1, x + 2)
+             if (xx, yy) != (x, y) and 0 <= xx < w and 0 <= yy < h] for y in range(h) for x in range(w)]
+
+
+def mine_solve(w, h, mines, click, nb=None):
+    """Play the board from `click` with logic only: zeros flood open; a number whose unknown neighbours equal
+    its missing mines flags them, a satisfied number opens the rest; the subset rule between two numbers
+    (B's unknowns contain A's: the difference holds B-A mines); and the global mine count at the end.
+    Returns {cleared, opened, flags, passes, subset, global, frontier}; frontier = unknown cells next to
+    an opened number when stuck. Never opens a mine: every rule is sound."""
+    nb = nb or mine_nbrs(w, h)
+    mine = set(mines)
+    cnt = [sum(1 for d in nb[c] if d in mine) for c in range(w * h)]
+    opened, flags = set(), set()
+
+    def open_(c):
+        todo = [c]
+        while todo:
+            c = todo.pop()
+            if c in opened:
+                continue
+            if c in mine:
+                raise AssertionError("solver opened a mine")
+            opened.add(c)
+            if cnt[c] == 0:
+                todo.extend(d for d in nb[c] if d not in opened)
+
+    res = {"cleared": False, "opened": opened, "flags": flags, "passes": 0, "subset": 0, "global": 0, "frontier": []}
+    if click in mine:
+        return res
+    open_(click)
+    safe_total = w * h - len(mine)
+    while len(opened) < safe_total:
+        res["passes"] += 1
+        cons = {}
+        for c in sorted(opened):
+            unk = frozenset(d for d in nb[c] if d not in opened and d not in flags)
+            if unk:
+                cons[unk] = cnt[c] - sum(1 for d in nb[c] if d in flags)
+        progress = False
+        for unk, need in cons.items():
+            if need == len(unk):
+                flags |= unk; progress = True
+            elif need == 0:
+                for d in sorted(unk):
+                    open_(d)
+                progress = True
+        if not progress:
+            by = {}
+            for unk in cons:
+                for d in unk:
+                    by.setdefault(d, []).append(unk)
+            for a_ in sorted(cons, key=sorted):
+                for b_ in {b for d in a_ for b in by[d]}:
+                    if a_ < b_:
+                        diff, dn = b_ - a_, cons[b_] - cons[a_]
+                        if dn == 0:
+                            for d in sorted(diff):
+                                open_(d)
+                            progress = True
+                        elif dn == len(diff):
+                            flags |= diff; progress = True
+                    if progress:
+                        break
+                if progress:
+                    break
+            res["subset"] += progress
+        if not progress:
+            unknown = [c for c in range(w * h) if c not in opened and c not in flags]
+            rem = len(mine) - len(flags)
+            if rem == 0:
+                for d in unknown:
+                    open_(d)
+                progress = True
+            elif rem == len(unknown):
+                flags.update(unknown); progress = True
+            res["global"] += progress
+        if not progress:
+            res["frontier"] = sorted({d for c in opened if cnt[c] for d in nb[c] if d not in opened and d not in flags})
+            return res
+    res["cleared"] = True
+    return res
+
+
+def mine_3bv(w, h, mines, nb=None):
+    """Board 3BV: openings (connected zero areas, with their rim) plus numbers outside any opening, i.e. the
+    fewest clicks that clear the board."""
+    nb = nb or mine_nbrs(w, h)
+    mine = set(mines)
+    cnt = [sum(1 for d in nb[c] if d in mine) for c in range(w * h)]
+    seen, n = set(), 0
+    for c in range(w * h):
+        if c in mine or cnt[c] or c in seen:
+            continue
+        n += 1
+        todo = [c]
+        while todo:
+            e = todo.pop()
+            if e in seen:
+                continue
+            seen.add(e)
+            if cnt[e] == 0:
+                todo.extend(nb[e])
+    return n + sum(1 for c in range(w * h) if c not in mine and c not in seen)
+
+
+def minesweeper(seed, w=16, h=16, mines=40, click=None, tries=40, repairs=300):
+    """Random mines outside the click's 3x3 -> play with logic only -> while stuck, move one unflagged mine on
+    the stuck frontier to an unknown cell away from what is opened (the click zone stays clear), replay.
+    First board the solver clears wins; None when no try converges."""
+    nb = mine_nbrs(w, h)
+    cx, cy = click if click else (w // 2, h // 2)
+    ci = cy * w + cx
+    zone = {ci} | set(nb[ci])
+    cells = [c for c in range(w * h) if c not in zone]
+    if mines > len(cells):
+        raise ValueError("too many mines for the board")
+    rng = Rng(seed, "minesweeper")
+    for t in range(tries):
+        pool = list(cells)
+        for i in range(len(pool) - 1, 0, -1):
+            j = rng.below(i + 1); pool[i], pool[j] = pool[j], pool[i]
+        mset = set(pool[:mines])
+        for rep in range(repairs + 1):
+            r = mine_solve(w, h, mset, ci, nb)
+            if r["cleared"]:
+                ms = sorted(mset)
+                return {"seed": str(seed), "width": w, "height": h, "mines": ms, "count": mines, "click": [cx, cy],
+                        "try": t, "repairs": rep, "passes": r["passes"], "subset": r["subset"], "global": r["global"],
+                        "grade": "easy" if not r["subset"] and not r["global"] else "hard" if r["global"] else "medium",
+                        "bbbv": mine_3bv(w, h, ms, nb)}
+            near = set(r["opened"]) | {d for c in r["opened"] for d in nb[c]}
+            src = [c for c in r["frontier"] if c in mset]
+            dst = [c for c in range(w * h) if c not in mset and c not in near and c not in zone]
+            if not src or not dst:
+                break
+            mset.discard(src[rng.below(len(src))])
+            mset.add(dst[rng.below(len(dst))])
+    return None
+
+
+def mine_text(b, numbers=True):
+    w, h, ms = b["width"], b["height"], set(b["mines"])
+    nb = mine_nbrs(w, h)
+    out = []
+    for y in range(h):
+        row = ""
+        for x in range(w):
+            c = y * w + x
+            k = sum(1 for d in nb[c] if d in ms)
+            row += "*" if c in ms else (str(k) if k and numbers else ".")
+        out.append(row)
+    return "\n".join(out)
+
+
+def mine_parse(rows):
+    """Rows of '*' (mine) and anything else (safe)."""
+    h = len(rows)
+    if not h or any(len(r) != len(rows[0]) for r in rows):
+        raise ValueError("need equal-length rows")
+    w = len(rows[0])
+    return w, h, [y * w + x for y in range(h) for x in range(w) if rows[y][x] == "*"]
+
+
+def mine_stats(b):
+    """Re-check: mine count, click zone clear, and a fresh logic-only replay clears the board."""
+    w, h, ms = b["width"], b["height"], b["mines"]
+    cx, cy = b["click"]
+    nb = mine_nbrs(w, h)
+    ci = cy * w + cx
+    br = []
+    if len(set(ms)) != b["count"]:
+        br.append("mine count")
+    if set(ms) & ({ci} | set(nb[ci])):
+        br.append("mine in click zone")
+    if not mine_solve(w, h, ms, ci, nb)["cleared"]:
+        br.append("needs a guess")
+    return {"rule_breaks": br}
+
+
+def mine_range(cnt, w, h, m, tries):
+    made, br, distinct, grades, reps, bv = 0, 0, set(), {}, [], []
+    for sd in range(1, cnt + 1):
+        b = minesweeper(sd, w, h, m, None, tries)
+        if b is None:
+            continue
+        made += 1
+        br += len(mine_stats(b)["rule_breaks"])
+        distinct.add(tuple(b["mines"]))
+        reps.append(b["repairs"]); bv.append(b["bbbv"])
+        grades[b["grade"]] = grades.get(b["grade"], 0) + 1
+    p50 = lambda v: sorted(v)[len(v) // 2] if v else None
+    return {"seeds": cnt, "made": made, "rule_breaks": br, "distinct": len(distinct), "grades": grades,
+            "repairs_p50": p50(reps), "repairs_max": max(reps) if reps else None, "bbbv_p50": p50(bv)}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -10342,6 +10541,19 @@ def main(argv=None):
     s.add_argument("--tries", type=int, default=10)
     s.add_argument("--blank", action="store_true", help="text render without the loop")
     s.add_argument("--solve", help="text file of clue rows (0-3 or .) to count loops of")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
+    s.add_argument("--out")
+
+    s = sub.add_parser("minesweeper", help="minesweeper boards a logic solver clears from the first click without guessing (mines repaired off stuck frontiers)")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=16)
+    s.add_argument("--height", type=int, default=16)
+    s.add_argument("--mines", type=int, default=40)
+    s.add_argument("--click", help="first click x,y (default the centre)")
+    s.add_argument("--tries", type=int, default=40)
+    s.add_argument("--blank", action="store_true", help="text render with mines only, no numbers")
+    s.add_argument("--solve", help="text file of rows ('*' mine, anything else safe) to replay from --click")
     s.add_argument("--json", action="store_true")
     s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
     s.add_argument("--out")
@@ -10809,6 +11021,44 @@ def main(argv=None):
             return 2
         puz["rule_breaks"] = slitherlink_stats(puz)["rule_breaks"]
         text = json.dumps(puz) if a.json else slitherlink_text(puz, a.blank)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                print(text, file=f)
+        print(text)
+    elif a.cmd == "minesweeper":
+        click = None
+        if a.click:
+            try:
+                click = tuple(int(v) for v in a.click.split(","))
+                assert len(click) == 2
+            except (ValueError, AssertionError):
+                p.error("minesweeper: --click wants x,y")
+        if a.solve:
+            try:
+                w, h, ms = mine_parse([r.strip() for r in read_text(a.solve, p, "board file").splitlines() if r.strip()])
+            except ValueError as e:
+                p.error("minesweeper: bad board file: %s" % e)
+            cx, cy = click if click else (w // 2, h // 2)
+            r = mine_solve(w, h, ms, cy * w + cx)
+            print(json.dumps({"no_guess": r["cleared"], "opened": len(r["opened"]), "safe": w * h - len(ms),
+                              "subset": r["subset"], "global": r["global"], "stuck_frontier": r["frontier"],
+                              "bbbv": mine_3bv(w, h, ms)}))
+            return 0 if r["cleared"] else 1
+        if a.width < 4 or a.height < 4:
+            p.error("minesweeper: need --width and --height >= 4")
+        if click and not (0 <= click[0] < a.width and 0 <= click[1] < a.height):
+            p.error("minesweeper: --click outside the board")
+        if not 0 < a.mines <= a.width * a.height - 9:
+            p.error("minesweeper: --mines must be 1..width*height-9")
+        if a.range:
+            res = mine_range(a.range, a.width, a.height, a.mines, a.tries)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        b = minesweeper(a.seed, a.width, a.height, a.mines, click, a.tries)
+        if b is None:
+            print(json.dumps({"error": "no no-guess board in %d tries; lower --mines or raise --tries" % a.tries}))
+            return 2
+        text = json.dumps(dict(b, rows=mine_text(b).splitlines())) if a.json else mine_text(b, not a.blank)
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 print(text, file=f)

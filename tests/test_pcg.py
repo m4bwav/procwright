@@ -1911,3 +1911,54 @@ class TestShip(unittest.TestCase):
         self.assertLess(r["reachable_p50"], 1.0)
         self.assertGreater(r["reachable_min"], 0.2)
         self.assertEqual(r["distinct"], 60)
+
+
+class TestMinesweeper(unittest.TestCase):
+    def test_solver_sound_on_random_boards(self):
+        # every rule is sound: on random layouts the solver may get stuck but never opens a mine (it asserts)
+        rng, stuck = pcg.Rng(5, "t"), 0
+        for _ in range(60):
+            cells = list(range(1, 64))
+            ms = [cells.pop(rng.below(len(cells))) for _ in range(12)]
+            r = pcg.mine_solve(8, 8, ms, 0)
+            self.assertTrue(r["opened"].isdisjoint(ms))
+            self.assertTrue(r["flags"] <= set(ms))
+            stuck += not r["cleared"]
+        self.assertGreater(stuck, 0)
+
+    def test_fifty_fifty_is_stuck(self):
+        # 2x4 strip, one mine in the far corner pair: the numbers cannot tell the two cells apart
+        r = pcg.mine_solve(4, 2, [3], 0)
+        self.assertFalse(r["cleared"])
+        self.assertEqual(r["frontier"], [3, 7])
+
+    def test_3bv(self):
+        self.assertEqual(pcg.mine_3bv(3, 3, [4]), 8)
+        self.assertEqual(pcg.mine_3bv(4, 1, [3]), 1)
+
+    def test_generator_no_guess_and_deterministic(self):
+        for kw in ({}, {"w": 9, "h": 9, "mines": 10}, {"w": 30, "h": 16, "mines": 99}, {"click": (0, 0)}):
+            for seed in (1, 2):
+                b = pcg.minesweeper(seed, **kw)
+                self.assertIsNotNone(b)
+                self.assertEqual(b, pcg.minesweeper(seed, **kw))
+                self.assertEqual(pcg.mine_stats(b)["rule_breaks"], [])
+
+    def test_golden_and_range(self):
+        golden = hashlib.sha256(json.dumps(pcg.minesweeper(7), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "5675948f6bb7202b")
+        r = pcg.mine_range(8, 16, 16, 40, 40)
+        self.assertEqual((r["made"], r["rule_breaks"], r["distinct"]), (8, 0, 8))
+        bad = pcg.minesweeper(1)
+        bad["mines"] = bad["mines"][1:] + [bad["click"][1] * 16 + bad["click"][0]]
+        self.assertIn("mine in click zone", pcg.mine_stats(bad)["rule_breaks"])
+
+    def test_cli_solve(self):
+        import tempfile
+        b = pcg.minesweeper(4)
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write(pcg.mine_text(b, numbers=False))
+        r = subprocess.run([sys.executable, pcg.__file__, "minesweeper", "--solve", f.name], capture_output=True, text=True)
+        os.unlink(f.name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(json.loads(r.stdout)["no_guess"])
