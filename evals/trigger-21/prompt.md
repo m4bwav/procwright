@@ -1,0 +1,1 @@
+I want a puzzle generator for Sokoban-style box pushing levels. Every level it outputs must be provably solvable, and I'd like a difficulty number for each one, like the minimum number of pushes. Show me how it holds up over a batch of seeds.

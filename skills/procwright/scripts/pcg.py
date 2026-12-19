@@ -43,7 +43,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.34.0"
+VERSION = "0.35.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -3016,6 +3016,237 @@ def read_grid(path, parser=None):
         parser.error("cannot read grid file %s: %s" % (path, getattr(e, "strerror", None) or e))
 
 
+# ---------------------------------------------------------------- sokoban
+SOKO_DIRS = ((0, -1, "U"), (0, 1, "D"), (-1, 0, "L"), (1, 0, "R"))
+
+
+def soko_parse(rows):
+    """XSB rows -> (walls set, goals set, boxes frozenset, player). # wall, . goal, $ box, * box on goal, @ player, + player on goal."""
+    walls, goals, boxes, player = set(), set(), set(), None
+    for y, row in enumerate(rows):
+        for x, c in enumerate(row):
+            if c == "#":
+                walls.add((x, y))
+            if c in ".*+":
+                goals.add((x, y))
+            if c in "$*":
+                boxes.add((x, y))
+            if c in "@+":
+                player = (x, y)
+    if player is None:
+        raise ValueError("no player @")
+    if not boxes or len(boxes) != len(goals):
+        raise ValueError("need as many boxes as goals (%d boxes, %d goals)" % (len(boxes), len(goals)))
+    return walls, goals, frozenset(boxes), player
+
+
+def soko_text(w, h, walls, goals, boxes, player):
+    out = []
+    for y in range(h):
+        row = []
+        for x in range(w):
+            p = (x, y)
+            if p in walls:
+                row.append("#")
+            elif p in boxes:
+                row.append("*" if p in goals else "$")
+            elif p == player:
+                row.append("+" if p in goals else "@")
+            else:
+                row.append("." if p in goals else " ")
+        out.append("".join(row).rstrip() or "")
+    return out
+
+
+def soko_reach(walls, boxes, start):
+    seen, stack = {start}, [start]
+    while stack:
+        x, y = stack.pop()
+        for dx, dy, _ in SOKO_DIRS:
+            q = (x + dx, y + dy)
+            if q not in seen and q not in walls and q not in boxes:
+                seen.add(q)
+                stack.append(q)
+    return seen
+
+
+def soko_live(walls, goals, floor):
+    """Cells a box can stand on and still reach a goal: pull every goal backwards (box at c, player at c+d, box goes to c+d)."""
+    live, stack = set(goals), list(goals)
+    while stack:
+        x, y = stack.pop()
+        for dx, dy, _ in SOKO_DIRS:
+            b, p = (x + dx, y + dy), (x + 2 * dx, y + 2 * dy)
+            if b not in live and b in floor and p in floor:
+                live.add(b)
+                stack.append(b)
+    return live
+
+
+def soko_solve(walls, goals, boxes, player, limit=200000):
+    """Push-optimal BFS. Returns (pushes list [(x, y, dir)] or None, states explored, exhausted bool)."""
+    floor = soko_reach(walls, set(), player)
+    live = soko_live(walls, goals, floor)
+    goals = frozenset(goals)
+
+    def key(bx, pl):
+        return bx, min(soko_reach(walls, bx, pl))
+    start = key(frozenset(boxes), player)
+    if start[0] == goals:
+        return [], 1, False
+    prev = {start: None}
+    frontier = [(start, player)]
+    while frontier:
+        nxt = []
+        for st, pl in frontier:
+            bx = st[0]
+            reach = soko_reach(walls, bx, pl)
+            for b in sorted(bx):
+                for dx, dy, dn in SOKO_DIRS:
+                    stand, to = (b[0] - dx, b[1] - dy), (b[0] + dx, b[1] + dy)
+                    if stand not in reach or to in walls or to in bx or to not in live:
+                        continue
+                    nb = (bx - {b}) | {to}
+                    k = key(nb, b)
+                    if k in prev:
+                        continue
+                    prev[k] = (st, (b[0], b[1], dn))
+                    if nb == goals:
+                        path, cur = [], k
+                        while prev[cur] is not None:
+                            cur, mv = prev[cur]
+                            path.append(mv)
+                        return path[::-1], len(prev), False
+                    if len(prev) >= limit:
+                        return None, len(prev), True
+                    nxt.append((k, b))
+        frontier = nxt
+    return None, len(prev), False
+
+
+def soko_replay(walls, goals, boxes, player, pushes):
+    """Independent check: replays pushes, each needing the player to walk to the cell behind the box. Returns error text or None."""
+    bx = set(boxes)
+    for i, (x, y, dn) in enumerate(pushes):
+        dx, dy = {d[2]: d[:2] for d in SOKO_DIRS}[dn]
+        if (x, y) not in bx:
+            return "push %d: no box at %d,%d" % (i, x, y)
+        stand, to = (x - dx, y - dy), (x + dx, y + dy)
+        if stand not in soko_reach(walls, bx, player):
+            return "push %d: player cannot reach %d,%d" % (i, stand[0], stand[1])
+        if to in walls or to in bx:
+            return "push %d: blocked" % i
+        bx.remove((x, y))
+        bx.add(to)
+        player = (x, y)
+    return None if bx == set(goals) else "boxes not all on goals"
+
+
+def soko_room(rng, w, h):
+    walls = {(x, y) for y in range(h) for x in range(w)}
+    for y in range(1, h - 1):
+        for x in range(1, w - 1):
+            if not rng.chance(1, 6):
+                walls.discard((x, y))
+    floor = [(x, y) for y in range(h) for x in range(w) if (x, y) not in walls]
+    if not floor:
+        return walls, set()
+    best = set()
+    seen = set()
+    for c in floor:
+        if c not in seen:
+            reg = soko_reach(walls, set(), c)
+            seen |= reg
+            if len(reg) > len(best):
+                best = reg
+    walls = {(x, y) for y in range(h) for x in range(w)} - best
+    return walls, best
+
+
+def sokoban_one(rng, w, h, boxes, pulls, limit):
+    walls, floor = soko_room(rng, w, h)
+    cells = sorted(floor)
+    if len(cells) < boxes * 3 + 2:
+        return None
+    # goals away from dead corners: need a pull out of the cell
+    pullable = [c for c in cells if any((c[0] + dx, c[1] + dy) in floor and (c[0] + 2 * dx, c[1] + 2 * dy) in floor for dx, dy, _ in SOKO_DIRS)]
+    if len(pullable) < boxes + 1:
+        return None
+    rng.shuffle(pullable)
+    goals = set(pullable[:boxes])
+    bx = set(goals)
+    free = [c for c in cells if c not in bx]
+    player = rng.pick(free)
+    for _ in range(pulls):
+        moves = []
+        for dx, dy, _ in SOKO_DIRS:
+            to = (player[0] + dx, player[1] + dy)
+            if to in floor and to not in bx:
+                behind = (player[0] - dx, player[1] - dy)
+                moves.append((to, behind if behind in bx else None))
+        if not moves:
+            break
+        pulls_only = [m for m in moves if m[1]]
+        to, pulled = rng.pick(pulls_only) if pulls_only and rng.chance(2, 3) else rng.pick(moves)
+        if pulled:
+            bx.remove(pulled)
+            bx.add(player)
+        player = to
+    if bx == goals:
+        return None
+    sol, states, exhausted = soko_solve(walls, goals, bx, player, limit)
+    if sol is None:
+        return None
+    return {"rows": soko_text(w, h, walls, goals, bx, player), "pushes": len(sol), "solution": ["%d,%d%s" % m for m in sol],
+            "states": states, "boxes": boxes}
+
+
+def sokoban(seed, w=9, h=8, boxes=3, pulls=300, tries=20, limit=200000):
+    """Best of `tries` reverse-played rooms by minimum push count, each proven solvable by BFS. Returns dict or None."""
+    rng = Rng(seed, "sokoban")
+    best = None
+    for t in range(tries):
+        lvl = sokoban_one(rng, w, h, boxes, pulls, limit)
+        if lvl and (best is None or lvl["pushes"] > best["pushes"]):
+            best = lvl
+            best["try"] = t
+    return best
+
+
+def sokoban_stats(lvl, limit=200000):
+    """Independent checks: re-parse the text, replay the stored solution, and re-solve for the same push count."""
+    walls, goals, bx, player = soko_parse(lvl["rows"])
+    mv = []
+    for s in lvl["solution"]:
+        a, b = s[:-1].split(",")
+        mv.append((int(a), int(b), s[-1]))
+    err = soko_replay(walls, goals, bx, player, mv)
+    sol, _, _ = soko_solve(walls, goals, bx, player, limit)
+    breaks = []
+    if err:
+        breaks.append(err)
+    if sol is None or len(sol) != lvl["pushes"]:
+        breaks.append("re-solve gives %s pushes, stored %d" % (None if sol is None else len(sol), lvl["pushes"]))
+    return {"pushes": lvl["pushes"], "boxes": len(bx), "rule_breaks": breaks}
+
+
+def sokoban_range(n, w=9, h=8, boxes=3, pulls=300, tries=20, limit=200000):
+    pushes, breaks, fails, shapes = [], 0, 0, set()
+    for s in range(1, n + 1):
+        lvl = sokoban(s, w, h, boxes, pulls, tries, limit)
+        if lvl is None:
+            fails += 1
+            continue
+        st = sokoban_stats(lvl, limit)
+        breaks += len(st["rule_breaks"])
+        pushes.append(lvl["pushes"])
+        shapes.add("\n".join(lvl["rows"]))
+    pushes.sort()
+    q = lambda f: pushes[min(len(pushes) - 1, int(f * len(pushes)))] if pushes else None
+    return {"seeds": n, "levels": len(pushes), "no_level": fails, "rule_breaks": breaks, "distinct": len(shapes),
+            "pushes": {"min": pushes[0] if pushes else None, "p50": q(0.5), "p90": q(0.9), "max": pushes[-1] if pushes else None}}
+
+
 def read_text(path, parser, what):
     try:
         with open(path, encoding="utf-8") as f:
@@ -3979,6 +4210,19 @@ def main(argv=None):
     s.add_argument("-n", type=int, default=10)
     s.add_argument("--stats", action="store_true", help="print the expressive-range stats only")
 
+    s = sub.add_parser("sokoban", help="Sokoban puzzles by reverse play, each proven solvable by a push-optimal BFS; min pushes = difficulty")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=9)
+    s.add_argument("--height", type=int, default=8)
+    s.add_argument("--boxes", type=int, default=3)
+    s.add_argument("--pulls", type=int, default=300, help="reverse-play steps from the solved state")
+    s.add_argument("--tries", type=int, default=20, help="rooms tried; the one with the most pushes wins")
+    s.add_argument("--limit", type=int, default=200000, help="solver state cap")
+    s.add_argument("--solve", help="XSB level file to solve instead of generating")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
+    s.add_argument("--out")
+
     s = sub.add_parser("life", help="Life-like and Generations cellular automata from a rule string (B3/S23, B2/S/C3), period detection")
     s.add_argument("--rule", default="B3/S23", help="B/S rule, S/B like 23/3, Generations B2/S/C3 or /2/3, or a name: " + ", ".join(LIFE_RULES))
     s.add_argument("--seed", default="0")
@@ -4141,6 +4385,31 @@ def main(argv=None):
                 print(text)
         else:
             emit_grid(grid, a.out)
+    elif a.cmd == "sokoban":
+        if a.solve:
+            try:
+                walls, goals, bx, pl = soko_parse(read_text(a.solve, p, "level file").splitlines())
+            except ValueError as e:
+                p.error("sokoban: %s" % e)
+            sol, states, ex = soko_solve(walls, goals, bx, pl, a.limit)
+            print(json.dumps({"solvable": sol is not None, "pushes": None if sol is None else len(sol),
+                              "solution": None if sol is None else ["%d,%d%s" % m for m in sol], "states": states, "limit_hit": ex}))
+            return 0 if sol is not None else 1
+        if a.boxes < 1 or a.width < 5 or a.height < 5:
+            p.error("sokoban: need --boxes >= 1 and a map at least 5x5")
+        if a.range:
+            res = sokoban_range(a.range, a.width, a.height, a.boxes, a.pulls, a.tries, a.limit)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        lvl = sokoban(a.seed, a.width, a.height, a.boxes, a.pulls, a.tries, a.limit)
+        if lvl is None:
+            print(json.dumps({"error": "no solvable level in %d tries; raise --tries or the map size" % a.tries}))
+            return 2
+        if a.json:
+            print(json.dumps(lvl))
+        else:
+            emit_grid(lvl["rows"], a.out)
+            print(json.dumps({"pushes": lvl["pushes"], "states": lvl["states"]}), file=sys.stderr if not a.out else sys.stdout)
     elif a.cmd == "prefab":
         try:
             pf = prefab_parse(read_text(a.prefabs, p, "prefab file")) if a.prefabs else None
