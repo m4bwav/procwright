@@ -1,0 +1,1 @@
+My space exploration game needs a night sky for each planet, from a seed: realistic star brightnesses, stars joined into constellations that look hand-drawn, made-up constellation names and a little legend for each. How should I generate that?
