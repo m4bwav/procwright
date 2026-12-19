@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -750,6 +750,21 @@ def read_grid(path, parser=None):
         parser.error("cannot read grid file %s: %s" % (path, getattr(e, "strerror", None) or e))
 
 
+def read_text(path, parser, what):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        parser.error("cannot read %s file %s: %s" % (what, path, getattr(e, "strerror", None) or e))
+
+
+def read_json(path, parser, what):
+    try:
+        return json.loads(read_text(path, parser, what))
+    except ValueError as e:
+        parser.error("%s file %s is not valid JSON: %s" % (what, path, e))
+
+
 def emit_grid(g, out):
     text = "\n".join(g) + "\n"
     if out:
@@ -1395,8 +1410,7 @@ def main(argv=None):
     elif a.cmd in GENERATORS:
         emit_grid(GENERATORS[a.cmd](a.seed, a.width, a.height), a.out)
     elif a.cmd == "wfc":
-        with open(a.tileset, encoding="utf-8") as f:
-            ts = json.load(f)
+        ts = read_json(a.tileset, p, "tileset")
         grid, attempts = wfc(a.seed, ts, a.width, a.height, a.restarts)
         if grid is None:
             print(json.dumps({"error": "contradiction on every attempt", "restarts": attempts}))
@@ -1414,8 +1428,7 @@ def main(argv=None):
         else:
             print(s)
     elif a.cmd == "grammar":
-        with open(a.file, encoding="utf-8") as f:
-            gr = json.load(f)
+        gr = read_json(a.file, p, "grammar")
         if a.lint:
             print(json.dumps(grammar_lint(gr, a.origin)))
         else:
@@ -1423,8 +1436,7 @@ def main(argv=None):
             for _ in range(a.n):
                 print(expand(gr, a.origin, rng))
     elif a.cmd == "loot":
-        with open(a.file, encoding="utf-8") as f:
-            table = json.load(f)
+        table = read_json(a.file, p, "loot table")
         try:
             draws = loot(a.seed, table, a.n, a.mode)
         except ValueError as e:
@@ -1434,8 +1446,7 @@ def main(argv=None):
             res["draws"] = draws
         print(json.dumps(res))
     elif a.cmd == "markov":
-        with open(a.file, encoding="utf-8") as f:
-            names, tries = markov_names(f.read().split(), a.n, a.order, a.seed)
+        names, tries = markov_names(read_text(a.file, p, "word list").split(), a.n, a.order, a.seed)
         print(json.dumps({"names": names, "tries": tries, "note": "training words excluded"}))
     elif a.cmd == "connect":
         g = read_grid(a.grid, p)
