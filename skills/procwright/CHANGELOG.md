@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.56.0] · 2026-12-19
+- C-20261219-pieces · New `pieces` command: Tetris-style piece randomizers. Modes random, nes (8-sided roll, one reroll on repeat), bag7, bag14, tgm1 (history 4 from ZZZZ, 4 rolls), tgm2 (history ZSZS, 6 rolls), tgm3 (35-piece pool refilled with the longest-waiting piece, 6 rolls; a simplified model of TGM3's drought bias). `piece_stats` gives per-piece droughts, longest run, flood (most of one piece in any 7 window), longest S/Z run and repeats; `--compare N` tabulates worst cases over seeds. 50 seeds x 1000 pieces: max drought random 60, nes 73, bag7 12, bag14 24, tgm1 35, tgm2 32, tgm3 18. No existing output moved.
+- T-20261219-pieces · TestPieces: every mode deterministic and in range, TGM never opens on S/Z/O, every 7-block of bag7 is a permutation, bag7 drought <= 12 and run <= 2 over 29 seeds, hand stats case, compare ordering; trigger-40 eval case.
+
 ## [0.55.0] · 2026-12-19
 - C-20261219-chords · New `chords` command: functional-harmony chord progressions as a Markov chain over Roman numerals (T -> PD -> D -> T, Piston's usual root progressions), starting on I and ending in an authentic, half, plagal or deceptive cadence, major or harmonic minor, any key; voiced SATB by a Viterbi search over all root-position voicings that forbids parallel fifths/octaves, crossing, spacing over an octave, doubled thirds and leading tones, and minimises voice motion. `chords_stats` re-checks; `--range N`. Range 200: 0 rule breaks for every cadence in major and minor, 79-152 distinct 8-chord progressions. Existing outputs unchanged. Reason: new generator concept (music harmony beside `rhythm`).
 - T-20261219-chords · test_chords_harmony_and_voice_leading: 30 seeds x 4 cadences x major/minor, every rule 0, cadence tail exact, parallel detector hand cases, golden hash; trigger-39 eval case added.

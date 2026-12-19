@@ -1402,6 +1402,36 @@ class TestNonogram(unittest.TestCase):
         self.assertTrue(pcg.nonogram_stats(bad)["rule_breaks"])
 
 
+class TestPieces(unittest.TestCase):
+    def test_deterministic_and_modes(self):
+        for m in pcg.PIECE_MODES:
+            a = pcg.pieces(5, 140, m)
+            self.assertEqual(a, pcg.pieces(5, 140, m))
+            self.assertEqual(len(a), 140)
+            self.assertTrue(set(a) <= set(pcg.PIECES))
+            if m.startswith("tgm"):
+                self.assertIn(a[0], "IJLT")
+        self.assertRaises(ValueError, pcg.pieces, 1, 5, "nope")
+
+    def test_bag_bounds(self):
+        for sd in range(1, 30):
+            seq = pcg.pieces(sd, 700, "bag7")
+            for i in range(0, 700, 7):
+                self.assertEqual(sorted(seq[i:i + 7]), sorted(pcg.PIECES))
+            st = pcg.piece_stats(seq)
+            self.assertLessEqual(st["max_drought"], 12)
+            self.assertLessEqual(st["longest_run"], 2)
+            self.assertLessEqual(pcg.piece_stats(pcg.pieces(sd, 700, "bag14"))["max_drought"], 26)
+
+    def test_stats_and_compare(self):
+        st = pcg.piece_stats(list("IIIOSZSZ"))
+        self.assertEqual((st["longest_run"], st["snake_run"], st["repeats"], st["drought"]["T"]), (3, 4, 2, 8))
+        c = pcg.pieces_compare(10, 700)["modes"]
+        self.assertLess(c["bag7"]["max_drought"], c["random"]["max_drought"])
+        self.assertLess(c["tgm2"]["repeat_rate"], c["random"]["repeat_rate"])
+        self.assertLess(c["tgm3"]["max_drought"], c["tgm1"]["max_drought"])
+
+
 class TestKakuro(unittest.TestCase):
     def test_combos(self):
         self.assertEqual(pcg.kaku_combos(2, 3), [0b110])
