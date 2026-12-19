@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.8.0] · 2026-12-18
+- C-20261218-8 · added `loot` command to pcg.py: weighted drops from a JSON table in three modes, `roll` (independent), `bag` (shuffle bag, exact proportions per full bag) and `prd` (pseudo-random distribution, increment C found by bisection, droughts bounded). Prints counts and longest drought per item; `--stats` drops the draw list. Fixed the stale `VERSION` string in pcg.py (was 0.5.0). No existing seeded output moved. 31 unit tests. because: HANDOFF Next was blocked; loot and drop-rate fairness is a common procgen ask with no tool in the hub.
+
 ## [0.7.0] · 2026-12-18
 - C-20261218-7 · added `spacecol` generator to pcg.py: space colonization (Runions et al. 2007), attractor points pull branch tips from the bottom middle, tips remove attractors within 2 cells. Registered in GENERATORS so `range spacecol` and `sheet spacecol` work. Test proves one region, floor share >= 0.1, seeded determinism. No existing seeded output moved. 30 unit tests. because: HANDOFF Next was blocked; space colonization is the standard branching-tree technique missing from the hub.
 
