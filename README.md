@@ -37,6 +37,7 @@ python skills/procwright/scripts/pcg.py keylock level.txt
 python skills/procwright/scripts/pcg.py erode --seed 1 --drops 20000 --thermal 20 --out eroded.png
 python skills/procwright/scripts/pcg.py voronoi --sites 24 --relax 2 --out regions.png
 python skills/procwright/scripts/pcg.py path level.txt --costs '{"~":5,"^":null}'
+python skills/procwright/scripts/pcg.py dmap level.txt --sources 3,4 --out dist.txt
 python skills/procwright/scripts/pcg.py range cave --seeds 200 --diversity --heatmap heat.png
 ```
 

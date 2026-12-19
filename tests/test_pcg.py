@@ -81,6 +81,22 @@ class TestGrids(unittest.TestCase):
         self.assertIn("prd needs exactly two entries", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def test_dijkstra_map(self):
+        g = ["#######", "#.....#", "#.###.#", "#.....#", "###.###", "#.....#", "#######"]
+        d = pcg.dijkstra_map(g, [(1, 1)])
+        self.assertEqual(d[(1, 1)], 0)
+        self.assertEqual(d[(5, 3)], 6)
+        self.assertEqual(max(d.values()), d[(5, 5)])
+        floors = [(x, y) for y, r in enumerate(g) for x, ch in enumerate(r) if ch != "#"]
+        self.assertEqual(len(d), len(floors))
+        two = pcg.dijkstra_map(g, [(1, 1), (5, 5)])
+        self.assertTrue(all(two[c] <= d[c] for c in d))
+        flee = pcg.dijkstra_map(g, [(1, 1)], flee=1.2)
+        self.assertLess(flee[(5, 5)], flee[(1, 1)])  # downhill leads away from the source
+        cave = pcg.cave(4, 40, 20)
+        a = pcg.dijkstra_map(cave, [(x, y) for y, r in enumerate(cave) for x, ch in enumerate(r) if ch != "#"][:1])
+        self.assertEqual(a, pcg.dijkstra_map(cave, [min(a, key=lambda c: (c[1], c[0]))]))
+
     def test_dla_one_region(self):
         for s in range(1, 6):
             g = pcg.dla(s, 40, 20)
