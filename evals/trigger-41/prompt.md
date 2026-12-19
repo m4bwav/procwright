@@ -1,0 +1,1 @@
+I'm making a side-scrolling cave platformer and want every run's level stitched from rooms like Spelunky, but I keep getting levels where the exit can't be reached with my jump height. How do I generate them from a seed and prove each one is beatable?

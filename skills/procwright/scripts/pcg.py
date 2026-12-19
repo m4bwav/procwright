@@ -24,6 +24,7 @@ Commands (run `pcg.py <cmd> -h`):
   galaxy    spiral-arm star placement + per-star planetary systems (orbit ratios, frost line, habitable zone)
   loot      weighted loot rolls: independent, shuffle bag or pseudo-random distribution
   pieces    Tetris piece randomizers (7-bag, 14-bag, NES, TGM history) with drought and flood stats
+  platform  Spelunky-style side-view level: solution path through a room grid, chunked rooms, jump-reachability check
   connect   connectivity and start-exit path check on a grid file
   range     expressive range: metrics over many seeds -> CSV + histograms
   sheet     contact sheet PNG of a grid generator over many seeds
@@ -45,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.56.0"
+VERSION = "0.57.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1852,6 +1853,238 @@ def pieces_compare(seeds=20, n=700, modes=None):
                    "repeat_rate": round(sum(s["repeats"] for s in st) / float(seeds * max(1, n - 1)), 4),
                    "chi2": round(sum((tot[p] - exp) ** 2 / exp for p in PIECES), 2)}
     return {"seeds": seeds, "n": n, "modes": rows}
+
+
+# ---------------------------------------------------------------- platform (Spelunky-style room stitching)
+def _plat_solid(g, x, y):
+    return not (0 <= y < len(g) and 0 <= x < len(g[0])) or g[y][x] == "#"
+
+
+def plat_moves(g, jump=3, reach=4):
+    """Standing cells (open, solid below) and a move function: walk one step (then fall), or jump up
+    k <= jump cells and travel d <= reach cells sideways at that height, falling straight down after
+    any step. Returns (stand(x, y) -> bool, moves(x, y) -> [(nx, ny, is_jump)])."""
+    def fall(x, y):
+        while not _plat_solid(g, x, y + 1):
+            y += 1
+        return x, y
+
+    def moves(x, y):
+        out = []
+        for dx in (-1, 1):
+            for k in range(jump + 1):
+                if k and _plat_solid(g, x, y - k):
+                    break
+                for d in range(1, (reach if k else 1) + 1):
+                    nx = x + dx * d
+                    if _plat_solid(g, nx, y - k):
+                        break
+                    fx, fy = fall(nx, y - k)
+                    out.append((fx, fy, 1 if k else 0))
+        return out
+
+    return (lambda x, y: not _plat_solid(g, x, y) and _plat_solid(g, x, y + 1)), moves
+
+
+def plat_reach(g, start, jump=3, reach=4):
+    """0-1 BFS from a standing start: {cell: fewest jumps to stand there}."""
+    _, moves = plat_moves(g, jump, reach)
+    dist = {start: 0}
+    dq = collections.deque([start])
+    while dq:
+        c = dq.popleft()
+        for nx, ny, j in moves(*c):
+            nd = dist[c] + j
+            if (nx, ny) not in dist or nd < dist[(nx, ny)]:
+                dist[(nx, ny)] = nd
+                (dq.append if j else dq.appendleft)((nx, ny))
+    return dist
+
+
+def platform(seed, rooms_w=4, rooms_h=4, room_w=10, room_h=8, jump=3, reach=4, chunks=4, tries=12):
+    """Spelunky-style level: a solution path through a rooms_w x rooms_h room grid is chosen first
+    (start in the top row, wander left/right, drop down, exit in the bottom row), every room gets
+    openings (path rooms the ones the path needs, side rooms random), then random chunks (floating
+    ledges, floor blocks) fill each room. A platformer reachability BFS (walk, fall, jump up to
+    `jump` and `reach` across) must reach E from S; if not, the path room at the break and the one
+    before it are re-rolled, and after `tries` failures cleared to bare floor, which always passes."""
+    if rooms_w < 1 or rooms_h < 1 or room_w < 7 or room_h < 5 or jump < 1 or reach < 1:
+        raise ValueError("platform: need rooms >= 1x1, room >= 7x5, jump and reach >= 1")
+    rng = Rng(seed, "platform")
+    # 1. solution path
+    cx, cy = rng.below(rooms_w), 0
+    path = [(cx, cy)]
+    opens = {(x, y): set() for x in range(rooms_w) for y in range(rooms_h)}
+    d = rng.pick((-1, 1))
+    while True:
+        r = rng.below(5)
+        if r == 0 or not (0 <= cx + d < rooms_w):
+            if cy == rooms_h - 1:
+                if not (0 <= cx + d < rooms_w):
+                    break
+                if r == 0:
+                    break
+            else:
+                opens[(cx, cy)].add("D")
+                cy += 1
+                opens[(cx, cy)].add("U")
+                path.append((cx, cy))
+                d = rng.pick((-1, 1))
+                continue
+        if (cx + d, cy) in path:
+            d = -d
+            continue
+        opens[(cx, cy)].add("R" if d > 0 else "L")
+        cx += d
+        opens[(cx, cy)].add("L" if d > 0 else "R")
+        path.append((cx, cy))
+    onpath = set(path)
+    dcol = {}
+    for a, b in zip(path, path[1:]):
+        if b[1] > a[1]:
+            up = dcol.get((a[0], a[1] - 1), -9) if "U" in opens[a] else -9
+            cols = [c for c in range(1, room_w - 2) if abs(c - up) >= 2]
+            dcol[a] = rng.pick(cols)
+    for y in range(rooms_h):
+        for x in range(rooms_w - 1):
+            if (x, y) not in onpath or (x + 1, y) not in onpath:
+                if rng.chance(1, 2):
+                    opens[(x, y)].add("R")
+                    opens[(x + 1, y)].add("L")
+    W, H = rooms_w * room_w + 2, rooms_h * room_h + 1
+    g = [["."] * W for _ in range(H)]
+
+    def origin(rx, ry):
+        return 1 + rx * room_w, 1 + ry * room_h
+
+    def build(rx, ry, flat):
+        x0, y0 = origin(rx, ry)
+        op = opens[(rx, ry)]
+        for y in range(y0, y0 + room_h):
+            for x in range(x0, x0 + room_w):
+                g[y][x] = "."
+        for x in range(x0, x0 + room_w):
+            g[y0 + room_h - 1][x] = "#"
+        door = range(y0 + room_h - 4, y0 + room_h - 1)
+        for side, x in (("L", x0), ("R", x0 + room_w - 1)):
+            for y in range(y0, y0 + room_h - 1):
+                if side not in op or y not in door:
+                    g[y][x] = "#"
+        if not flat:
+            for _ in range(rng.range(1, chunks)):
+                if rng.chance(1, 2):
+                    lw = rng.range(2, 4)
+                    lx = rng.range(x0 + 1, x0 + room_w - 1 - lw)
+                    ly = rng.range(y0 + 1, y0 + room_h - 4)
+                    for x in range(lx, lx + lw):
+                        g[ly][x] = "#"
+                else:
+                    bw, bh = rng.range(1, 2), rng.range(1, 2)
+                    bx = rng.range(x0 + 1, x0 + room_w - 1 - bw)
+                    for x in range(bx, bx + bw):
+                        for y in range(y0 + room_h - 1 - bh, y0 + room_h - 1):
+                            g[y][x] = "#"
+        if "D" in op:
+            for x in (x0 + dcol[(rx, ry)], x0 + dcol[(rx, ry)] + 1):
+                g[y0 + room_h - 1][x] = "."
+        if "U" in op:
+            for x in (x0 + dcol[(rx, ry - 1)], x0 + dcol[(rx, ry - 1)] + 1):
+                for y in range(y0, y0 + room_h - 1):
+                    g[y][x] = "."
+
+    for ry in range(rooms_h):
+        for rx in range(rooms_w):
+            build(rx, ry, False)
+    for x in range(W):
+        g[0][x] = "#"
+        g[H - 1][x] = "#"
+    for y in range(H):
+        g[y][0] = g[y][W - 1] = "#"
+
+    def place(room, avoid=()):
+        x0, y0 = origin(*room)
+        fy = y0 + room_h - 2
+        bad = set()
+        for k in ((room[0], room[1] - 1), room):
+            if k in dcol:
+                bad |= {x0 + dcol[k] + i for i in (-1, 0, 1, 2)}
+        cols = [x for x in range(x0 + 1, x0 + room_w - 1) if x not in bad and x not in avoid]
+        x = rng.pick(cols)
+        g[fy][x] = "."
+        g[fy - 1][x] = "." if fy - 1 > y0 else g[fy - 1][x]
+        return x, fy
+
+    sx, sy = place(path[0])
+    ex, ey = place(path[-1], (sx - 1, sx, sx + 1))
+    repairs = cleared = 0
+    fails = {}
+    while True:
+        dist = plat_reach(g, (sx, sy), jump, reach)
+        if (ex, ey) in dist:
+            break
+        seen = {(rx, ry) for (x, y) in dist for rx, ry in [((x - 1) // room_w, (y - 1) // room_h)]}
+        j = next(i for i, rm in enumerate(path) if rm not in seen and i > 0) if any(
+            rm not in seen for rm in path[1:]) else len(path) - 1
+        tgt = path[j] if fails.get(j, 0) % 2 == 0 or j == 0 else path[j - 1]
+        fails[j] = fails.get(j, 0) + 1
+        flat = fails[j] > tries
+        if flat:
+            build(*path[j], True)
+            build(*path[max(0, j - 1)], True)
+            cleared += 1
+        else:
+            build(*tgt, False)
+            repairs += 1
+        for (x, y) in ((sx, sy), (ex, ey)):
+            g[y][x] = "."
+            if g[y - 1][x] == "#" and y - 1 > 0:
+                g[y - 1][x] = "."
+        if cleared > len(path) + 2:
+            raise RuntimeError("platform: repair did not converge")
+    g[sy][sx], g[ey][ex] = "S", "E"
+    return {"rows": ["".join(r) for r in g], "path": [list(p) for p in path], "room": [room_w, room_h],
+            "jump": jump, "reach": reach, "repairs": repairs, "cleared": cleared,
+            "openings": {"%d,%d" % k: "".join(sorted(v)) for k, v in sorted(opens.items())}}
+
+
+def platform_stats(lvl):
+    """Independent re-check of a platform level read from its rows: one S, one E, solid border,
+    S and E standing, E reachable from S by the jump physics, every path room adjacent to the next
+    with the joining openings, and the player can stand in every path room. Also fewest jumps."""
+    rows = lvl["rows"]
+    g = [list(r.replace("S", ".").replace("E", ".")) for r in rows]
+    H, W = len(g), len(g[0])
+    find = lambda ch: [(x, y) for y, r in enumerate(rows) for x, c in enumerate(r) if c == ch]
+    s, e = find("S"), find("E")
+    breaks = []
+    if len(s) != 1 or len(e) != 1:
+        return {"rule_breaks": ["S or E count"], "jumps": None, "reached_cells": 0, "path_rooms": len(lvl["path"]),
+                "drops": 0, "solid": 0}
+    s, e = s[0], e[0]
+    if any(g[0][x] != "#" or g[H - 1][x] != "#" for x in range(W)) or any(
+            g[y][0] != "#" or g[y][W - 1] != "#" for y in range(H)):
+        breaks.append("border not solid")
+    stand, _ = plat_moves(g, lvl["jump"], lvl["reach"])
+    if not stand(*s) or not stand(*e):
+        breaks.append("S or E not standing")
+    dist = plat_reach(g, s, lvl["jump"], lvl["reach"])
+    if e not in dist:
+        breaks.append("E unreachable")
+    rw, rh = lvl["room"]
+    path = [tuple(p) for p in lvl["path"]]
+    seen = {((x - 1) // rw, (y - 1) // rh) for (x, y) in dist}
+    for a, b in zip(path, path[1:]):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        if (abs(dx) + abs(dy) != 1) or dy < 0:
+            breaks.append("path step %s->%s" % (a, b))
+    for p in path:
+        if p not in seen:
+            breaks.append("path room %s not reached" % (p,))
+    if len(set(path)) != len(path):
+        breaks.append("path revisits a room")
+    return {"rule_breaks": breaks, "jumps": dist.get(e), "reached_cells": len(dist),
+            "path_rooms": len(path), "drops": sum(1 for a, b in zip(path, path[1:]) if b[1] > a[1]),
+            "solid": round(sum(r.count("#") for r in rows) / float(W * H), 3)}
 
 
 # ---------------------------------------------------------------- item affixes
@@ -7567,6 +7800,17 @@ def main(argv=None):
     s.add_argument("--stats", action="store_true", help="stats only, no sequence")
     s.add_argument("--compare", type=int, default=0, help="compare every mode over seeds 1..N")
 
+    s = sub.add_parser("platform", help="Spelunky-style platformer level: room-grid solution path, random chunks, jump-reachability check and repair")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--rooms", default="4x4", help="room grid WxH")
+    s.add_argument("--room", default="10x8", help="room size in tiles WxH")
+    s.add_argument("--jump", type=int, default=3, help="jump height in tiles")
+    s.add_argument("--reach", type=int, default=4, help="cells across at jump height")
+    s.add_argument("--chunks", type=int, default=4, help="max chunks per room")
+    s.add_argument("--stats", action="store_true", help="print the re-check JSON after the level")
+    s.add_argument("--json", action="store_true", help="level, path and stats as JSON")
+    s.add_argument("--range", type=int, default=0, help="re-check seeds 1..N and summarise")
+
     s = sub.add_parser("rhythm", help="Euclidean drum rhythms + scale-constrained Markov melody as a note list")
     s.add_argument("--seed", default="0")
     s.add_argument("--steps", type=int, default=16, help="steps per bar")
@@ -8281,6 +8525,37 @@ def main(argv=None):
         if not a.stats:
             res["sequence"] = "".join(seq)
         print(json.dumps(res))
+    elif a.cmd == "platform":
+        try:
+            rw, rh = (int(v) for v in a.rooms.lower().split("x"))
+            cw, ch = (int(v) for v in a.room.lower().split("x"))
+            kw = dict(rooms_w=rw, rooms_h=rh, room_w=cw, room_h=ch, jump=a.jump, reach=a.reach, chunks=a.chunks)
+            if a.range:
+                rows, shapes = [], set()
+                for sd in range(1, a.range + 1):
+                    lv = platform(sd, **kw)
+                    shapes.add("\n".join(lv["rows"]))
+                    st = platform_stats(lv)
+                    st.update(repairs=lv["repairs"], cleared=lv["cleared"])
+                    rows.append(st)
+                med = lambda k: sorted(r[k] for r in rows)[len(rows) // 2]
+                print(json.dumps({"seeds": a.range, "distinct": len(shapes),
+                                  "rule_breaks": sum(len(r["rule_breaks"]) for r in rows),
+                                  "jumps_p50": med("jumps"), "jumps_max": max(r["jumps"] for r in rows),
+                                  "path_rooms_p50": med("path_rooms"), "repaired": sum(1 for r in rows if r["repairs"]),
+                                  "cleared": sum(r["cleared"] for r in rows)}))
+                return 0
+            lv = platform(a.seed, **kw)
+        except ValueError as e:
+            p.error(str(e))
+        st = platform_stats(lv)
+        if a.json:
+            lv["stats"] = st
+            print(json.dumps(lv))
+        else:
+            print("\n".join(lv["rows"]))
+            if a.stats:
+                print(json.dumps(st))
     elif a.cmd == "rhythm":
         kw = dict(steps=a.steps, bars=a.bars, voices=a.voices, scale=a.scale, root=a.root,
                   low=a.low, high=a.high, hits=a.hits)
