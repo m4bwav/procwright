@@ -37,7 +37,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -330,6 +330,32 @@ def walk(seed, w, h, share=40):
     return ["".join(r) for r in g]
 
 
+def maze(seed, w, h):
+    """Perfect maze by iterative recursive backtracker: cells on odd coordinates,
+    walls between; every floor cell reachable by exactly one path (a spanning tree)."""
+    rng = Rng(seed, "maze")
+    g = [[WALL] * w for _ in range(h)]
+    cw, ch = (w - 1) // 2, (h - 1) // 2
+    if cw < 1 or ch < 1:
+        return ["".join(r) for r in g]
+    sx, sy = rng.below(cw), rng.below(ch)
+    g[2 * sy + 1][2 * sx + 1] = FLOOR
+    stack = [(sx, sy)]
+    while stack:
+        cx, cy = stack[-1]
+        nbrs = [(cx + dx, cy + dy, dx, dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                if 0 <= cx + dx < cw and 0 <= cy + dy < ch
+                and g[2 * (cy + dy) + 1][2 * (cx + dx) + 1] == WALL]
+        if not nbrs:
+            stack.pop()
+            continue
+        nx, ny, dx, dy = rng.pick(nbrs)
+        g[2 * cy + 1 + dy][2 * cx + 1 + dx] = FLOOR
+        g[2 * ny + 1][2 * nx + 1] = FLOOR
+        stack.append((nx, ny))
+    return ["".join(r) for r in g]
+
+
 def flood_regions(g):
     h, w = len(g), len(g[0])
     seen, regions = set(), []
@@ -382,6 +408,7 @@ GENERATORS = {
     "cave": lambda s, w, h: cave(s, w, h),
     "bsp": lambda s, w, h: bsp(s, w, h),
     "walk": lambda s, w, h: walk(s, w, h),
+    "maze": lambda s, w, h: maze(s, w, h),
 }
 
 

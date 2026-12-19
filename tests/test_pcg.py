@@ -43,6 +43,18 @@ class TestGrids(unittest.TestCase):
         for s in range(1, 11):
             self.assertEqual(pcg.grid_metrics(pcg.walk(s, 40, 20))["regions"], 1, s)
 
+    def test_maze_is_perfect(self):
+        for s in range(1, 11):
+            g = pcg.maze(s, 41, 21)
+            floor = [(x, y) for y, r in enumerate(g) for x, c in enumerate(r) if c == pcg.FLOOR]
+            fs = set(floor)
+            edges = sum((x + 1, y) in fs for x, y in floor) + sum((x, y + 1) in fs for x, y in floor)
+            self.assertEqual(pcg.grid_metrics(g)["regions"], 1, s)
+            self.assertEqual(edges, len(floor) - 1, s)  # spanning tree: no loops
+            self.assertEqual(len(floor), 20 * 10 * 2 - 1, s)
+        self.assertEqual(h(pcg.maze(3, 41, 21)), h(pcg.maze(3, 41, 21)))
+        self.assertNotEqual(h(pcg.maze(3, 41, 21)), h(pcg.maze(4, 41, 21)))
+
     def test_deterministic_and_varied(self):
         self.assertEqual(h(pcg.cave(5, 40, 20)), h(pcg.cave(5, 40, 20)))
         self.assertNotEqual(h(pcg.cave(5, 40, 20)), h(pcg.cave(6, 40, 20)))

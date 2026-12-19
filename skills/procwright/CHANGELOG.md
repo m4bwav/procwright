@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.5.0] · 2026-12-18
+- C-20261218-5 · added `maze` generator to pcg.py: perfect maze by iterative recursive backtracker (cells on odd coordinates), registered in GENERATORS so `range maze` and `sheet maze` work. Test proves a spanning tree (one region, edges = cells - 1). No existing seeded output moved. 28 unit tests. because: HANDOFF Next was blocked; mazes were a missing classic level technique.
+
 ## [0.4.0] · 2026-12-18
 - C-20261218-4 · added `range rooms` to pcg.py: per seed rooms, edges, cycles, depth (graph diameter in hops), dead ends and mean degree, with `--radius`, `--loops`, CSV and heatmap (defaults x=rooms, y=depth). New `room_metrics` function. No existing seeded output moved. 27 unit tests. because: HANDOFF "Next" item 2.
 
