@@ -417,6 +417,7 @@ def render_hashi(out):
 RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, "path": render_path,
            "dmap": render_dmap, "populate": render_populate,
            "minesweeper": render_minesweeper, "texsynth": render_texsynth, "platform": render_platform,
+           "voxcave": lambda out: render_voxcave(out),
            "constellation": render_constellation, "forest": render_forest, "ecosim": render_ecosim,
            "racetrack": render_racetrack, "ship": render_ship, "sokoban": render_sokoban,
            "nonogram": render_nonogram, "kakuro": render_kakuro, "slitherlink": render_slitherlink,
@@ -495,7 +496,62 @@ def render_verse(out):
     text_card(text, out, "pcg.py verse --seed 1 --form limerick, then --form haiku")
 
 
+def render_affix(out):
+    items = json.loads(_cliu("affix", os.path.join(EX, "affixes.json"), "--seed", "3", "-n", "12"))["items"]
+    rows = ["%-10s %-28s %s" % (it["rarity"], it["name"], ", ".join(
+        "%s %+d" % (a["stat"], a["value"]) for a in it["affixes"]) or "-") for it in items]
+    text_card("\n".join(rows), out, "pcg.py affix affixes.json --seed 3 -n 12")
+
+
+def render_loot(out):
+    tbl, text = os.path.join(EX, "loot.json"), ""
+    for mode in ("roll", "bag"):
+        st = json.loads(_cliu("loot", tbl, "--seed", "1", "-n", "200", "--mode", mode, "--stats"))
+        text += "--mode %s, 200 drops\n" % mode + "\n".join(
+            "  %-16s count %3d  longest drought %3d" % (k, v, st["longest_drought"][k])
+            for k, v in st["counts"].items()) + "\n"
+    text_card(text, out, "pcg.py loot loot.json --seed 1 -n 200 --mode <m> --stats")
+
+
+def render_pieces(out):
+    rows = []
+    for m in ("random", "nes", "bag7", "tgm3"):
+        st = json.loads(_cliu("pieces", "--seed", "1", "-n", "42", "--mode", m))
+        rows.append("%-6s %s  drought %2d flood %d" % (m, st["sequence"], st["max_drought"], st["flood"]))
+    text_card("\n".join(rows), out, "pcg.py pieces --seed 1 -n 42 --mode <m>")
+
+
+def render_rhythm(out):
+    d = json.loads(_cliu("rhythm", "--seed", "1"))
+    rows = ["%-7s %s" % (k, v) for k, v in d["patterns"].items()]
+    rows += ["", "melody  " + " ".join(n["note"] for n in d["notes"])]
+    text_card("\n".join(rows), out, "pcg.py rhythm --seed 1  (%s %s)" % (d["root"], d["scale"]))
+
+
+def render_chords(out):
+    d = json.loads(_cliu("chords", "--seed", "1"))
+    rows = ["      " + "  ".join("%-5s" % c["roman"] for c in d["chords"])]
+    for i, part in enumerate(("S", "A", "T", "B")):
+        rows.append("%-5s " % part + "  ".join("%-5s" % c["notes"][i] for c in d["chords"]))
+    rows += ["", "parallels %(parallels)d  crossings %(crossings)d  illegal moves %(illegal_moves)d" % d["stats"]]
+    text_card("\n".join(rows), out, "pcg.py chords --seed 1  (%s, %s cadence)" % (d["key"], d["cadence"]))
+
+
+def render_voxcave(out):
+    """voxcave.py (not pcg.py): seed 1 CA cave, 8 Z slices, stray pockets tunnelled in."""
+    vox = os.path.join(os.path.dirname(PCG), "voxcave.py")
+    subprocess.run([sys.executable, vox, "ca", "--seed", "1", "--width", "48", "--height", "48",
+                    "--depth", "8", "--connect", "tunnel", "--sheet", out], capture_output=True, check=True)
+
+
 SVG_RENDERS = {
+    "affix": render_affix,
+    "loot": render_loot,
+    "pieces": render_pieces,
+    "cards": card("cards", "--seed", "1"),
+    "cocktail": card("cocktail", "--seed", "1"),
+    "rhythm": render_rhythm,
+    "chords": render_chords,
     "crossword": render_crossword,
     "grammar": card("grammar", os.path.join(EX, "tale.json"), "--seed", "1", "-n", "8"),
     "markov": render_markov,
