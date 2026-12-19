@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.15.0"
+VERSION = "0.16.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -506,6 +506,8 @@ def grid_metrics(g):
     if any("S" in r for r in g) and any("E" in r for r in g):
         m["locks"] = sum(ch.isupper() and ch not in "SE" for r in g for ch in r)
         m["solve_steps"] = keylock(g)["steps"]
+        if any(ch in "<>" for r in g for ch in r):
+            m["valves"] = sum(r.count("<") + r.count(">") for r in g)
     return m
 
 
@@ -572,12 +574,13 @@ def sieve(seed, w, h, share=55, cell=4):
 
 def _sieve(seed, w, h, share=55, cell=4):
     """sieve() parts: (grid rows as lists, rooms as coarse-cell lists, doors as
-    (room a, room b, (x, y)) in tree order). Shared by sieve and lockkey."""
+    (room a, room b, (x, y)) in tree order, walls {(a, b): [(cx, cy, dx, dy)]} between
+    adjacent rooms). Shared by sieve, lockkey and cyclic."""
     rng = Rng(seed, "sieve")
     g = [[WALL] * w for _ in range(h)]
     cols, rows = (w - 1) // cell, (h - 1) // cell
     if cols < 2 or rows < 2:
-        return g, [], []
+        return g, [], [], {}
     want = max(2, cols * rows * share // 100)
     x, y = rng.below(cols), rng.below(rows)
     blob = {(x, y)}
@@ -632,7 +635,7 @@ def _sieve(seed, w, h, share=55, cell=4):
         g[d[1]][d[0]] = FLOOR
         doors.append((e[0], e[1], d))
         frontier += [f for f in edges if n in f]
-    return g, rooms, doors
+    return g, rooms, doors, walls
 
 
 def weather(grid, seed, passes=3, strength=35):
@@ -674,7 +677,7 @@ def lockkey(seed, w, h, locks=3, cell=4):
     but before its own door, side-branch rooms first, so the player detours.
     Rooms join only through one-tile doors in a tree, so every door is a true
     gate: solvable, and never solvable without the keys. `keylock` checks it."""
-    g, rooms, doors = _sieve(seed, w, h, cell=cell)
+    g, rooms, doors, _ = _sieve(seed, w, h, cell=cell)
     n = len(rooms)
     if n < 2:
         return ["".join(r) for r in g]
@@ -737,6 +740,96 @@ def lockkey(seed, w, h, locks=3, cell=4):
     return ["".join(r) for r in g]
 
 
+def cyclic(seed, w, h, cell=4):
+    """Cyclic dungeon (Dormans cycles: lock-and-key cycle with a one-way valve) on
+    a `sieve` room tree. S in a random room, E in the farthest room behind door A
+    (the last door on the S-to-E path). One extra door through a vertical wall
+    closes the longest loop the tree allows on S's side of A; it is a one-way
+    valve `>` or `<` that opens from the loop's deep end back toward S. Key a sits
+    in the loop room farthest from S, so the player walks out one arc, takes the
+    key and returns by the valve shortcut. `keylock` honours the valve (enter and
+    leave it only moving in its arrow's direction). If no loop fits, key a goes
+    in S's room and there is no valve."""
+    g, rooms, doors, walls = _sieve(seed, w, h, cell=cell)
+    n = len(rooms)
+    if n < 3:
+        return ["".join(r) for r in g]
+    rng = Rng(seed, "cyclic")
+    adj = collections.defaultdict(list)
+    for a, b, d in doors:
+        adj[a].append((b, d))
+        adj[b].append((a, d))
+    s_room = rng.below(n)
+    par, order = {s_room: None}, [s_room]
+    for r in order:
+        for m, d in adj[r]:
+            if m not in par:
+                par[m] = (r, d)
+                order.append(m)
+    depth = {s_room: 0}
+    for r in order[1:]:
+        depth[r] = depth[par[r][0]] + 1
+    e_room = max(sorted(par), key=lambda r: depth[r])
+    lock = par[e_room][1]
+    behind, stack = {e_room}, [e_room]
+    while stack:
+        r = stack.pop()
+        for m, d in adj[r]:
+            if m not in behind and depth[m] > depth[r]:
+                behind.add(m)
+                stack.append(m)
+
+    def tree_path(a, b):
+        up, x = [], a
+        while x is not None:
+            up.append(x)
+            x = par[x][0] if par[x] else None
+        on = {r: i for i, r in enumerate(up)}
+        down, y = [], b
+        while y not in on:
+            down.append(y)
+            y = par[y][0]
+        return up[:on[y] + 1] + down[::-1]
+    tree = {tuple(sorted((a, b))) for a, b, _ in doors}
+    best = None
+    for (a, b) in sorted(walls):
+        if tuple(sorted((a, b))) in tree or a in behind or b in behind:
+            continue
+        segs = [sg for sg in walls[(a, b)] if sg[2]]
+        if not segs:
+            continue
+        loop = tree_path(a, b)
+        if best is None or len(loop) > len(best[0]):
+            best = (loop, a, b, segs)
+    used = set()
+
+    def spot(room):
+        tiles = [(tx, ty) for cx, cy in rooms[room]
+                 for ty in range(cy * cell + 1, (cy + 1) * cell)
+                 for tx in range(cx * cell + 1, (cx + 1) * cell)
+                 if g[ty][tx] == FLOOR and (tx, ty) not in used]
+        t = tiles[rng.below(len(tiles))]
+        used.add(t)
+        return t
+    for (x, y), ch in ((spot(s_room), "S"), (spot(e_room), "E")):
+        g[y][x] = ch
+    g[lock[1]][lock[0]] = "A"
+    if best is None:
+        kx, ky = spot(s_room)
+        g[ky][kx] = "a"
+        return ["".join(r) for r in g]
+    loop, a, b, segs = best
+    cx, cy, _, _ = segs[rng.below(len(segs))]
+    vx, vy = (cx + 1) * cell, cy * cell + 1 + rng.below(cell - 1)
+    left = a if (cx, cy) in rooms[a] else b
+    deep = a if depth[a] >= depth[b] else b
+    g[vy][vx] = "<" if deep != left else ">"
+    far = max(loop, key=lambda r: (depth[r], -loop.index(r)))
+    kx, ky = spot(far)
+    g[ky][kx] = "a"
+    return ["".join(r) for r in g]
+
+
 GENERATORS = {
     "cave": lambda s, w, h: cave(s, w, h),
     "bsp": lambda s, w, h: bsp(s, w, h),
@@ -749,6 +842,7 @@ GENERATORS = {
     "sieve": lambda s, w, h: sieve(s, w, h),
     "ruin": lambda s, w, h: ruin(s, w, h),
     "lockkey": lambda s, w, h: lockkey(s, w, h),
+    "cyclic": lambda s, w, h: cyclic(s, w, h),
 }
 
 
@@ -1202,9 +1296,15 @@ def room_metrics(g):
 
 
 # ---------------------------------------------------------------- key and lock
+def _valve_ok(ch, dx):
+    """One-way valve rule: a > tile is crossed only moving right, a < only moving left."""
+    return ch not in "<>" or dx == (1 if ch == ">" else -1)
+
+
 def keylock(g):
     """BFS over (cell, keys held). Grid: # wall, S start, E exit, a-z key, A-Z door opened by its
-    lower-case key (no door S or E). Returns steps to E and the keys picked up on that path, or None if unsolvable."""
+    lower-case key (no door S or E), > and < one-way valves (enter and leave only moving
+    in the arrow's direction). Returns steps to E and the keys picked up on that path, or None if unsolvable."""
     start = goal = None
     for y, row in enumerate(g):
         for x, ch in enumerate(row):
@@ -1229,6 +1329,8 @@ def keylock(g):
             if not (0 <= ny < h and 0 <= nx < len(g[ny])):
                 continue
             ch = g[ny][nx]
+            if not (_valve_ok(ch, nx - x) and _valve_ok(g[y][x], nx - x)):
+                continue
             if ch == WALL or (ch not in "SE" and "A" <= ch <= "Z" and not keys >> (ord(ch) - 65) & 1):
                 continue
             nk = keys | (1 << (ord(ch) - 97)) if "a" <= ch <= "z" else keys
@@ -1756,7 +1858,7 @@ def main(argv=None):
             m["seed"] = sd
             rows.append(m)
         keys = ["seed", "floor_share", "regions", "largest_share", "span_path"]
-        keys += [k for k in ("locks", "solve_steps") if any(k in r for r in rows)]
+        keys += [k for k in ("locks", "solve_steps", "valves") if any(k in r for r in rows)]
         if a.csv:
             with open(a.csv, "w", encoding="utf-8", newline="\n") as f:
                 f.write(",".join(keys) + "\n")
