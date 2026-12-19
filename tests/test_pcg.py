@@ -55,6 +55,21 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(h(pcg.maze(3, 41, 21)), h(pcg.maze(3, 41, 21)))
         self.assertNotEqual(h(pcg.maze(3, 41, 21)), h(pcg.maze(4, 41, 21)))
 
+    def test_loot_modes(self):
+        table = {"sword": 1, "potion": 3, "gold": 6}
+        bag = pcg.loot(5, table, 100, "bag")
+        self.assertEqual([bag.count(k) for k in table], [10, 30, 60])  # exact per full bag
+        self.assertNotEqual(bag[:10], sorted(bag[:10]))  # the bag is shuffled
+        roll = pcg.loot(5, table, 2000, "roll")
+        self.assertTrue(150 < roll.count("sword") < 250)
+        self.assertEqual(pcg.loot(5, table, 50, "roll"), pcg.loot(5, table, 50, "roll"))
+        c = pcg.prd_c(0.25)
+        self.assertTrue(0.08 < c < 0.09)  # known PRD constant for 25% is about 0.0847
+        prd = pcg.loot(7, {"crit": 1, "miss": 3}, 4000, "prd")
+        self.assertTrue(0.23 < prd.count("crit") / 4000.0 < 0.27)
+        st = pcg.loot_stats(prd, ["crit", "miss"])
+        self.assertLessEqual(st["longest_drought"]["crit"], int(1 / c) + 1)
+
     def test_dla_one_region(self):
         for s in range(1, 6):
             g = pcg.dla(s, 40, 20)

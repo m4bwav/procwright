@@ -29,6 +29,7 @@ python skills/procwright/scripts/pcg.py wfc skills/procwright/examples/pipes.jso
 python skills/procwright/scripts/pcg.py lsys --axiom F --rules '{"F":"F[+F]F[-F]F"}' -n 4 --svg tree.svg
 python skills/procwright/scripts/pcg.py grammar skills/procwright/examples/tale.json -n 3
 python skills/procwright/scripts/pcg.py markov skills/procwright/examples/names.txt -n 10
+python skills/procwright/scripts/pcg.py loot table.json --mode bag -n 20   # weighted drops; --mode prd bounds droughts
 python skills/procwright/scripts/pcg.py noise --kind simplex --seed a --out simplex.png
 python skills/procwright/scripts/pcg.py chunks --kind worley --size 16 --count 4
 python skills/procwright/scripts/pcg.py rooms --seed 3 --loops 0.15

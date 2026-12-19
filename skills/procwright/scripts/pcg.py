@@ -16,6 +16,7 @@ Commands (run `pcg.py <cmd> -h`):
   lsys      expand an L-system; optional turtle SVG
   grammar   expand a Tracery-style JSON grammar
   markov    names from a word list (order-n Markov) with a novelty filter
+  loot      weighted loot rolls: independent, shuffle bag or pseudo-random distribution
   connect   connectivity and start-exit path check on a grid file
   range     expressive range: metrics over many seeds -> CSV + histograms
   sheet     contact sheet PNG of a grid generator over many seeds
@@ -37,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.5.0"
+VERSION = "0.8.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -594,6 +595,80 @@ def turtle_svg(s, angle, step=5.0):
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="%.2f %.2f %.2f %.2f">'
             '<g stroke="#2d5016" stroke-width="%.2f" stroke-linecap="round">%s</g></svg>'
             % (minx, miny, vw, vh, step / 4, lines))
+
+
+# ---------------------------------------------------------------- loot tables
+
+def prd_c(p):
+    """Pseudo-random distribution constant: the per-try increment C whose
+    average rate (chance C*k on the k-th try since the last hit) equals p."""
+    def rate(c):
+        q, ev, k = 1.0, 0.0, 1
+        while True:
+            hit = min(1.0, c * k)
+            ev += k * q * hit
+            q *= 1 - hit
+            if hit >= 1.0:
+                return 1.0 / ev
+            k += 1
+    lo, hi = 0.0, p
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        if rate(mid) < p:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def loot(seed, table, n, mode="roll"):
+    """n draws from {item: integer weight}. roll: independent weighted draws.
+    bag: shuffle bag holding each item weight times, refilled when empty, so
+    every full bag gives exact proportions. prd: table must be {item: w, miss: w}
+    style two entries; the first is the hit with chance w/total under a
+    pseudo-random distribution (droughts bounded by ceil(1/C) tries)."""
+    rng = Rng(seed, "loot", mode)
+    items = list(table)
+    weights = [int(table[k]) for k in items]
+    if not items or min(weights) < 0 or sum(weights) <= 0:
+        raise ValueError("weights must be non-negative integers with a positive sum")
+    out = []
+    if mode == "roll":
+        out = [items[rng.weighted(weights)] for _ in range(n)]
+    elif mode == "bag":
+        bag = []
+        while len(out) < n:
+            if not bag:
+                bag = [k for k, w in zip(items, weights) for _ in range(w)]
+                bag = rng.shuffle(bag)
+            out.append(bag.pop())
+    elif mode == "prd":
+        if len(items) != 2:
+            raise ValueError("prd needs exactly two entries: hit then miss")
+        c = prd_c(weights[0] / float(sum(weights)))
+        k = 1
+        for _ in range(n):
+            if rng.unit() < c * k:
+                out.append(items[0])
+                k = 1
+            else:
+                out.append(items[1])
+                k += 1
+    else:
+        raise ValueError("mode must be roll, bag or prd")
+    return out
+
+
+def loot_stats(draws, items):
+    counts = {k: draws.count(k) for k in items}
+    drought = {}
+    for k in items:
+        gap = best = 0
+        for d in draws:
+            gap = 0 if d == k else gap + 1
+            best = max(best, gap)
+        drought[k] = best
+    return {"n": len(draws), "counts": counts, "longest_drought": drought}
 
 
 # ---------------------------------------------------------------- grammar / markov
@@ -1177,6 +1252,13 @@ def main(argv=None):
     s.add_argument("-n", type=int, default=10)
     s.add_argument("--order", type=int, default=2)
 
+    s = sub.add_parser("loot", help="weighted loot rolls (roll, bag or prd) with counts and droughts")
+    s.add_argument("file", help="JSON {item: integer weight}")
+    s.add_argument("--seed", default="0")
+    s.add_argument("-n", type=int, default=20)
+    s.add_argument("--mode", choices=["roll", "bag", "prd"], default="roll")
+    s.add_argument("--stats", action="store_true", help="print counts and longest droughts only")
+
     s = sub.add_parser("connect", help="connectivity / path check on a grid file")
     s.add_argument("grid")
     s.add_argument("--start", help="x,y (default: first floor cell)")
@@ -1293,6 +1375,14 @@ def main(argv=None):
             rng = Rng(a.seed, "grammar")
             for _ in range(a.n):
                 print(expand(gr, a.origin, rng))
+    elif a.cmd == "loot":
+        with open(a.file, encoding="utf-8") as f:
+            table = json.load(f)
+        draws = loot(a.seed, table, a.n, a.mode)
+        res = loot_stats(draws, list(table))
+        if not a.stats:
+            res["draws"] = draws
+        print(json.dumps(res))
     elif a.cmd == "markov":
         with open(a.file, encoding="utf-8") as f:
             names, tries = markov_names(f.read().split(), a.n, a.order, a.seed)
