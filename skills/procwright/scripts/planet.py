@@ -49,7 +49,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.3.2"
+VERSION = "0.4.0"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -281,6 +281,38 @@ def blur_sphere(h, sigma_px):
         s = min(sigma_px / max(math.cos(lat[i]), 0.02), W / 4)
         res[i] = ndimage.gaussian_filter1d(out[i], s, mode="wrap")
     return res
+
+
+def sphere_dist_km(mask, dy_km, dx_km):
+    """km from each pixel to the nearest True pixel of mask, wrapping in longitude.
+    Uses the equatorial column spacing, so east-west distances read long toward the poles."""
+    Hh, W = mask.shape
+    pad = W // 4
+    m = np.concatenate([mask[:, -pad:], mask, mask[:, :pad]], axis=1)
+    return ndimage.distance_transform_edt(~m, sampling=(dy_km, dx_km))[:, pad:pad + W]
+
+
+def coast_profile(h, P, noise, px, dy, shelf_km=80.0, shelf_depth=0.13, slope=0.06, plain_km=150.0,
+                  plain_slope=0.002, cliff_frac=0.3):
+    """Shelf and beach profile for a wet world whose sea level is h = 0 (after Hesiod's coastal
+    erosion profile, method only). Sea floor within a noisy shelf width rises to a shallow
+    shelf (about 130 m deep at the break on Earth), then a continental slope runs down to the
+    old abyssal depth; depth can only get shallower. Land near water flattens to a low coastal
+    plain except where a noise mask keeps cliffs. Returns the new heights."""
+    sea = h <= 0
+    ds = sphere_dist_km(~sea, dy, px)          # sea pixels: km to land
+    dl = sphere_dist_km(sea, dy, px)           # land pixels: km to water
+    n = noise.fbm(P, 3, 4, k=91)
+    w = shelf_km * np.exp(1.6 * n)             # wide passive margins, narrow active ones
+    shelf = np.where(ds < w, shelf_depth * np.sqrt(np.clip(ds / w, 0, 1)),
+                     shelf_depth + (ds - w) * slope)
+    depth = np.maximum(np.minimum(-h, shelf), 0.004)
+    out = np.where(sea, -depth, h)
+    cliff = smoothstep(0.5 - cliff_frac, 0.6 - cliff_frac, noise.fbm(P, 9, 3, k=92))  # 1 = cliff
+    ramp = 0.002 + plain_slope * dl
+    wl = smoothstep(plain_km, 0.0, dl) * (1 - cliff)
+    out = np.where(sea, out, h * (1 - wl) + np.minimum(h, ramp) * wl)
+    return out
 
 
 # ---------------------------------------------------------------- craters
@@ -692,6 +724,9 @@ def generate(arch, seed=1, W=1440, erosion=True, log=print):
     if A["ocean"] > 0:
         sea = np.quantile(h, A["ocean"])
         h = h - sea
+        if A["liquid"] in ("water", "gone") and A["ocean"] < 0.99 and A.get("coast", True):
+            h = coast_profile(h, P, noise, px, dy)
+            log(f"[{arch}] coastal shelf and plains")
     else:
         h = h - np.median(h)
     if acc is None:

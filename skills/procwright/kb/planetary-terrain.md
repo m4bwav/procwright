@@ -75,6 +75,7 @@ Render with a heightfield column renderer (the Comanche "voxel space" method): n
 - Normalise ridged fBm before scaling it: its spread is ~0.1, not 1.
 - Put the camera near the ground (≈0.5% of the crop width above the terrain), not above the 85th percentile: from 10 km up every world looks flat.
 - One seed for every archetype gives the same continents twice: mix the archetype name into the seed.
+- Wet worlds need a continental shelf: without one the sea is 1-3 km deep a pixel off the beach and shallow-water colour never shows. Shelf ~130 m deep at the break, 0-1000 km wide (median ~70 km on Earth), then a continental slope of a few degrees; coastal land within ~150 km is mostly low plain, with cliffs on a minority of coast (planet.py `coast_profile`).
 - Pick the close-up spot by smoothed elevation on solid land, not by raw relief: raw relief picks coasts and trenches.
 
 ## Sources (harvest-terrain, 2026-12-18)
