@@ -30,7 +30,7 @@ Clone the wiki into a uniquely named folder (e.g. `wiki-<branch>`): parallel chi
 
 ## Commands
 
-- Tests: `python -m unittest discover -s tests`
+- Tests: `python -m unittest discover -s tests` (about 125 s since 0.69.0, past the 120 s default shell timeout: give a 300 s timeout or run it in the background and grep `^(Ran|OK|FAILED)`, since a `| tail` cuts the summary off)
 - Plugin manifest: `claude plugin validate .`
 - Evals: `claude plugin eval . --no-publish --trust-plugin --case "trigger-*"`
 
