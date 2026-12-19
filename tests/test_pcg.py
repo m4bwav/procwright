@@ -206,6 +206,30 @@ class TestGrids(unittest.TestCase):
         self.assertEqual([r.translate(str.maketrans("SEaA<>", "......")) for r in pcg.cyclic(5, 61, 33)]
                          [0], pcg.sieve(5, 61, 33)[0])
 
+    def test_mission_graph_rendered_onto_rooms(self):
+        mg = pcg.mission_graph(7, 5, 2, 2)
+        self.assertEqual(mg["rules"], ["lock", "lock", "loop", "loop"])
+        self.assertEqual(sorted(d for _, _, d in mg["edges"] if d), ["A", "B"])
+        self.assertEqual(len(mg["edges"]), len(mg["nodes"]) - 1 + 2)  # two loops
+        steps = set()
+        for s in range(1, 21):
+            g = pcg.mission(s, 61, 33)
+            m = pcg.grid_metrics(g)
+            self.assertEqual(m["regions"], 1, s)
+            self.assertEqual(m["locks"], 2, s)
+            r = pcg.keylock(g)
+            self.assertTrue(r["solvable"], s)
+            self.assertEqual(r["keys_used"], ["a", "b"], s)
+            for k in "ab":  # every lock is a true gate
+                self.assertFalse(pcg.keylock([row.replace(k, pcg.FLOOR) for row in g])["solvable"], (s, k))
+            steps.add(m["solve_steps"])
+        self.assertGreaterEqual(len(steps), 10)
+        self.assertEqual(h(pcg.mission(3, 61, 33)), h(pcg.mission(3, 61, 33)))
+        self.assertNotEqual(h(pcg.mission(3, 61, 33)), h(pcg.mission(4, 61, 33)))
+        self.assertEqual(pcg.mission(1, 8, 8), ["#" * 8] * 8)
+        small = pcg.mission(2, 22, 15)  # graph shrinks to fit: still solvable
+        self.assertTrue(pcg.keylock(small)["solvable"])
+
     def test_keylock_valve_one_way(self):
         self.assertTrue(pcg.keylock(["#####", "#S>E#", "#####"])["solvable"])
         self.assertFalse(pcg.keylock(["#####", "#S<E#", "#####"])["solvable"])

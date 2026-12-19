@@ -830,6 +830,144 @@ def cyclic(seed, w, h, cell=4):
     return ["".join(r) for r in g]
 
 
+def mission_graph(seed, length=4, locks=2, loops=1):
+    """Dormans-style mission graph by rewriting, before any space exists. Start:
+    S - t1 .. t`length` - E (a chain of task nodes). Rule `lock` (applied `locks`
+    times, earliest edge first): turn a main-path edge after the previous lock
+    into door A, B.. and hang its key a, b.. as a leaf off a main-path node between
+    the previous lock and this one. Rule `loop` (applied `loops` times): beside an
+    unlocked main-path edge u-v add two nodes x, y as u - x - y - v, an even
+    4-cycle that a grid can embed. Locked edges are never on a loop, so every lock
+    is a bridge: a true gate. Returns {"nodes": [kind], "edges": [(a, b, door)],
+    "rules": [applied rule names]}; kind is S, E, t, or a key letter."""
+    rng = Rng(seed, "mission")
+    nodes = ["S"] + ["t"] * length + ["E"]
+    main = list(range(len(nodes)))
+    edges = [[main[i], main[i + 1], ""] for i in range(len(main) - 1)]
+    rules, k = [], min(locks, length, 26)
+    cuts = sorted(rng.shuffle(list(range(1, len(main) - 1)))[:k])
+    prev = 0
+    for i, c in enumerate(cuts):
+        edges[c][2] = chr(65 + i)
+        host = main[prev + rng.below(c - prev + 1)]
+        nodes.append(chr(97 + i))
+        edges.append([host, len(nodes) - 1, ""])
+        rules.append("lock")
+        prev = c + 1
+    free = [i for i in range(len(main) - 1) if not edges[i][2]]
+    for i in sorted(rng.shuffle(free)[:loops]):
+        u, v = edges[i][0], edges[i][1]
+        nodes += ["t", "t"]
+        x, y = len(nodes) - 2, len(nodes) - 1
+        edges += [[u, x, ""], [x, y, ""], [y, v, ""]]
+        rules.append("loop")
+    return {"nodes": nodes, "edges": [tuple(e) for e in edges], "rules": rules}
+
+
+def _embed(graph, cols, rows, rng, cap=20000):
+    """Place graph nodes on distinct coarse cells so every edge joins 4-adjacent
+    cells: backtracking in BFS order from S, candidates shuffled. None past `cap` steps."""
+    n = len(graph["nodes"])
+    adj = collections.defaultdict(set)
+    for a, b, _ in graph["edges"]:
+        adj[a].add(b)
+        adj[b].add(a)
+    order, seen = [0], {0}
+    for u in order:
+        for v in sorted(adj[u]):
+            if v not in seen:
+                seen.add(v)
+                order.append(v)
+    if len(order) < n or n > cols * rows:
+        return None
+    pos, used, steps = {}, set(), [0]
+
+    def go(i):
+        if i == n:
+            return True
+        steps[0] += 1
+        if steps[0] > cap:
+            return False
+        u = order[i]
+        placed = [pos[v] for v in adj[u] if v in pos]
+        if placed:
+            px, py = placed[0]
+            cand = [(px + dx, py + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+            cand = [c for c in cand if 0 <= c[0] < cols and 0 <= c[1] < rows and c not in used
+                    and all(abs(c[0] - q[0]) + abs(c[1] - q[1]) == 1 for q in placed)]
+        else:
+            cand = [(rng.below(cols), rng.below(rows))]
+        for c in rng.shuffle(cand):
+            pos[u] = c
+            used.add(c)
+            if go(i + 1):
+                return True
+            del pos[u]
+            used.discard(c)
+        return False
+    return pos if go(0) else None
+
+
+def mission(seed, w, h, length=5, locks=2, loops=2, cell=7):
+    """Mission graph rendered onto rooms (Dormans: mission first, then space). A
+    `mission_graph` is embedded on a coarse grid of `cell`-tile cells, one room per
+    node with a random inset, one corridor per edge; a door edge gets its door
+    glyph where the corridor crosses the cell boundary, a key node holds its key.
+    Graph edges are the only connections, so locks stay true gates and loops stay
+    loops. If the graph does not fit, loops then locks then length are dropped;
+    a grid too small for S and E stays all wall. `keylock` checks it."""
+    g = [[WALL] * w for _ in range(h)]
+    cols, rows = (w - 1) // cell, (h - 1) // cell
+    rng = Rng(seed, "mission", "embed")
+    tries = [(length, locks, loops)]
+    while tries[-1] != (1, 0, 0):
+        L, k, o = tries[-1]
+        tries.append((L, k, o - 1) if o else (L, k - 1, 0) if k else (L - 1, 0, 0))
+    for L, k, o in tries:
+        mg = mission_graph(seed, L, k, o)
+        pos = _embed(mg, cols, rows, rng) if cols * rows >= 2 else None
+        if pos:
+            break
+    else:
+        return ["".join(r) for r in g]
+    rect = {}
+    for u, (cx, cy) in pos.items():
+        x0, y0 = cx * cell + 1, cy * cell + 1
+        x1, y1 = x0 + cell - 2, y0 + cell - 2
+        mid = (x0 + cell // 2 - 1, y0 + cell // 2 - 1)
+        if cell > 5:
+            x0, y0 = x0 + rng.below(2), y0 + rng.below(2)
+            x1, y1 = x1 - rng.below(2), y1 - rng.below(2)
+        rect[u] = (x0, y0, x1, y1, mid)
+        for ty in range(y0, y1 + 1):
+            for tx in range(x0, x1 + 1):
+                g[ty][tx] = FLOOR
+    for a, b, door in mg["edges"]:
+        (ax, ay), (bx, by) = pos[a], pos[b]
+        if (ax, ay) > (bx, by):
+            a, b, ax, ay, bx, by = b, a, bx, by, ax, ay
+        ma, mb = rect[a][4], rect[b][4]
+        if ax != bx:
+            y = ma[1]
+            for x in range(ma[0], mb[0] + 1):
+                g[y][x] = FLOOR if g[y][x] == WALL else g[y][x]
+            gate = (bx * cell, y)
+        else:
+            x = ma[0]
+            for y in range(ma[1], mb[1] + 1):
+                g[y][x] = FLOOR if g[y][x] == WALL else g[y][x]
+            gate = (x, by * cell)
+        if door:
+            g[gate[1]][gate[0]] = door
+    for u, kind in enumerate(mg["nodes"]):
+        if kind != "t":
+            x0, y0, x1, y1, mid = rect[u]
+            spots = [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1) if (x, y) != mid]
+            x, y = spots[rng.below(len(spots))] if spots else mid
+            g[y][x] = kind
+    return ["".join(r) for r in g]
+
+
 GENERATORS = {
     "cave": lambda s, w, h: cave(s, w, h),
     "bsp": lambda s, w, h: bsp(s, w, h),
@@ -843,6 +981,7 @@ GENERATORS = {
     "ruin": lambda s, w, h: ruin(s, w, h),
     "lockkey": lambda s, w, h: lockkey(s, w, h),
     "cyclic": lambda s, w, h: cyclic(s, w, h),
+    "mission": lambda s, w, h: mission(s, w, h),
 }
 
 
