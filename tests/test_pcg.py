@@ -1402,6 +1402,41 @@ class TestNonogram(unittest.TestCase):
         self.assertTrue(pcg.nonogram_stats(bad)["rule_breaks"])
 
 
+class TestPlatform(unittest.TestCase):
+    def test_deterministic_and_valid(self):
+        for sd in range(1, 21):
+            a = pcg.platform(sd)
+            self.assertEqual(a, pcg.platform(sd))
+            self.assertEqual(pcg.platform_stats(a)["rule_breaks"], [])
+
+    def test_harsh_physics_falls_back_to_cleared_rooms(self):
+        cleared = 0
+        for sd in range(1, 21):
+            lv = pcg.platform(sd, jump=1, reach=1, chunks=8)
+            self.assertEqual(pcg.platform_stats(lv)["rule_breaks"], [])
+            cleared += lv["cleared"]
+        self.assertGreater(cleared, 0)
+
+    def test_checker_rejects_a_wall(self):
+        rows = ["#######", "#S.#.E#", "#..#..#", "#######"]
+        lv = {"rows": rows, "path": [[0, 0]], "room": [7, 3], "jump": 1, "reach": 2}
+        self.assertIn("E unreachable", pcg.platform_stats(lv)["rule_breaks"])
+        rows[1] = "#S...E#"
+        rows[2] = "#######"
+        self.assertNotIn("E unreachable", pcg.platform_stats(dict(lv, rows=rows))["rule_breaks"])
+
+    def test_jump_height(self):
+        g = [list(r) for r in ["#####", "#...#", "#...#", "#..##", "#..##", "#####"]]
+        self.assertNotIn((3, 2), pcg.plat_reach(g, (1, 4), jump=1, reach=3))
+        self.assertIn((3, 2), pcg.plat_reach(g, (1, 4), jump=2, reach=3))
+
+    def test_small_grids_and_errors(self):
+        for rooms in ((1, 1), (3, 1), (1, 4)):
+            lv = pcg.platform(3, rooms[0], rooms[1])
+            self.assertEqual(pcg.platform_stats(lv)["rule_breaks"], [])
+        self.assertRaises(ValueError, pcg.platform, 1, 2, 2, 6, 8)
+
+
 class TestPieces(unittest.TestCase):
     def test_deterministic_and_modes(self):
         for m in pcg.PIECE_MODES:
