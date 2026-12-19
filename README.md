@@ -1,5 +1,7 @@
 # procwright
 
+![procwright logo: domain-warped ridged noise made by pcg.py](logo.png)
+
 Procedural generation for games and art, with the checks that prove it works. An agent skill for Claude Code, Copilot, Codex, Cursor and Gemini CLI.
 
 Most procgen advice stops at "here is a noise function". procwright also makes the generator **replay from its seed on every platform** and **proves its output over hundreds of seeds**: connected, solvable, varied, not oatmeal.
