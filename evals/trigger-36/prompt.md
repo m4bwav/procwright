@@ -1,0 +1,1 @@
+For my city builder I want street layouts that are not all one grid: some districts on a rotated grid, others with ring roads curving around a plaza, blending where they meet. How do I generate that from a seed, keep the road graph planar, and check the streets actually follow the intended directions?

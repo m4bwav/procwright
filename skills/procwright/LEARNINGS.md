@@ -6,7 +6,7 @@ Procedural lessons for [SKILL.md](SKILL.md), carried in from the owner's generat
 - Trigger: mapwright added cover density and dungeon branches without changing existing maps.
 - Hypothesis: a feature that draws from the base stream shifts every later draw.
 - Rule: each optional feature draws from its own stream; with the feature off, output is byte-identical to the old version. Check by hashing before and after.
-- Evidence: mapwright `gen dungeon --branches` byte-identical on seeds 1, 5, 9, 13, 21, 30 without the flag.
+- Evidence: mapwright `gen dungeon --branches` byte-identical on seeds 1, 5, 9, 13, 21, 30 without the flag. Again 0.52.0: `streets --field` uses Rng(seed, "streets-field"); fieldless golden 28be843e0e07d4e3 unchanged.
 
 ### L-005 · 2026-12-18 · `derived-flags-out-of-scoring`
 - Trigger: mapwright port flags had to leave seeded maps in place.
@@ -43,6 +43,11 @@ Procedural lessons for [SKILL.md](SKILL.md), carried in from the owner's generat
 - Trigger: galaxy 0.29.0, `galaxy --range 20` reported 587 rule breaks.
 - Rule: when a stats pass re-checks a rule from the emitted output, round first and decide (kind, flag) on the rounded value; rounding after the decision makes the re-check disagree at small magnitudes.
 - Evidence: orbits rounded to 3 decimals for M dwarfs; switched to 4 significant figures decided on the printed value, rule_breaks 0 over 20 seeds.
+
+### L-009 · 2026-12-19 · `version-bump-targeted`
+- Trigger: 0.52.0 bump; a blanket replace of "0.51.1" also rewrote the HANDOFF history line and the kb/generators.md perf table, caught only in `git diff --stat`.
+- Rule: bump only plugin.json, .claude-plugin/plugin.json, SKILL.md metadata.version and pcg.py VERSION (test_version_matches_plugin checks these); add the HANDOFF state line by hand.
+- Evidence: child 58 session, HANDOFF diff restored with `git checkout`.
 
 ### L-008 · 2026-12-19 · `release-only-after-merge-confirmed`
 - Trigger: 0.43.0 hand-over; `gh pr merge` run seconds after a force-push answered "Pull Request is not mergeable" (mergeable UNKNOWN), and the chained `gh release create` still tagged the old main SHA.
