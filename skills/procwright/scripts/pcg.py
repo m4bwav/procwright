@@ -5803,7 +5803,7 @@ def main(argv=None):
     s.add_argument("--fill", type=int, default=35, help="percent alive in the starting soup")
     s.add_argument("--steps", type=int, default=200)
     s.add_argument("--wrap", action="store_true", help="torus edges (default: dead border)")
-    s.add_argument("--grid", help="start from a pattern file (. dead, # or O alive, or Golly .rle) instead of a soup; an RLE rule is used unless --rule is given")
+    s.add_argument("--grid", help="start from a pattern file (. dead, # or O alive, or Golly .rle) instead of a soup; an RLE pattern is centred in --width x --height and its rule is used unless --rule is given")
     s.add_argument("--out", help="write the final grid as text")
     s.add_argument("--rle", help="write the final grid as Golly RLE")
     s.add_argument("--png", help="render the final grid")
@@ -6292,6 +6292,14 @@ def main(argv=None):
                 except ValueError as e:
                     p.error("life: %s" % e)
                 a.rule = a.rule or rle_rule
+                ph, pw = len(start), len(start[0]) if start else 0
+                if ph < a.height or pw < a.width:  # RLE patterns are bounding boxes: centre in the field
+                    H, W = max(ph, a.height), max(pw, a.width)
+                    oy, ox = (H - ph) // 2, (W - pw) // 2
+                    field = [[0] * W for _ in range(H)]
+                    for y, row in enumerate(start):
+                        field[oy + y][ox:ox + pw] = row
+                    start = field
             else:
                 start = life_parse(lines)
         a.rule = a.rule or "B3/S23"
