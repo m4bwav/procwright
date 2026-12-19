@@ -1525,6 +1525,46 @@ class TestCrossword(unittest.TestCase):
             pcg.crossword(1, max_len=8)
 
 
+class TestGolf(unittest.TestCase):
+    def test_deterministic_valid_par_bands(self):
+        self.assertEqual(pcg.golf_hole(7), pcg.golf_hole(7))
+        self.assertNotEqual(pcg.golf_hole(7)["grid"], pcg.golf_hole(8)["grid"])
+        for par in (0, 3, 4, 5):
+            for sd in range(1, 13):
+                h = pcg.golf_hole(sd, par=par)
+                st = pcg.golf_stats(h)
+                self.assertEqual(st["rule_breaks"], [], (sd, par))
+                self.assertLessEqual(st["shots_to_green"], h["par"] - 2)
+                if par:
+                    self.assertEqual(h["par"], par)
+
+    def test_par_from_yards(self):
+        self.assertEqual([pcg.golf_par(y) for y in (150, 250, 251, 470, 471, 600)], [3, 3, 4, 4, 5, 5])
+
+    def test_checker_catches_blocked_green_and_bad_par(self):
+        h = pcg.golf_hole(3, par=4)
+        walled = dict(h, grid=[r if i < 10 or i > 40 else "~" * len(r) for i, r in enumerate(h["grid"])])
+        self.assertTrue(any("unreachable" in b or "regulation" in b for b in pcg.golf_stats(walled)["rule_breaks"]))
+        self.assertTrue(any("does not match" in b for b in pcg.golf_stats(dict(h, yards=150))["rule_breaks"]))
+        nocup = dict(h, grid=[r.replace("o", "g") for r in h["grid"]])
+        self.assertIn("0 cups, need 1", pcg.golf_stats(nocup)["rule_breaks"])
+
+    def test_course_par_72(self):
+        c = pcg.golf_course(1)
+        self.assertEqual((len(c["holes"]), c["par"]), (18, 72))
+        pars = [h["par"] for h in c["holes"]]
+        self.assertFalse(any(a == b == 3 for a, b in zip(pars, pars[1:])))
+        self.assertRaises(ValueError, pcg.golf_course, 1, 19)
+        self.assertRaises(ValueError, pcg.golf_hole, 1, 6)
+
+    def test_golden_and_cli(self):
+        h = pcg.golf_hole(3)
+        self.assertEqual((h["par"], h["yards"], h["doglegs"]), (4, 362, 1))
+        out = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "golf", "--range", "10"], capture_output=True, text=True)
+        res = json.loads(out.stdout)
+        self.assertEqual((res["rule_breaks"], res["distinct"]), (0, 10))
+
+
 class TestRacetrack(unittest.TestCase):
     def test_deterministic_simple_valid(self):
         self.assertEqual(pcg.racetrack(7), pcg.racetrack(7))

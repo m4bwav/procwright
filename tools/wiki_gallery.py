@@ -316,6 +316,20 @@ def render_racetrack(out):
     _side(cvs).save(out)
 
 
+GOLF_INK = {"t": (0xc0, 0x40, 0x40), "=": (0x70, 0xc0, 0x50), ",": (0x50, 0x98, 0x40), ":": (0x40, 0x78, 0x34),
+            "^": (0x1c, 0x48, 0x24), "S": (0xe8, 0xd8, 0xa0), "~": (0x40, 0x80, 0xd0), "g": (0x90, 0xe0, 0x70), "o": INK}
+
+
+def render_golf(out):
+    """Seeds 1-4 (par 5, 3, 4, 5): tee red, fairway, rough, trees, sand, water, green, cup; green at the top."""
+    import json
+    cvs = []
+    for sd in range(1, 5):
+        grid = json.loads(_cli("golf", "--seed", str(sd), "--json"))["grid"]
+        cvs.append(text_grid(chr(10).join(reversed(grid)), GOLF_INK, 6))
+    _side(cvs).save(out)
+
+
 SHIP_INK = {"#": INK, ".": PAPER, "+": GOLD, "E": RED, "B": BLUE, "A": (0x80, 0xc0, 0xd0), "C": GREEN,
             "G": (0xc0, 0x70, 0x30), "L": (0xb0, 0x60, 0xb0), "S": GREY}
 
@@ -419,7 +433,7 @@ RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, 
            "minesweeper": render_minesweeper, "texsynth": render_texsynth, "platform": render_platform,
            "voxcave": lambda out: render_voxcave(out),
            "constellation": render_constellation, "forest": render_forest, "ecosim": render_ecosim,
-           "racetrack": render_racetrack, "ship": render_ship, "sokoban": render_sokoban,
+           "racetrack": render_racetrack, "golf": render_golf, "ship": render_ship, "sokoban": render_sokoban,
            "nonogram": render_nonogram, "kakuro": render_kakuro, "slitherlink": render_slitherlink,
            "starbattle": render_starbattle, "hashi": render_hashi}
 

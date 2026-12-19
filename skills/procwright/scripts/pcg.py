@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.68.0"
+VERSION = "0.69.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -8896,6 +8896,219 @@ def racetrack_ascii(tr, cols=60, rows=24):
     return ["".join(row) for row in g]
 
 
+# --- golf: procedural golf holes and courses, par from yardage, shot-graph playability ---------
+
+GOLF_CARRY = {"t": 25, "=": 25, "g": 25, "o": 25, ",": 20, ":": 16, "S": 12}  # max shot in cells by lie
+GOLF_PAR_YARDS = ((3, 130, 220), (4, 300, 450), (5, 480, 570))
+
+
+def golf_par(yards):
+    """Par from effective length, after the USGA guideline bands (men): up to 260 is a par 3,
+    up to 490 a par 4, longer a par 5 (the bands overlap in the guide; this takes the midpoints)."""
+    return 3 if yards <= 250 else 4 if yards <= 470 else 5
+
+
+def _golf_strokes(g, carry=None):
+    """Fewest shots from the tee to land on the green: breadth-first over landing cells; a shot
+    carries over anything but must land on fairway, rough, sand or green, never water or trees.
+    Returns None when the green cannot be reached."""
+    carry = carry or GOLF_CARRY
+    h, w = len(g), len(g[0])
+    start = [(x, y) for y in range(h) for x in range(w) if g[y][x] == "t"]
+    if not start:
+        return None
+    seen, front, k = set(start), start, 0
+    offs = {}
+    for r in set(carry.values()):
+        offs[r] = [(dx, dy) for dy in range(-r, r + 1) for dx in range(-r, r + 1) if dx * dx + dy * dy <= r * r]
+    while front:
+        k += 1
+        nxt = []
+        for x, y in front:
+            for dx, dy in offs[carry[g[y][x]]]:
+                nx, ny = x + dx, y + dy
+                if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen and g[ny][nx] in carry:
+                    if g[ny][nx] in "go":
+                        return k
+                    seen.add((nx, ny))
+                    nxt.append((nx, ny))
+        front = nxt
+    return None
+
+
+def golf_hole(seed, par=0, width=32, yards_per_cell=10, tries=40):
+    """One golf hole on a grid, tee at the bottom row band, green at the top. Par (rolled 2:5:2 for
+    3/4/5 when 0) sets a yardage band; the centre line is a Catmull-Rom spline from tee through 0-2
+    dogleg points to the green, its measured length gives the yardage and the par must agree. The
+    fairway hugs the line with a varying half-width and starts after a carry from the tee (none on a
+    par 3), rough and deep rough flank it, trees fill the rest; bunkers sit at the drive landing
+    zone and beside the green, a pond may cross or flank the line. A hole is re-rolled until the
+    green is reachable in regulation (par - 2 shots) by the shot graph."""
+    if par not in (0, 3, 4, 5) or width < 16 or yards_per_cell <= 0:
+        raise ValueError("par must be 0, 3, 4 or 5; width >= 16")
+    for attempt in range(tries):
+        rng = Rng(seed, "golf", attempt)
+        p = par or (3, 4, 5)[rng.weighted([2, 5, 2])]
+        _, lo, hi = GOLF_PAR_YARDS[p - 3]
+        target = lo + rng.unit() * (hi - lo)
+        straight = target / yards_per_cell
+        bends = 0 if p == 3 else rng.range(0, 1) if p == 4 else rng.range(1, 2)
+        cx = width / 2.0
+        ctrl = [(cx + (rng.unit() - 0.5) * 4, 3.0)]
+        for b in range(bends):
+            f = (b + 1) / (bends + 1.0) + (rng.unit() - 0.5) * 0.1
+            side = rng.pick((-1, 1))
+            ctrl.append((cx + side * (4 + rng.unit() * (width / 2 - 9)), 3.0 + straight * f))
+        ctrl.append((cx + (rng.unit() - 0.5) * (width - 16), 3.0 + straight))
+        pts = [ctrl[0]] + ctrl + [ctrl[-1]]
+        line = []
+        for i in range(1, len(pts) - 2):
+            p0, p1, p2, p3 = pts[i - 1], pts[i], pts[i + 1], pts[i + 2]
+            for k in range(16):
+                t = k / 16.0
+                line.append(tuple(0.5 * (2 * p1[d] + (-p0[d] + p2[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t * t
+                                         + (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t ** 3) for d in (0, 1)))
+        line.append(ctrl[-1])
+        along = [0.0]
+        for a, b in zip(line, line[1:]):
+            along.append(along[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+        yards = int(round(along[-1] * yards_per_cell))
+        if golf_par(yards) != p:
+            continue
+        h = int(math.ceil(ctrl[-1][1])) + 6
+        wid = [2.0 + rng.unit() * 2.5 for _ in range(len(ctrl) + 1)]
+        g = [[None] * width for _ in range(h)]
+        tseed = seed_int(seed, "golf-trees", attempt)
+        for y in range(h):
+            for x in range(width):
+                best, bi = 1e9, 0
+                for i, q in enumerate(line):
+                    d = (q[0] - x) ** 2 + (q[1] - y) ** 2
+                    if d < best:
+                        best, bi = d, i
+                d = math.sqrt(best)
+                s = along[bi]
+                f = bi / float(len(line) - 1) * (len(wid) - 1)
+                hw = wid[int(f)] + (wid[min(int(f) + 1, len(wid) - 1)] - wid[int(f)]) * (f - int(f))
+                carry0 = 0 if p == 3 else 9
+                if d <= hw and s >= carry0 and p > 3:
+                    c = "="
+                elif d <= hw + 2.5:
+                    c = ","
+                elif d <= hw + 5:
+                    c = ":"
+                else:
+                    c = "^" if value_noise(tseed, x / 3.0, y / 3.0) + (d - hw - 5) * 0.08 > -0.1 else ":"
+                g[y][x] = c
+        gx, gy = ctrl[-1]
+        gr, ge = 2.2 + rng.unit() * 1.2, 0.7 + rng.unit() * 0.6
+        for y in range(h):
+            for x in range(width):
+                if ((x - gx) / gr) ** 2 + ((y - gy) / (gr * ge)) ** 2 <= 1:
+                    g[y][x] = "g"
+        green = [(x, y) for y in range(h) for x in range(width) if g[y][x] == "g"]
+        if len(green) < 4:
+            continue
+        tx, ty = int(round(ctrl[0][0])), 2
+        for x in (tx - 1, tx, tx + 1):
+            g[ty][x] = "t"
+
+        def blob(x0, y0, rx, ry, c, keep="tgo"):
+            n = 0
+            for y in range(max(0, int(y0 - ry) - 1), min(h, int(y0 + ry) + 2)):
+                for x in range(max(0, int(x0 - rx) - 1), min(width, int(x0 + rx) + 2)):
+                    if ((x - x0) / rx) ** 2 + ((y - y0) / ry) ** 2 <= 1 and g[y][x] not in keep:
+                        g[y][x] = c
+                        n += 1
+            return n
+
+        def at(dist):
+            i = min(range(len(along)), key=lambda j: abs(along[j] - dist))
+            j = min(i + 1, len(line) - 1)
+            dx, dy = line[j][0] - line[max(i - 1, 0)][0], line[j][1] - line[max(i - 1, 0)][1]
+            ln = math.hypot(dx, dy) or 1.0
+            return line[i], (-dy / ln, dx / ln)
+        bunkers = water = 0
+        if p > 3:
+            for _ in range(rng.range(1, 3)):
+                (lx, ly), (nx, ny) = at(22 + rng.unit() * 5)
+                off = rng.pick((-1, 1)) * (wid[1] + 0.5 + rng.unit() * 2)
+                bunkers += 1 if blob(lx + nx * off, ly + ny * off, 1.2 + rng.unit(), 1.0 + rng.unit(), "S") else 0
+        for _ in range(rng.range(1, 3)):
+            ang = rng.unit() * math.pi * 2
+            if math.sin(ang) > 0.6:
+                ang += math.pi
+            bunkers += 1 if blob(gx + math.cos(ang) * (gr + 1.3), gy + math.sin(ang) * (gr * ge + 1.3),
+                                 1.0 + rng.unit() * 0.8, 0.9 + rng.unit() * 0.6, "S") else 0
+        if rng.unit() < 0.45:
+            (lx, ly), (nx, ny) = at(along[-1] * (0.35 + rng.unit() * 0.45))
+            off = (rng.unit() - 0.5) * 10
+            water = blob(lx + nx * off, ly + ny * off, 2.5 + rng.unit() * 4, 1.5 + rng.unit() * 1.5, "~")
+        cup = green[rng.below(len(green))]
+        g[cup[1]][cup[0]] = "o"
+        rows = ["".join(r) for r in g]
+        k = _golf_strokes(rows)
+        if k is None or k > p - 2:
+            continue
+        return {"seed": str(seed), "attempt": attempt, "par": p, "yards": yards,
+                "yards_per_cell": yards_per_cell, "doglegs": bends, "bunkers": bunkers,
+                "water_cells": water, "control": [[round(x, 2), round(y, 2)] for x, y in ctrl], "grid": rows}
+    raise ValueError("no playable hole in %d tries" % tries)
+
+
+def golf_stats(hole):
+    """Re-checks a hole from its grid alone: one tee box, one cup on a connected green, every cell a
+    known symbol, the green reachable in regulation (par - 2 shots) by the shot graph, and the stored
+    par matching the stored yardage."""
+    g, breaks = hole["grid"], []
+    cells = "".join(g)
+    bad = set(cells) - set("t=g o,:S^~".replace(" ", ""))
+    if bad:
+        breaks.append("unknown cells %s" % "".join(sorted(bad)))
+    if cells.count("o") != 1:
+        breaks.append("%d cups, need 1" % cells.count("o"))
+    if "t" not in cells:
+        breaks.append("no tee")
+    green = {(x, y) for y, r in enumerate(g) for x, c in enumerate(r) if c in "go"}
+    if green:
+        stack, seen = [next(iter(green))], set()
+        while stack:
+            x, y = stack.pop()
+            if (x, y) in seen:
+                continue
+            seen.add((x, y))
+            stack.extend(q for q in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)) if q in green)
+        if seen != green:
+            breaks.append("green split")
+    k = _golf_strokes(g)
+    if k is None:
+        breaks.append("green unreachable")
+    elif k > hole["par"] - 2:
+        breaks.append("green not reachable in regulation (%d shots, par %d)" % (k, hole["par"]))
+    if golf_par(hole["yards"]) != hole["par"]:
+        breaks.append("par %d does not match %d yards" % (hole["par"], hole["yards"]))
+    return {"rule_breaks": breaks, "par": hole["par"], "yards": hole["yards"], "doglegs": hole.get("doglegs"),
+            "shots_to_green": k, "bunkers": hole.get("bunkers"), "water": cells.count("~") > 0,
+            "fairway_cells": cells.count("="), "green_cells": len(green), "trees": cells.count("^")}
+
+
+def golf_course(seed, holes=18, **kw):
+    """A course: pars dealt from a shuffled 18-hole mix of four par 3s, ten par 4s and four par 5s
+    (par 72; shorter courses take the first `holes`), no two par 3s in a row, then one hole per par."""
+    if not 1 <= holes <= 18:
+        raise ValueError("holes must be 1..18")
+    rng = Rng(seed, "golf-course")
+    for _ in range(200):
+        mix = [3] * 4 + [4] * 10 + [5] * 4
+        for i in range(len(mix) - 1, 0, -1):
+            j = rng.below(i + 1)
+            mix[i], mix[j] = mix[j], mix[i]
+        if all(not (a == b == 3) for a, b in zip(mix, mix[1:])):
+            break
+    out = [golf_hole("%s:%d" % (seed, i + 1), par=mix[i], **kw) for i in range(holes)]
+    return {"seed": str(seed), "holes": out, "par": sum(h["par"] for h in out), "yards": sum(h["yards"] for h in out)}
+
+
 # --- constellation: star field, MST/RNG star figures, Markov names, myth blurbs ---------------
 
 CON_SEED_NAMES = ("andromeda antlia apus aquarius aquila ara aries auriga bootes caelum camelopardalis cancer "
@@ -10562,6 +10775,15 @@ def main(argv=None):
     s.add_argument("--stats", action="store_true", help="stats only")
     s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
 
+    s = sub.add_parser("golf", help="golf hole or course: spline fairway with doglegs, bunkers, water, trees; par from yardage; green reachable in regulation by a shot graph")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--par", type=int, default=0, choices=(0, 3, 4, 5), help="0 rolls 3/4/5 at 2:5:2")
+    s.add_argument("--width", type=int, default=32, help="grid columns (10 yards each)")
+    s.add_argument("--holes", type=int, default=0, help="a course of N holes (par 72 mix for 18)")
+    s.add_argument("--json", action="store_true", help="print the grid and control points")
+    s.add_argument("--stats", action="store_true", help="stats only")
+    s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
+
     s = sub.add_parser("platform", help="Spelunky-style platformer level: room-grid solution path, random chunks, jump-reachability check and repair")
     s.add_argument("--seed", default="0")
     s.add_argument("--rooms", default="4x4", help="room grid WxH")
@@ -11692,6 +11914,48 @@ def main(argv=None):
             res.update(control=tr["control"], path=tr["path"])
         elif not a.stats:
             print(chr(10).join(racetrack_ascii(tr)))
+        print(json.dumps(res))
+    elif a.cmd == "golf":
+        try:
+            if a.range:
+                rows, shapes = [], set()
+                for sd in range(1, a.range + 1):
+                    hole = golf_hole(sd, par=a.par, width=a.width)
+                    shapes.add("".join(hole["grid"]))
+                    st = golf_stats(hole)
+                    st["attempt"] = hole["attempt"]
+                    rows.append(st)
+                med = lambda k: sorted(r[k] for r in rows)[len(rows) // 2]
+                print(json.dumps({"seeds": a.range, "distinct": len(shapes),
+                                  "rule_breaks": sum(len(r["rule_breaks"]) for r in rows),
+                                  "par_counts": {str(q): sum(1 for r in rows if r["par"] == q) for q in (3, 4, 5)},
+                                  "yards_min": min(r["yards"] for r in rows), "yards_max": max(r["yards"] for r in rows),
+                                  "doglegs_p50": med("doglegs"), "bunkers_p50": med("bunkers"),
+                                  "water_share": round(sum(1 for r in rows if r["water"]) / float(len(rows)), 2),
+                                  "rerolled": sum(1 for r in rows if r["attempt"])}))
+                return 0
+            if a.holes:
+                course = golf_course(a.seed, a.holes, width=a.width)
+                res = {"par": course["par"], "yards": course["yards"],
+                       "holes": [golf_stats(hl) for hl in course["holes"]]}
+                res["rule_breaks"] = sum(len(r["rule_breaks"]) for r in res["holes"])
+                if a.json:
+                    for r, hl in zip(res["holes"], course["holes"]):
+                        r["grid"] = hl["grid"]
+                elif not a.stats:
+                    for i, r in enumerate(res["holes"]):
+                        print("hole %2d  par %d  %3d yd  doglegs %d  bunkers %d%s" % (
+                            i + 1, r["par"], r["yards"], r["doglegs"], r["bunkers"], "  water" if r["water"] else ""))
+                print(json.dumps(res))
+                return 0
+            hole = golf_hole(a.seed, par=a.par, width=a.width)
+        except ValueError as e:
+            p.error("golf: %s" % e)
+        res = golf_stats(hole)
+        if a.json:
+            res.update(control=hole["control"], grid=hole["grid"])
+        elif not a.stats:
+            print(chr(10).join(reversed(hole["grid"])))
         print(json.dumps(res))
     elif a.cmd == "platform":
         try:
