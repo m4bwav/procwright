@@ -88,3 +88,50 @@ class TestOthers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAdditions020(unittest.TestCase):
+    def test_new_noise_bounded_and_seeded(self):
+        for fn in (pcg.worley, pcg.simplex):
+            vals = [fn("s", i * 0.37, j * 0.29) for i in range(40) for j in range(40)]
+            self.assertTrue(all(-1.2 <= v <= 1.2 for v in vals), fn.__name__)
+            self.assertEqual(vals, [fn("s", i * 0.37, j * 0.29) for i in range(40) for j in range(40)])
+            self.assertNotEqual(vals, [fn("t", i * 0.37, j * 0.29) for i in range(40) for j in range(40)])
+
+    def test_chunk_order_independent(self):
+        for kind in pcg.NOISE_KINDS:
+            self.assertTrue(pcg.chunk_check("c", kind, 6, 3)["order_independent"], kind)
+
+    def test_room_graph_connected_with_loops(self):
+        for s in range(1, 11):
+            r = pcg.room_graph(s, 100, 60, 14, 0.2)
+            n = len(r["rooms"])
+            self.assertEqual(len(r["mst"]), n - 1, s)
+            self.assertEqual(r["cycles"], len(r["extra"]))
+            self.assertFalse(set(r["mst"]) & set(r["extra"]))
+
+    def test_delaunay_square(self):
+        e = pcg.delaunay([(0, 0), (1, 0), (0, 1), (1, 1.1)])
+        self.assertEqual(len(e), 5)
+
+    def test_keylock(self):
+        self.assertEqual(pcg.keylock(["S.a#E", ".#.A.", "....."]), {"solvable": True, "steps": 6, "keys_used": ["a"]})
+        self.assertFalse(pcg.keylock(["S.#.E", "###A#", "a...."])["solvable"])
+        self.assertTrue(pcg.keylock(["S.#.E", "#.#A#", "a...."])["solvable"])
+
+    def test_erosion_moves_material_deterministically(self):
+        a, b = pcg.heightmap("e", 32), pcg.heightmap("e", 32)
+        ma, mb = pcg.erode(a, "e", 500), pcg.erode(b, "e", 500)
+        self.assertGreater(ma, 0)
+        self.assertEqual(a, b)
+        self.assertEqual(ma, mb)
+
+    def test_diversity(self):
+        self.assertEqual(pcg.diversity(["ab", "ab"]), 0.0)
+        self.assertEqual(pcg.diversity([["ab"], ["ba"]]), 1.0)
+
+    def test_range_default_output_unchanged_without_flags(self):
+        out = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "range", "cave", "--seeds", "5"],
+                             capture_output=True, text=True).stdout
+        self.assertNotIn("diversity", out)
+        self.assertNotIn("heatmap", out)

@@ -5,6 +5,6 @@
 - **fBm.** octaves 4-8, lacunarity 2, gain 0.5. Seed each octave separately or offset it, or octaves line up at the origin.
 - **Variants.** Ridged `1-|n|` (squared for sharper ridges): mountains. Billow `|n|`: clouds, hills. Domain warp (Inigo Quilez): `f(p + k*fbm(p + offset))`, a different constant offset per warp layer; strength 2-4 in noise units gives swirls (`PCG noise --warp 3`).
 - **Terrain recipe (Red Blob Games).** elevation = fBm; redistribute with `pow(e, k)` for flat valleys and sharp peaks; island shaping by distance from centre; biome = table of elevation x moisture, moisture from a second noise.
-- **Erosion.** Hydraulic (droplet) erosion after fBm is the biggest realism gain; thermal erosion relaxes slopes above a talus angle. Fill sinks with Priority-Flood before routing rivers, and seed it from the border outlets when a window has no sea (mapwright L-009).
+- **Erosion.** Hydraulic (droplet) erosion after fBm is the biggest realism gain; `PCG erode --before a.png --out b.png` shows the effect; thermal erosion relaxes slopes above a talus angle. Fill sinks with Priority-Flood before routing rivers, and seed it from the border outlets when a window has no sea (mapwright L-009).
 - **Scale.** Sample at world coordinates times a frequency, never at pixel index, so resolution changes do not change the map.
 - **Seams.** Tileable noise samples a torus (4D for 2D tiles) or blends edges; chunked terrain is seamless for free when noise is a pure function of world coordinates.

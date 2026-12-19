@@ -7,7 +7,7 @@ stable hashes (blake2b), no built-in hash(), no global random.
 
 Commands (run `pcg.py <cmd> -h`):
   seed      derive a stable sub-seed from a master seed and labels
-  noise     value/perlin noise, fBm, ridged, domain warp -> PNG/PGM + stats
+  noise     value/perlin/worley/simplex noise, fBm, ridged, domain warp -> PNG/PGM + stats
   poisson   Bridson Poisson-disc points -> JSON, with a spacing check
   cave      cellular-automata cave grid
   bsp       BSP rooms-and-corridors dungeon grid
@@ -19,6 +19,10 @@ Commands (run `pcg.py <cmd> -h`):
   connect   connectivity and start-exit path check on a grid file
   range     expressive range: metrics over many seeds -> CSV + histograms
   sheet     contact sheet PNG of a grid generator over many seeds
+  chunks    noise built in shuffled chunks must match the whole field
+  rooms     Poisson rooms, Delaunay, minimum spanning tree plus loops -> JSON
+  keylock   key-and-door solvability (BFS over cell and keys held)
+  erode     droplet hydraulic erosion of an fBm heightmap -> PNG
   determinism  run a pcg.py command twice and compare output hashes
 """
 import argparse
@@ -32,7 +36,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -168,7 +172,7 @@ def fbm(fn, seed, x, y, octaves=5, lacunarity=2.0, gain=0.5, ridged=False):
 
 
 def noise_field(args):
-    fn = perlin if args.kind == "perlin" else value_noise
+    fn = NOISE_KINDS[args.kind]
     vals = []
     for j in range(args.height):
         row = []
@@ -590,6 +594,266 @@ def grid_png(path, grids, cols, scale=3, gap=2):
     write_png(path, W, H, img, rgb=True)
 
 
+# ---------------------------------------------------------------- more noise
+def worley(seed, x, y):
+    """Cellular (Worley) noise: F1 distance to one hashed feature point per cell, mapped to about [-1, 1]."""
+    xi, yi = math.floor(x), math.floor(y)
+    best = 9.0
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            cx, cy = xi + dx, yi + dy
+            px = cx + hash2(seed, cx, cy)
+            py = cy + hash2(seed_int(seed, "wy"), cx, cy)
+            best = min(best, (px - x) ** 2 + (py - y) ** 2)
+    return min(math.sqrt(best), 1.0) * 2 - 1
+
+
+_F2 = 0.5 * (math.sqrt(3.0) - 1.0)
+_G2 = (3.0 - math.sqrt(3.0)) / 6.0
+
+
+def simplex(seed, x, y):
+    """2D simplex-lattice noise (the skew OpenSimplex2 also uses), about [-1, 1]; fewer grid artefacts than perlin."""
+    s = (x + y) * _F2
+    i, j = math.floor(x + s), math.floor(y + s)
+    t = (i + j) * _G2
+    x0, y0 = x - (i - t), y - (j - t)
+    i1, j1 = (1, 0) if x0 > y0 else (0, 1)
+    corners = ((0, 0, x0, y0), (i1, j1, x0 - i1 + _G2, y0 - j1 + _G2),
+               (1, 1, x0 - 1 + 2 * _G2, y0 - 1 + 2 * _G2))
+    total = 0.0
+    for di, dj, cx, cy in corners:
+        a = 0.5 - cx * cx - cy * cy
+        if a > 0:
+            gx, gy = _grad(seed, i + di, j + dj)
+            total += a ** 4 * (gx * cx + gy * cy)
+    return total * 99.2
+
+
+NOISE_KINDS = {"perlin": perlin, "value": value_noise, "worley": worley, "simplex": simplex}
+
+
+def chunk_check(seed, kind, size, count):
+    """Generate a noise field whole and as count x count chunks in a shuffled order; they must match."""
+    fn = NOISE_KINDS[kind]
+    n = size * count
+    whole = [[fbm(fn, seed, i * 0.05, j * 0.05, 3) for i in range(n)] for j in range(n)]
+    order = Rng(seed, "chunk-order").shuffle([(cx, cy) for cy in range(count) for cx in range(count)])
+    stitched = [[None] * n for _ in range(n)]
+    for cx, cy in order:
+        for j in range(size):
+            for i in range(size):
+                gi, gj = cx * size + i, cy * size + j
+                stitched[gj][gi] = fbm(fn, seed, gi * 0.05, gj * 0.05, 3)
+    bad = sum(1 for j in range(n) for i in range(n) if stitched[j][i] != whole[j][i])
+    return {"kind": kind, "chunks": count * count, "chunk_size": size, "mismatched_cells": bad,
+            "order_independent": bad == 0}
+
+
+# ---------------------------------------------------------------- room graphs
+def delaunay(pts):
+    """Bowyer-Watson. pts: list of (x, y). Returns sorted list of (i, j) edges, i < j."""
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    mx, my = min(xs), min(ys)
+    d = max(max(xs) - mx, max(ys) - my, 1.0) * 20
+    P = list(pts) + [(mx - d, my - d), (mx + 2 * d, my - d), (mx - d, my + 2 * d)]
+    n = len(pts)
+    tris = [(n, n + 1, n + 2)]
+
+    def circum(t):
+        (ax, ay), (bx, by), (cx, cy) = P[t[0]], P[t[1]], P[t[2]]
+        dd = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by))
+        if dd == 0:
+            return (0.0, 0.0, float("inf"))
+        ux = ((ax * ax + ay * ay) * (by - cy) + (bx * bx + by * by) * (cy - ay) + (cx * cx + cy * cy) * (ay - by)) / dd
+        uy = ((ax * ax + ay * ay) * (cx - bx) + (bx * bx + by * by) * (ax - cx) + (cx * cx + cy * cy) * (bx - ax)) / dd
+        return (ux, uy, (ax - ux) ** 2 + (ay - uy) ** 2)
+
+    for k in range(n):
+        px, py = P[k]
+        bad = [t for t in tris if (lambda c: (px - c[0]) ** 2 + (py - c[1]) ** 2 < c[2])(circum(t))]
+        count = collections.Counter()
+        for t in bad:
+            for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+                count[tuple(sorted(e))] += 1
+        tris = [t for t in tris if t not in bad]
+        for e, c in sorted(count.items()):
+            if c == 1:
+                tris.append((e[0], e[1], k))
+    edges = set()
+    for t in tris:
+        for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            if e[0] < n and e[1] < n:
+                edges.add(tuple(sorted(e)))
+    return sorted(edges)
+
+
+def room_graph(seed, w, h, radius, loops=0.15):
+    """Room centres by Poisson-disc, Delaunay edges, minimum spanning tree, then a share of the
+    leftover edges added back so the map has loops (Tiny Keep style)."""
+    pts = poisson(seed_int(seed, "rooms"), w, h, radius)
+    edges = delaunay(pts) if len(pts) >= 3 else ([(0, 1)] if len(pts) == 2 else [])
+    length = lambda e: math.hypot(pts[e[0]][0] - pts[e[1]][0], pts[e[0]][1] - pts[e[1]][1])
+    parent = list(range(len(pts)))
+
+    def find(a):
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    mst, rest = [], []
+    for e in sorted(edges, key=lambda e: (length(e), e)):
+        ra, rb = find(e[0]), find(e[1])
+        if ra != rb:
+            parent[ra] = rb
+            mst.append(e)
+        else:
+            rest.append(e)
+    extra = sorted(Rng(seed, "loops").shuffle(rest)[:int(round(len(rest) * loops))])
+    return {"rooms": pts, "delaunay": len(edges), "mst": mst, "extra": extra,
+            "edges": sorted(mst + extra), "cycles": len(extra)}
+
+
+# ---------------------------------------------------------------- key and lock
+def keylock(g):
+    """BFS over (cell, keys held). Grid: # wall, S start, E exit, a-z key, A-Z door opened by its
+    lower-case key (no door S or E). Returns steps to E and the keys picked up on that path, or None if unsolvable."""
+    start = goal = None
+    for y, row in enumerate(g):
+        for x, ch in enumerate(row):
+            if ch == "S":
+                start = (x, y)
+            elif ch == "E":
+                goal = (x, y)
+    if start is None or goal is None:
+        raise ValueError("grid needs S and E")
+    h = len(g)
+    q = collections.deque([(start, 0)])
+    prev = {(start, 0): None}
+    while q:
+        (x, y), keys = q.popleft()
+        if (x, y) == goal:
+            steps, node, held = 0, ((x, y), keys), keys
+            while prev[node] is not None:
+                node, steps = prev[node], steps + 1
+            got = [chr(97 + b) for b in range(26) if held >> b & 1]
+            return {"solvable": True, "steps": steps, "keys_used": got}
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if not (0 <= ny < h and 0 <= nx < len(g[ny])):
+                continue
+            ch = g[ny][nx]
+            if ch == WALL or (ch not in "SE" and "A" <= ch <= "Z" and not keys >> (ord(ch) - 65) & 1):
+                continue
+            nk = keys | (1 << (ord(ch) - 97)) if "a" <= ch <= "z" else keys
+            st = ((nx, ny), nk)
+            if st not in prev:
+                prev[st] = ((x, y), keys)
+                q.append(st)
+    return {"solvable": False, "steps": None, "keys_used": []}
+
+
+# ---------------------------------------------------------------- erosion
+def erode(heights, seed, drops, inertia=0.05, capacity=4.0, deposit=0.3, erosion=0.3,
+          evaporate=0.02, gravity=4.0, lifetime=30):
+    """Particle (droplet) hydraulic erosion, after Mei et al. 2007 and Lague's write-up.
+    heights: list of lists of floats, edited in place. Returns total material moved."""
+    h, w = len(heights), len(heights[0])
+    rng = Rng(seed, "erode")
+
+    def sample(x, y):
+        ix, iy = int(x), int(y)
+        fx, fy = x - ix, y - iy
+        a, b = heights[iy][ix], heights[iy][ix + 1]
+        c, d = heights[iy + 1][ix], heights[iy + 1][ix + 1]
+        gx = (b - a) * (1 - fy) + (d - c) * fy
+        gy = (c - a) * (1 - fx) + (d - b) * fx
+        return a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) + c * (1 - fx) * fy + d * fx * fy, gx, gy
+
+    moved = 0.0
+    for _ in range(drops):
+        x, y = rng.unit() * (w - 2), rng.unit() * (h - 2)
+        dx = dy = 0.0
+        speed, water, sed = 1.0, 1.0, 0.0
+        for _ in range(lifetime):
+            ix, iy = int(x), int(y)
+            fx, fy = x - ix, y - iy
+            hh, gx, gy = sample(x, y)
+            dx, dy = dx * inertia - gx * (1 - inertia), dy * inertia - gy * (1 - inertia)
+            ln = math.hypot(dx, dy)
+            if ln == 0:
+                break
+            dx, dy = dx / ln, dy / ln
+            nx, ny = x + dx, y + dy
+            if not (0 <= nx < w - 1 and 0 <= ny < h - 1):
+                break
+            diff = sample(nx, ny)[0] - hh
+            cap = max(-diff * speed * water * capacity, 0.01)
+            wts = ((ix, iy, (1 - fx) * (1 - fy)), (ix + 1, iy, fx * (1 - fy)),
+                   (ix, iy + 1, (1 - fx) * fy), (ix + 1, iy + 1, fx * fy))
+            if sed > cap or diff > 0:
+                amt = min(diff, sed) if diff > 0 else (sed - cap) * deposit
+                sed -= amt
+                for cx, cy, wt in wts:
+                    heights[cy][cx] += amt * wt
+            else:
+                amt = min((cap - sed) * erosion, -diff)
+                sed += amt
+                moved += amt
+                for cx, cy, wt in wts:
+                    heights[cy][cx] -= amt * wt
+            speed = math.sqrt(max(speed * speed + diff * gravity, 0.0))
+            water *= 1 - evaporate
+            x, y = nx, ny
+    return moved
+
+
+def heightmap(seed, size):
+    return [[(fbm(perlin, seed, i * 0.02, j * 0.02, 5) + 1) * 0.5 for i in range(size)] for j in range(size)]
+
+
+def grey_rows(vals):
+    flat = [v for r in vals for v in r]
+    lo, hi = min(flat), max(flat)
+    span = (hi - lo) or 1.0
+    return [bytes(int(round((v - lo) / span * 255)) for v in r) for r in vals]
+
+
+# ---------------------------------------------------------------- range extras
+def diversity(grids):
+    """Mean pairwise share of differing cells (0 = all identical, about 0.5 = unrelated noise)."""
+    flat = ["".join(g) for g in grids]
+    tot, pairs = 0.0, 0
+    for i in range(len(flat)):
+        for j in range(i + 1, len(flat)):
+            a, b = flat[i], flat[j]
+            tot += sum(1 for p, q in zip(a, b) if p != q) / max(len(a), 1)
+            pairs += 1
+    return round(tot / pairs, 4) if pairs else 0.0
+
+
+def heat_png(path, rows, xk, yk, bins=32, scale=6):
+    """2D expressive-range histogram (Smith and Whitehead 2010): x metric across, y metric up."""
+    pts = [(r[xk], r[yk]) for r in rows if r.get(xk) is not None and r.get(yk) is not None]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    cnt = [[0] * bins for _ in range(bins)]
+    for x, y in pts:
+        bx = min(bins - 1, int((x - x0) / ((x1 - x0) or 1) * bins))
+        by = min(bins - 1, int((y - y0) / ((y1 - y0) or 1) * bins))
+        cnt[bins - 1 - by][bx] += 1
+    top = max(max(r) for r in cnt) or 1
+    img = []
+    for r in cnt:
+        line = bytearray()
+        for c in r:
+            v = int(round(255 * math.sqrt(c / top))) if c else 0
+            line += bytes((v, v // 2 if c else 0, 255 - v if c else 0)) * scale
+        img += [bytes(line)] * scale
+    write_png(path, bins * scale, bins * scale, img, rgb=True)
+    return {"heatmap": path, "x": [xk, x0, x1], "y": [yk, y0, y1], "points": len(pts)}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -600,7 +864,7 @@ def main(argv=None):
 
     s = sub.add_parser("noise", help="noise field to PNG + stats")
     s.add_argument("--seed", default="0")
-    s.add_argument("--kind", choices=["perlin", "value"], default="perlin")
+    s.add_argument("--kind", choices=["perlin", "value", "worley", "simplex"], default="perlin")
     s.add_argument("--width", type=int, default=128)
     s.add_argument("--height", type=int, default=128)
     s.add_argument("--scale", type=float, default=0.03)
@@ -665,6 +929,10 @@ def main(argv=None):
     s.add_argument("--width", type=int, default=60)
     s.add_argument("--height", type=int, default=30)
     s.add_argument("--csv")
+    s.add_argument("--diversity", action="store_true", help="add mean pairwise cell difference")
+    s.add_argument("--heatmap", help="2D histogram PNG of --x against --y")
+    s.add_argument("--x", default="floor_share")
+    s.add_argument("--y", default="span_path")
 
     s = sub.add_parser("sheet", help="contact sheet PNG over seeds")
     s.add_argument("generator", choices=list(GENERATORS))
@@ -674,6 +942,29 @@ def main(argv=None):
     s.add_argument("--height", type=int, default=30)
     s.add_argument("--cols", type=int, default=4)
     s.add_argument("--out", required=True)
+
+    s = sub.add_parser("chunks", help="noise made in shuffled chunks must equal the whole field")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--kind", choices=["perlin", "value", "worley", "simplex"], default="perlin")
+    s.add_argument("--size", type=int, default=16)
+    s.add_argument("--count", type=int, default=4)
+
+    s = sub.add_parser("rooms", help="Poisson rooms, Delaunay, MST plus loops")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=float, default=100)
+    s.add_argument("--height", type=float, default=60)
+    s.add_argument("--radius", type=float, default=14)
+    s.add_argument("--loops", type=float, default=0.15, help="share of non-tree edges added back")
+
+    s = sub.add_parser("keylock", help="solvability of a key-and-door grid (BFS over cell and keys)")
+    s.add_argument("grid")
+
+    s = sub.add_parser("erode", help="hydraulic (droplet) erosion of an fBm heightmap")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--size", type=int, default=96)
+    s.add_argument("--drops", type=int, default=20000)
+    s.add_argument("--out")
+    s.add_argument("--before")
 
     s = sub.add_parser("determinism", help="run a pcg.py command twice and compare")
     s.add_argument("rest", nargs=argparse.REMAINDER)
@@ -763,11 +1054,34 @@ def main(argv=None):
                 summary[k] = {"p05": q(0.05), "p50": q(0.5), "p95": q(0.95), "min": vals[0], "max": vals[-1]}
         summary["distinct_outputs"] = len({hashlib.sha256("\n".join(
             GENERATORS[a.generator](sd, a.width, a.height)).encode()).hexdigest() for sd in range(1, a.seeds + 1)})
+        if a.diversity:
+            summary["diversity"] = diversity([GENERATORS[a.generator](sd, a.width, a.height)
+                                              for sd in range(1, a.seeds + 1)])
+        if a.heatmap:
+            summary["heatmap"] = heat_png(a.heatmap, rows, a.x, a.y)
         print(json.dumps(summary))
     elif a.cmd == "sheet":
         grids = [GENERATORS[a.generator](sd, a.width, a.height) for sd in range(a.first, a.first + a.seeds)]
         grid_png(a.out, grids, a.cols)
         print(json.dumps({"out": a.out, "seeds": [a.first, a.first + a.seeds - 1]}))
+    elif a.cmd == "chunks":
+        r = chunk_check(a.seed, a.kind, a.size, a.count)
+        print(json.dumps(r))
+        return 0 if r["order_independent"] else 1
+    elif a.cmd == "rooms":
+        print(json.dumps(room_graph(a.seed, a.width, a.height, a.radius, a.loops)))
+    elif a.cmd == "keylock":
+        r = keylock(read_grid(a.grid))
+        print(json.dumps(r))
+        return 0 if r["solvable"] else 1
+    elif a.cmd == "erode":
+        hm = heightmap(a.seed, a.size)
+        if a.before:
+            write_png(a.before, a.size, a.size, grey_rows(hm))
+        moved = erode(hm, a.seed, a.drops)
+        if a.out:
+            write_png(a.out, a.size, a.size, grey_rows(hm))
+        print(json.dumps({"drops": a.drops, "moved": round(moved, 4), "out": a.out}))
     elif a.cmd == "determinism":
         rest = [r for r in a.rest if r != "--"]
         hashes = []
