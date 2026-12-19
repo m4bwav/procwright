@@ -44,6 +44,64 @@ class TestPlanet(unittest.TestCase):
         self.assertLess(-complex_.min() / 80.0, 0.1)  # complex craters are shallower
         self.assertGreater(complex_[0], complex_[20])  # central peak
 
+    # ---- 0.2.0: every archetype, the renderer and the ground views
+    def test_every_archetype_builds(self):
+        for name in planet.ARCH:
+            pl = planet.generate(name, 2, 128, log=self.quiet)
+            col, em, oc = planet.colorize(pl)
+            self.assertEqual(col.shape, (64, 128, 3), name)
+            self.assertTrue(np.isfinite(col).all() and np.isfinite(em).all(), name)
+            self.assertTrue((col >= 0).all() and (col <= 1).all(), name)
+
+    def test_tonemap_monotonic_and_bounded(self):
+        x = np.linspace(0, 50, 200)[:, None] * np.ones(3)
+        y = planet.tonemap(x)
+        self.assertTrue((np.diff(y[:, 1]) >= -1e-12).all())
+        self.assertTrue(y.min() >= 0 and y.max() <= 1)
+        self.assertAlmostEqual(float(planet.lin2srgb(planet.srgb2lin(np.array(0.5)))), 0.5, places=6)
+
+    def test_star_colours(self):
+        m, a = planet.star_rgb(3200), planet.star_rgb(9000)
+        self.assertGreater(m[0] / m[2], a[0] / a[2])  # red dwarfs are redder
+
+    def test_sky_physics(self):
+        e = planet.sky_optics(dict(planet.ARCH["earthlike"], name="earthlike"))
+        z = planet.sky_dir(e, np.array(80.0), np.array(0.3), 40.0)
+        self.assertGreater(z[2], z[0])  # Rayleigh: blue zenith
+        hz = planet.sky_dir(e, np.array(1.0), np.array(0.3), 40.0)
+        self.assertGreater(hz[0] / hz[2], z[0] / z[2])  # whiter toward the horizon
+        m = planet.sky_optics(dict(planet.ARCH["mars"], name="mars"))
+        mz = planet.sky_dir(m, np.array(60.0), np.array(0.3), 30.0)
+        self.assertGreater(mz[0], mz[2])  # dusty butterscotch sky
+        self.assertIsNone(planet.sky_optics(dict(planet.ARCH["moon"], name="moon")))
+        self.assertLess(planet.scale_height_km(planet.ARCH["earthlike"] | {"name": "earthlike"}), 9.5)
+
+    def test_rays_hit_miss_and_rings(self):
+        pl = planet.generate("saturn", 1, 128, log=self.quiet)
+        col, em, oc = planet.colorize(pl)
+        L = planet.unit([0.3, -0.5, 0.6])
+        o = np.array([[0.0, -10, 0.5], [0.0, -10, 3.0], [0.0, -10, 0.0]])
+        d = np.array([[0.0, 1, 0], [0.0, 1, 0], [0.0, 1, 0.05]])
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        rad, T, cov = planet.render_rays(pl, col, em, oc, None, o, d, L)
+        self.assertEqual(cov[0], 1.0)  # hits the planet
+        self.assertEqual(cov[1], 0.0)  # misses everything
+        a_b, _ = planet.ring_alpha("saturn", np.array([1.7]))
+        a_gap, _ = planet.ring_alpha("saturn", np.array([1.99]))
+        self.assertGreater(a_b[0], a_gap[0])  # Cassini division is thin
+
+    def test_ground_view_small(self):
+        pl = planet.generate("mars", 1, 256, log=self.quiet)
+        col, em, oc = planet.colorize(pl)
+        lev = planet.ground_levels(pl, col, oc, 10.0, 20.0, 0.0, n=64, px0=1.0, nlev=7, em=em)
+        for a, b in zip(lev[:-1], lev[1:]):  # nested: each level is centred on the camera
+            self.assertAlmostEqual(a["size"] * 2, b["size"])
+        img = planet.render_ground(pl, col, em, oc, 10.0, 20.0, 0.0, out_w=96, out_h=54, levels=lev)
+        self.assertEqual(img.shape, (54, 96, 3))
+        self.assertTrue(np.isfinite(img).all() and img.max() > 0)
+        out = planet.tonemap_scene(img)
+        self.assertTrue(out.min() >= 0 and out.max() <= 1)
+
 
 if __name__ == "__main__":
     unittest.main()
