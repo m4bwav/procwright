@@ -6,3 +6,4 @@
 - Definition of Done met in the same PR: wiki Generator-minesweeper page, Recipes and Gallery entries, gallery render `render_minesweeper` (3x5 pixel digits) in tools/wiki_gallery.py, README command line.
 - Description: 'streaky loot drops' swapped for 'no-guess minesweeper' (1021/1024).
 - Eval trigger-51: with 1.00, without 0.00, delta +1.00 (6 runs, 447 s, $1.26).
+- Wrap-up: kept one rule (AGENTS.md DoD: clone the wiki into a uniquely named folder; child 76 found scratchpad/wiki already holding another clone). Dropped at the gate: the heredoc doubled-backslash hook block (already in quirkwright). Released v0.67.0, wiki pages 200, installed copy 0.67.0.
