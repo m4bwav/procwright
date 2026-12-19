@@ -5,6 +5,11 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.46.0] · 2026-12-19
+- C-20261219-sagadlg · `saga --dialogue`: each quest giver's ruler gets a `dialogue`-format conversation offering its hooks (event told in the seed's names, then the quest; accepting ends `quest:<n>`). `saga_dialogue_stats` runs `dialogue_stats` per graph and checks each hook is offered once, by its own giver, with a reachable quest ending; `--stats`/`--range` include it, `--range 30` 0 rule breaks, 30 distinct. Reason: HANDOFF saga/dialogue follow-up.
+- C-20261219-glottal · `cl_cap`: conlang and saga names capitalise the first letter after a leading glottal mark (`'Adu`, was `'adu`). Outputs moved: conlang place/person names and saga names that start with `'`. Everything else unchanged.
+- T-20261219-sagadlg · test_saga_giver_dialogue: cl_cap cases, dialogues pass, every hook offered once, tampered giver and removed quest ending caught, CLI exit codes.
+
 ## [0.45.0] · 2026-12-19
 
 - `saga` command: history + conlang + quest on one seed. Regions, factions and rulers named in the seed's language; quest hooks from the chronicle's open threads (fall, betrayal, war, conquest) with targets drawn only from the history's names. `saga_stats` checks names parse and spell back, hooks match events, quest targets come from history, quests completable. `--range 30` 0 rule breaks, 30 distinct. `quest()` takes an optional `pools=`; existing outputs unchanged.

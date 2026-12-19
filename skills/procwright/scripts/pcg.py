@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.45.0"
+VERSION = "0.46.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -3912,7 +3912,7 @@ def conlang(seed, words=40, places=8, people=8):
 
     def entry(ph, gl, cap=False):
         t = conlang_spell(lang, ph)
-        return {"ph": ph, "text": t[:1].upper() + t[1:] if cap else t, "gloss": gl}
+        return {"ph": ph, "text": cl_cap(t) if cap else t, "gloss": gl}
 
     mods = [m for m in CL_PLACE_MOD if m in lex] or list(lex)
     heads = [h for h in CL_PLACE_HEAD if h in lex] or list(lex)
@@ -4249,6 +4249,14 @@ def history_range(n, regions=16, factions=4, years=200):
 SAGA_HOOK = {"war": "conquest", "betrayal": "serenity", "fall": "knowledge", "conquest": "protection"}
 
 
+def cl_cap(t):
+    """Capitalise the first letter, past a leading glottal mark: 'adu -> 'Adu, not 'adu."""
+    for i, c in enumerate(t):
+        if c.isalpha():
+            return t[:i] + c.upper() + t[i + 1:]
+    return t
+
+
 def _saga_names(rng, lang, count, taken, base, kind):
     nl = _cl_name_lang(lang, kind)
     out = [n for n in base if tuple(n["ph"]) not in taken][:count]
@@ -4259,7 +4267,7 @@ def _saga_names(rng, lang, count, taken, base, kind):
         if conlang_valid(nl, ph) and tuple(ph) not in taken:
             taken.add(tuple(ph))
             t = conlang_spell(lang, ph)
-            out.append({"ph": ph, "text": t[:1].upper() + t[1:], "gloss": kind})
+            out.append({"ph": ph, "text": cl_cap(t), "gloss": kind})
     return out
 
 
@@ -4374,12 +4382,77 @@ def saga_stats(sg):
             "hook_kinds": sorted(h["kind"] for h in sg["hooks"])}
 
 
+def saga_dialogues(sg):
+    """One conversation per quest giver: the ruler greets, the hub offers one topic per hook this giver
+    holds, each topic tells the chronicle event, then offers the hook's quest. Accepting ends the talk
+    with ending 'quest:<n>'; refusing marks the topic done. Graphs use the `dialogue` format."""
+    hst = sg["history"]
+    rn = [n["text"] for n in sg["names"]["regions"]]
+    nm = {f["id"]: f["name"] for f in hst["factions"]}
+    out = []
+    for gid in sorted({h["giver"] for h in sg["hooks"]}):
+        g = hst["factions"][gid]
+        ruler = g["ruler"]
+        nodes = {}
+
+        def node(nid, text, choices):
+            nodes[nid] = {"speaker": ruler, "text": text, "choices": choices}
+        node("greet", "%s of %s receives you." % (ruler, g["name"]),
+             [{"text": "I come to serve.", "goto": "hub"}, {"text": "[Leave]", "end": "left"}])
+        hub, hooks = [], []
+        for n, h in enumerate(sg["hooks"]):
+            if h["giver"] != gid:
+                continue
+            hooks.append(n)
+            e = hst["chronicle"][h["event"]]
+            t = HIST_TEXT[e["kind"]].replace("region {r}", "{r}")
+            told = t.format(*[nm[x] for x in e["actors"]], r=rn[e["region"]] if "region" in e else "")
+            tag = "h%d" % n
+            hub.append({"text": "Tell me of the year %d." % e["year"], "goto": tag + "_1", "if": ["!done_" + tag]})
+            node(tag + "_1", "In the year %d, %s." % (e["year"], told), [
+                {"text": "What would you have me do?", "goto": tag + "_2", "set": ["heard_" + tag]},
+                {"text": "[Back]", "goto": "hub", "set": ["done_" + tag]}])
+            lf = quest_leaves(h["quest"])[0]
+            node(tag + "_2", "%s. Begin with this: %s %s." % (h["quest"]["strategy"].capitalize(), lf["action"], lf["target"]), [
+                {"text": "I'll do it.", "end": "quest:%d" % n, "set": ["accepted_" + tag]},
+                {"text": "Not now.", "goto": "hub", "set": ["done_" + tag]}])
+        hub.append({"text": "Farewell.", "end": "farewell"})
+        node("hub", "What else would you know?", hub)
+        flags = sorted({f for nd in nodes.values() for c in nd["choices"] for f in c.get("set", [])})
+        out.append({"role": "ruler", "npc": ruler, "giver": gid, "hooks": hooks, "topics": ["h%d" % n for n in hooks],
+                    "start": "greet", "flags": flags, "nodes": nodes})
+    return out
+
+
+def saga_dialogue_stats(sg, dls):
+    """Each giver's graph passes dialogue_stats; every hook is offered once, by its own giver's ruler,
+    its 'quest:<n>' ending is reachable, and the event text names the hook's year."""
+    breaks, offered = [], {}
+    for d in dls:
+        st = dialogue_stats(d)
+        breaks += ["dialogue %s: %s" % (d["npc"], b) for b in st["rule_breaks"]]
+        if d["npc"] != sg["history"]["factions"][d["giver"]]["ruler"]:
+            breaks.append("dialogue speaker %s is not ruler of giver %d" % (d["npc"], d["giver"]))
+        for n in d["hooks"]:
+            offered[n] = offered.get(n, 0) + 1
+            if sg["hooks"][n]["giver"] != d["giver"]:
+                breaks.append("hook %d offered by the wrong giver" % n)
+            if "quest:%d" % n not in st.get("endings", []):
+                breaks.append("hook %d quest ending unreachable" % n)
+            if str(sg["hooks"][n]["year"]) not in d["nodes"]["h%d_1" % n]["text"]:
+                breaks.append("hook %d event text lacks its year" % n)
+    for n in range(len(sg["hooks"])):
+        if offered.get(n) != 1:
+            breaks.append("hook %d offered %d times" % (n, offered.get(n, 0)))
+    return breaks
+
+
 def saga_range(n, regions=16, factions=4, years=200, hooks=3):
     breaks, hk, kinds, shapes = 0, [], {}, set()
     for s in range(1, n + 1):
         sg = saga(s, regions, factions, years, hooks)
         st = saga_stats(sg)
-        breaks += len(st["rule_breaks"])
+        breaks += len(st["rule_breaks"]) + len(saga_dialogue_stats(sg, saga_dialogues(sg)))
         hk.append(st["hooks"])
         for k in st["hook_kinds"]:
             kinds[k] = kinds.get(k, 0) + 1
@@ -6346,7 +6419,8 @@ def main(argv=None):
     s.add_argument("--hooks", type=int, default=3)
     s.add_argument("--depth", type=int, default=2, help="quest recursion bound per hook")
     s.add_argument("--json", action="store_true")
-    s.add_argument("--stats", action="store_true", help="name, hook and quest checks only")
+    s.add_argument("--dialogue", action="store_true", help="each quest giver's conversation offering its hooks (dialogue format)")
+    s.add_argument("--stats", action="store_true", help="name, hook, quest and giver-dialogue checks only")
     s.add_argument("--range", type=int, default=0, help="checks and variety over seeds 1..N")
     s.add_argument("--out")
 
@@ -6644,9 +6718,14 @@ def main(argv=None):
         sg = saga(a.seed, a.regions, a.factions, a.years, a.hooks, a.depth)
         if a.stats:
             st = saga_stats(sg)
+            st["rule_breaks"] += saga_dialogue_stats(sg, saga_dialogues(sg))
             print(json.dumps(st, ensure_ascii=False))
             return 0 if not st["rule_breaks"] else 1
-        text = json.dumps(sg, ensure_ascii=False) if a.json else "\n".join(saga_text(sg))
+        if a.dialogue:
+            dls = saga_dialogues(sg)
+            text = json.dumps(dls, ensure_ascii=False) if a.json else "\n\n".join("\n".join(dialogue_text(d)) for d in dls)
+        else:
+            text = json.dumps(sg, ensure_ascii=False) if a.json else "\n".join(saga_text(sg))
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 f.write(text + "\n")

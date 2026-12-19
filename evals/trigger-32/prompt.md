@@ -1,0 +1,1 @@
+In my RPG I generate a world history and quests from it. I want the NPC who gives each quest to actually offer it in a branching conversation, and I want an automatic check that every quest can be accepted through dialogue and that no conversation gets stuck. How do I generate and verify that?
