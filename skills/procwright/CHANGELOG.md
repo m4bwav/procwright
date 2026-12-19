@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.65.0] · 2026-12-19
+- `hashi`: hashi (bridges) puzzle generator. Grown island network with 1-2 bridges per link, island totals as clues, kept only when `hashi_count` on the shared `search_count` (island sums, no crossing, connected) finds exactly one bridging; graded easy/medium/hard; `hashi_stats` re-checks; `--solve`, `--range`, `--blank`, `--json`. TestHashi: count equals brute force, unique and deterministic, golden, checker catches a wrong sum, range, CLI solve. No existing seeded output moved. Reason: Next candidate (puzzle families on search_count), trigger-49.
+
 ## [0.64.0] · 2026-12-19
 - `ship`: ship/vehicle deck plan generator (freighter, warship, yacht): symmetric hull from a half-width profile, spine corridor, rooms packed along both sides with doors onto it, engine aft, bridge at the bow, airlock; `ship_stats` checks sealed hull, symmetry, doors and reachability from the grid alone; `--wreck` adds a shear, hull holes, debris and jammed doors, then digs the fewest debris cells to keep the bridge reachable. Reason: new generator concept (vehicle/shipwreck layouts), trigger-48.
 
