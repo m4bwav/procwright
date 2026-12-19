@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.41.0] · 2026-12-19
+- C-20261219-dialogue · `dialogue` command: NPC conversation graph per seed (role word pools, greet -> hub -> topic branches from a topic set with prerequisites: name, rumor, trade, persuade, quest, secret, threaten; choices carry `if` conditions ("flag"/"!flag") and `set` flags, every return to the hub sets done_<topic> so the state graph is a DAG). `dialogue_stats` walks the (node, flags) state graph: missing gotos, a tested flag nothing sets, unreachable nodes, never-enabled choices, flags never set on a reachable path, stuck states, loops; reports path count, endings, longest path. `--check my.json` runs the same checks on a hand-written graph; `--range` over seeds. Reason: Mark's continue prompt named branching dialogue as the next new concept.
+- T-20261219-dialogue · trigger-27 eval 3/3 with skill, 0/3 without. SKILL.md description: added NPC dialogue graphs, shortened two phrases to stay at 1018 chars.
+
 ## [0.40.0] · 2026-12-19
 - C-20261219-ecosim · `ecosim` command: predator/prey/grass agent ecosystem (Wilensky wolf-sheep) on a torus with a seeded shuffled agent order; `ecosim_stats` checks a births-minus-deaths ledger per step, non-negative counts, final census; outcome and autocorrelation oscillation period; `--range N` coexistence rate and period. Range 30: 0 rule breaks, coexist 30/30, 23 oscillating, period p50 177. Reason: new generator concept (simulation-driven procgen).
 - T-20261219-ecosim · trigger-26 eval 3/3 with skill, 0/3 without.
