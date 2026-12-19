@@ -5,6 +5,8 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.52.1] · 2026-12-19
+- C-20261219-earthgrass · planet.py 0.3.1: earthlike/superearth global albedo greener. Grass (0.55,0.58,0.30) -> (0.42,0.52,0.22), the temperate band no longer mixes in 10% desert, tundra (0.52,0.50,0.42) -> (0.42,0.43,0.30). At 1/4 size the land read flat olive-grey; it now reads green with brown-green tundra. Outputs that moved: albedo and the renders built on it for earthlike, superearth, ocean, eyeball (and `profile` surface colours). Reason: terrain HANDOFF "Fix next".
 ## [0.52.0] · 2026-12-19
 - C-20261219-tensorstreets · `streets --field grid|radial|mix`: tensor-field street directions (Chen et al. 2008). Grid and radial basis elements blended by Gaussian distance weights; each street proposal snaps to the nearest major/minor eigen-direction. New `street_field`, `field_angle`, `field_alignment`; `--range` adds `field_alignment_p50` (0.01 deg steered vs >8 for the same field on an unsteered net). Fieldless output byte-identical (golden unchanged); field networks get their own golden. Picked over back lots because it changes the city's look most (radial ring districts) and back lots need block-interior OBB splitting for less visible gain. Reason: HANDOFF streets follow-up.
 - T-20261219-tensorstreets · test_streets_tensor_field_aligns_and_stays_planar.
