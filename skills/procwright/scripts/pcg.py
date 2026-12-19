@@ -23,6 +23,7 @@ Commands (run `pcg.py <cmd> -h`):
             --lots puts a floorplan building on every street lot, door facing the street
   galaxy    spiral-arm star placement + per-star planetary systems (orbit ratios, frost line, habitable zone)
   loot      weighted loot rolls: independent, shuffle bag or pseudo-random distribution
+  pieces    Tetris piece randomizers (7-bag, 14-bag, NES, TGM history) with drought and flood stats
   connect   connectivity and start-exit path check on a grid file
   range     expressive range: metrics over many seeds -> CSV + histograms
   sheet     contact sheet PNG of a grid generator over many seeds
@@ -44,7 +45,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.55.0"
+VERSION = "0.56.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1743,6 +1744,114 @@ def loot_stats(draws, items):
             best = max(best, gap)
         drought[k] = best
     return {"n": len(draws), "counts": counts, "longest_drought": drought}
+
+
+# ---------------------------------------------------------------- pieces (Tetris randomizers)
+PIECES = "IJLOSTZ"
+PIECE_MODES = ["random", "nes", "bag7", "bag14", "tgm1", "tgm2", "tgm3"]
+
+
+def pieces(seed, n=70, mode="bag7"):
+    """Tetromino sequence from a named randomizer. random: uniform. nes: one reroll (8-sided die,
+    reroll on the 8th face or a repeat). bag7/bag14: shuffle 1 or 2 copies of the set, deal, refill.
+    tgm1: history of 4 (starts ZZZZ), up to 4 rolls to miss it. tgm2: history starts ZSZS, 6 rolls.
+    tgm3: 35-piece pool (5 of each), 6 rolls against the history, and each pick's pool slot is
+    replaced by the piece waiting longest (drought-weighted). TGM modes never open on S, Z or O."""
+    if mode not in PIECE_MODES:
+        raise ValueError("mode must be one of " + ", ".join(PIECE_MODES))
+    rng = Rng(seed, "pieces", mode)
+    out = []
+    if mode == "random":
+        return [rng.pick(PIECES) for _ in range(n)]
+    if mode == "nes":
+        prev = None
+        for _ in range(n):
+            i = rng.below(8)
+            if i == 7 or PIECES[i] == prev:
+                i = rng.below(7)
+            prev = PIECES[i]
+            out.append(prev)
+        return out
+    if mode in ("bag7", "bag14"):
+        bag = []
+        while len(out) < n:
+            if not bag:
+                bag = rng.shuffle(PIECES * (1 if mode == "bag7" else 2))
+            out.append(bag.pop())
+        return out
+    hist = list("ZZZZ" if mode == "tgm1" else "ZSZS")
+    rolls = 4 if mode == "tgm1" else 6
+    pool = [p for p in PIECES for _ in range(5)]
+    wait = {p: 0 for p in PIECES}
+    for k in range(n):
+        if k == 0:
+            pc = rng.pick("IJLT")
+            idx = None
+        else:
+            for r in range(rolls):
+                if mode == "tgm3":
+                    idx = rng.below(len(pool))
+                    pc = pool[idx]
+                else:
+                    pc = rng.pick(PIECES)
+                if pc not in hist or r == rolls - 1:
+                    break
+                if mode == "tgm3":
+                    pool[idx] = max(PIECES, key=lambda p: (wait[p], -PIECES.index(p)))
+        if mode == "tgm3":
+            for p in PIECES:
+                wait[p] += 1
+            wait[pc] = 0
+            if idx is not None:
+                pool[idx] = max(PIECES, key=lambda p: (wait[p], -PIECES.index(p)))
+        hist = hist[1:] + [pc]
+        out.append(pc)
+    return out
+
+
+def piece_stats(seq, window=7):
+    """Droughts and floods: longest gap without each piece (counted from the start), the longest run
+    of one piece, most copies of one piece in any `window` pieces, longest S/Z-only run, repeats."""
+    n = len(seq)
+    counts = {p: seq.count(p) for p in PIECES}
+    gaps = {}
+    for p in PIECES:
+        last, best = -1, 0
+        for i, q in enumerate(seq):
+            if q == p:
+                best = max(best, i - last - 1)
+                last = i
+        gaps[p] = max(best, n - last - 1)
+    run = snake = cur = sz = 0
+    for i, q in enumerate(seq):
+        cur = cur + 1 if i and q == seq[i - 1] else 1
+        run = max(run, cur)
+        sz = sz + 1 if q in "SZ" else 0
+        snake = max(snake, sz)
+    flood = 0
+    for i in range(max(1, n - window + 1)):
+        w = seq[i:i + window]
+        flood = max([flood] + [w.count(p) for p in PIECES])
+    return {"n": n, "counts": counts, "max_drought": max(gaps.values()) if n else 0, "drought": gaps,
+            "longest_run": run, "flood": flood, "snake_run": snake,
+            "repeats": sum(1 for i in range(1, n) if seq[i] == seq[i - 1])}
+
+
+def pieces_compare(seeds=20, n=700, modes=None):
+    """Worst case and mean of each stat over seeds 1..N for every mode; chi2 of counts vs uniform."""
+    rows = {}
+    for m in modes or PIECE_MODES:
+        st = [piece_stats(pieces(sd, n, m)) for sd in range(1, seeds + 1)]
+        tot = {p: sum(s["counts"][p] for s in st) for p in PIECES}
+        exp = sum(tot.values()) / 7.0
+        rows[m] = {"max_drought": max(s["max_drought"] for s in st),
+                   "mean_max_drought": round(sum(s["max_drought"] for s in st) / seeds, 2),
+                   "longest_run": max(s["longest_run"] for s in st),
+                   "flood": max(s["flood"] for s in st),
+                   "snake_run": max(s["snake_run"] for s in st),
+                   "repeat_rate": round(sum(s["repeats"] for s in st) / float(seeds * max(1, n - 1)), 4),
+                   "chi2": round(sum((tot[p] - exp) ** 2 / exp for p in PIECES), 2)}
+    return {"seeds": seeds, "n": n, "modes": rows}
 
 
 # ---------------------------------------------------------------- item affixes
@@ -7451,6 +7560,13 @@ def main(argv=None):
     s.add_argument("--mode", choices=["roll", "bag", "prd"], default="roll")
     s.add_argument("--stats", action="store_true", help="print counts and longest droughts only")
 
+    s = sub.add_parser("pieces", help="Tetris-style piece randomizers (random, nes, 7-bag, 14-bag, TGM history) with drought/flood stats")
+    s.add_argument("--seed", default="0")
+    s.add_argument("-n", type=int, default=70)
+    s.add_argument("--mode", choices=PIECE_MODES, default="bag7")
+    s.add_argument("--stats", action="store_true", help="stats only, no sequence")
+    s.add_argument("--compare", type=int, default=0, help="compare every mode over seeds 1..N")
+
     s = sub.add_parser("rhythm", help="Euclidean drum rhythms + scale-constrained Markov melody as a note list")
     s.add_argument("--seed", default="0")
     s.add_argument("--steps", type=int, default=16, help="steps per bar")
@@ -8153,6 +8269,17 @@ def main(argv=None):
         res = loot_stats(draws, list(table))
         if not a.stats:
             res["draws"] = draws
+        print(json.dumps(res))
+    elif a.cmd == "pieces":
+        if a.n < 1:
+            p.error("pieces: -n must be positive")
+        if a.compare:
+            print(json.dumps(pieces_compare(a.compare, a.n)))
+            return 0
+        seq = pieces(a.seed, a.n, a.mode)
+        res = piece_stats(seq)
+        if not a.stats:
+            res["sequence"] = "".join(seq)
         print(json.dumps(res))
     elif a.cmd == "rhythm":
         kw = dict(steps=a.steps, bars=a.bars, voices=a.voices, scale=a.scale, root=a.root,

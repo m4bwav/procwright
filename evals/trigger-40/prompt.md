@@ -1,0 +1,1 @@
+My falling-block puzzle game feels unfair: players get long waits for the I piece and too many S/Z in a row. How should I randomize the next piece from a seed (7-bag, TGM-style history) and measure droughts and floods to compare the options?
