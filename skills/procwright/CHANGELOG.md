@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.18.1] · 2026-12-19
+- C-20261219-perf · performance pass: timed every grid generator at 256/512/1024 (table in kb/generators.md). `spacecol` keeps each attractor's nearest node incrementally (256x256: >300 s -> 5.9 s); `dla` inlines its RNG step and tracks floor-adjacent cells (512x512: 105 s -> 45 s). Golden and seeded outputs byte-identical (checked 61x33 and 160x90 seeds 1-2 plus the golden test). because: owner steering (performance pass).
+
 ## [0.18.0] · 2026-12-19
 - C-20261219-populate · added `populate` command and `pcg.populate`: encounter placement on any level grid by Dijkstra depth from S (existing S or first floor). Checkpoints P at even depth fractions, treasure $ weighted by depth x4 on dead ends, enemies m weighted (depth/max)^ramp (default 1.5) outside a safe radius (0.15), Chebyshev gap 2; only `.` overwritten. `--range N` with `--gen` reports pacing. range 20 seeds 60x30: 8 enemies and 4 treasure every seed on cave/bsp/walk/maze/sieve/lockkey/mission; enemy depth p50 0.69-0.75, far-third share p50 0.5-0.63 (ramp 0: 0.25). Tests: determinism, only floor changed, one region kept, safe radius, ramp deepens enemies vs flat, existing S kept, CLI. Golden test pins every grid generator at 48x24 seeds 1-2 and fails when a generator is added unpinned. Trigger eval trigger-8. pcg.py VERSION fixed (said 0.16.0 in 0.17.0). No existing seeded output moved. because: owner steering (patrol/encounter placement, cross-version golden test).
 
