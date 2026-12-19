@@ -49,7 +49,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -731,12 +731,12 @@ def colorize(pl):
         wet = 0.55 * coast + 0.45 * (0.5 + noise.fbm(P, 3, 5, k=72)) - 0.35 * np.exp(-((lat - 25) / 9) ** 2)
         wet += 0.3 * np.exp(-(lat / 10) ** 2)
         wet = np.clip(wet + 0.15 * np.log1p(pl["acc"] / pl["acc"].mean()) * 0.2, 0, 1)
-        desert = np.array([0.80, 0.68, 0.48]); grass = np.array([0.55, 0.58, 0.30])
+        desert = np.array([0.80, 0.68, 0.48]); grass = np.array([0.42, 0.52, 0.22])
         forest = np.array([0.16, 0.30, 0.13]); rain = np.array([0.08, 0.24, 0.08])
-        tundra = np.array([0.52, 0.50, 0.42]); taiga = np.array([0.17, 0.25, 0.17])
+        tundra = np.array([0.42, 0.43, 0.30]); taiga = np.array([0.17, 0.25, 0.17])
         rock = np.array([0.45, 0.40, 0.36]); snow = np.array([0.95, 0.96, 0.98])
         warm = lerpc(lerpc(desert, grass, smoothstep(0.25, 0.45, wet)), rain, smoothstep(0.55, 0.8, wet))
-        temp = lerpc(lerpc(grass * 0.9 + desert * 0.1, forest, smoothstep(0.3, 0.6, wet)), forest, 0)
+        temp = lerpc(lerpc(grass, forest, smoothstep(0.3, 0.6, wet)), forest, 0)
         cold = lerpc(tundra, taiga, smoothstep(0.35, 0.6, wet))
         land = lerpc(lerpc(cold, temp, smoothstep(0, 10, T)), warm, smoothstep(14, 22, T))
         land = lerpc(land, rock, smoothstep(0.05, 0.12, slope) * 0.7)
