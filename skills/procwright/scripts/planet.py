@@ -12,12 +12,20 @@ Unlike pcg.py this script needs numpy, scipy and Pillow (pip install numpy scipy
 
 Commands:
   make    one planet: equirectangular height (16-bit PNG + metres in JSON), albedo,
-          emission and normal maps, a globe render, a surface render and stats
+          emission and normal maps, a globe render, a ground render and stats
+  ground  base-site views at eye height: ranked sites (land, shore, open ocean), best azimuth
+  orbit   a low-orbit window: curved limb, true-scale atmosphere, a coastline or rough region
+  space   the ship's view: planet at any phase, the star (M..A) in frame, an optional moon
   sheet   every archetype (or a list) side by side in one contact sheet
   check   physical checks on a made planet: hypsometry, relief vs gravity, crater SFD slope
   list    the archetypes and their parameters
 
-Archetypes: earthlike, superearth, moon, mars, venus, lava, deadworld, europa.
+Archetypes (26): earthlike, superearth, ocean, hycean, snowball, eyeball, desert, carbon,
+deadworld, mars, venus, lava, moon, mercury, europa, ganymede, callisto, io, titan, enceladus,
+pluto, jupiter, saturn, neptune, uranus, hotjupiter.
+Rendering is physically based: linear light, Rayleigh/Mie/absorption single scattering plus a
+two-stream diffuse term, Minnaert / Lommel-Seeliger / Fresnel-GGX reflectance, black-body stars,
+ACES or photographic tone mapping (kb/planetary-terrain.md, "Making it look photographic").
 The rules every archetype follows:
   * relief limit scales with 1/g (strength of rock vs weight of the pile)
   * craters follow a cumulative size-frequency law N(>D) ~ D^-2; simple bowls (d/D~0.2)
@@ -40,7 +48,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -875,7 +883,7 @@ def colorize(pl):
             elif prng.uniform() < 0.4:
                 col = lerpc(col, greenish, np.exp(-((ang - rad * 1.3) / (0.3 * rad)) ** 2) * 0.6)
             if prng.uniform() < 0.3:
-                em = em + (smoothstep(rad * 0.6, rad * 0.2, ang) * 2.0)[..., None] * np.array([1.0, 0.35, 0.08])
+                em = em + (smoothstep(rad * 0.18, rad * 0.05, ang) * 0.8)[..., None] * np.array([1.0, 0.35, 0.08])
     elif name == "titan":
         lat = np.degrees(LAT)
         lake = (lat > 55) & (h < np.quantile(h[lat > 55], 0.35))
@@ -1081,11 +1089,15 @@ def tonemap(x, exposure=1.0):
     return lin2srgb(y)
 
 
-def sky_optics(A):
+def sky_optics(A, real=False):
+    """Optics for the archetype. real=True uses the true scale height (close and orbital views);
+    otherwise the exaggerated visual one that lets a whole globe show its limb."""
     S = SKY.get(A["name"])
     if S is None or A["atm"] <= 0.001 and A["name"] != "pluto":
         return None
     H = S["H"]
+    if real:
+        H = min(H, max(scale_height_km(A) / A["R"], 0.0008))
     bR = S["tR"] * RAY / H
     bM = S["tM"] / H
     bA = np.array(S["ab"]) / H
@@ -1109,31 +1121,6 @@ def _sun_od(p, L, O, m=6):
         hq = np.sqrt((q * q).sum(-1)) - 1
         od += np.where(hq >= 0, np.exp(-np.clip(hq, 0, None) / O["H"]), 60.0) * ds
     return od
-
-
-def atmosphere(org, tmax, L, O, n=14):
-    """Single scattering along orthographic rays (direction -z) from org over tmax.
-    Returns in-scattered radiance (sun = 1) and the view transmittance, both (M,3)."""
-    dirv = np.array([0.0, 0.0, -1.0])
-    mu = float(dirv @ L)  # cos of the scattering angle: light travels -L, leaves along -dirv
-    pR = 3 / (16 * math.pi) * (1 + mu * mu)
-    g = O["gM"]
-    pM = (1 - g * g) / (4 * math.pi * (1 + g * g - 2 * g * mu) ** 1.5)
-    ds = tmax / n
-    od = np.zeros((len(org), 3)); ins = np.zeros((len(org), 3))
-    sc = O["bR"] * pR + O["bM"] * O["mie"] * pM
-    for k in range(n):
-        p = org + dirv * ((k + 0.5) * ds)[:, None]
-        hgt = np.sqrt((p * p).sum(-1)) - 1
-        rho = np.exp(-np.clip(hgt, 0, None) / O["H"])
-        so = _sun_od(p, L, O)
-        Ts = np.exp(-so[:, None] * O["ext"])
-        half = od + (rho * ds)[:, None] * O["ext"] * 0.5
-        ins += (rho * ds)[:, None] * sc * np.exp(-half) * Ts
-        od += (rho * ds)[:, None] * O["ext"]
-    # cheap multiple-scattering lift: thick hazes glow instead of going black
-    ms = np.clip(1 - np.exp(-od), 0, 1) * O["scat"] / (O["tau"] + 1e-6) * 0.08
-    return (ins * 4 * math.pi * 0.25 + ms * 0) , np.exp(-od)
 
 
 def starfield(Hh, W, seed=7, density=1.0, milky=True):
@@ -1191,12 +1178,164 @@ def ring_alpha(name, r):
     return a, col
 
 
-def render_planet(pl, col, em, ocean, clouds, bg, center, rpx, view=(15, -30), sun=None, exposure=None):
-    """Draw one planet into the linear HDR canvas bg (modified copy returned).
-    sun is a direction in camera space (x right, y up, z toward the viewer); tidally locked
-    worlds take it from their substellar point when sun is None."""
+def atmosphere_rays(org, dirs, tmax, L, O, n=14):
+    """Single scattering along arbitrary rays (planet frame, radii). Returns in-scattered
+    radiance (sun irradiance = 1) and view transmittance, both (M,3)."""
+    mu = -(dirs @ -L)  # cos of the angle between light travel (-L) and the ray back to the eye (-d)
+    mu = (dirs @ L) * 1.0
+    pR = (3 / (16 * math.pi) * (1 + mu * mu))[:, None]
+    g = O["gM"]
+    pM = ((1 - g * g) / (4 * math.pi * (1 + g * g - 2 * g * mu) ** 1.5))[:, None]
+    ds = tmax / n
+    od = np.zeros((len(org), 3)); ins = np.zeros((len(org), 3))
+    sc = O["bR"] * pR + O["bM"] * O["mie"] * pM
+    for k in range(n):
+        p = org + dirs * ((k + 0.5) * ds)[:, None]
+        hgt = np.sqrt((p * p).sum(-1)) - 1
+        rho = np.exp(-np.clip(hgt, 0, None) / O["H"])
+        Ts = np.exp(-_sun_od(p, L, O)[:, None] * O["ext"])
+        half = od + (rho * ds)[:, None] * O["ext"] * 0.5
+        ins += (rho * ds)[:, None] * sc * np.exp(-half) * Ts
+        od += (rho * ds)[:, None] * O["ext"]
+    return ins * math.pi, np.exp(-od)
+
+
+def _ring_n(name):
+    return np.array([0.0, 0.0, 1.0])
+
+
+def render_rays(pl, col, em, ocean, clouds, o, d, Lw, real_atm=False):
+    """Shade rays (planet frame, unit radius, z = spin axis) against the planet, its atmosphere
+    and rings. Returns radiance (N,3), background transmittance (N,3) and coverage (N,)."""
     A, h = pl["A"], pl["h"]
     name = A["name"]
+    O = sky_optics(A, real_atm)
+    gas = A["tect"] == "gas"
+    deck = A.get("deck") or name == "venus"
+    N_ = len(o)
+    rad = np.zeros((N_, 3)); Tbg = np.ones((N_, 3)); cover = np.zeros(N_)
+    b = (o * d).sum(-1); c0 = (o * o).sum(-1)
+    disc = b * b - (c0 - 1)
+    sq = np.sqrt(np.clip(disc, 0, None))
+    t_hit = -b - sq
+    hit = (disc > 0) & (t_hit > 0)
+    if hit.any():
+        p = o[hit] + d[hit] * t_hit[hit][:, None]
+        V = -d[hit]
+        lat = np.arcsin(np.clip(p[:, 2], -1, 1)); lon = np.arctan2(p[:, 1], p[:, 0])
+        geo = p @ Lw
+        C = srgb2lin(deck_map(pl, lat, lon) if deck else sample(col, lat, lon))
+        if not (gas or deck):
+            nzp = pl["noise"]
+            C = C * (1 + 0.07 * nzp.perlin(p[:, 0] * 300, p[:, 1] * 300, p[:, 2] * 300)
+                     + 0.05 * nzp.perlin(p[:, 0] * 1300, p[:, 1] * 1300, p[:, 2] * 1300))[:, None]
+        E = sample(em, lat, lon)
+        OC = sample(ocean, lat, lon)
+        if gas or deck:
+            Nn = p
+        else:
+            exag = {"moon": 4, "europa": 8, "mars": 4, "venus": 6, "lava": 6, "mercury": 4, "callisto": 4,
+                    "enceladus": 3, "io": 6, "pluto": 5, "ganymede": 6}.get(name, 5)
+            gg = pl.setdefault("_grad", {})
+            if exag not in gg:
+                gg[exag] = normals_world(np.where(ocean > 0, 0, h), A["R"], pl["LAT"], exag)
+            gx, gy = gg[exag]
+            GX = sample(gx, lat, lon); GY = sample(gy, lat, lon)
+            ep = np.stack([-np.sin(lon), np.cos(lon), np.zeros_like(lon)], -1)
+            np_ = np.stack([-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)], -1)
+            Nn = p - GX[:, None] * ep - GY[:, None] * np_
+            Nn /= np.linalg.norm(Nn, axis=-1, keepdims=True) + 1e-9
+        lam = np.clip(Nn @ Lw, 0, 1)
+        mu = np.clip((p * V).sum(-1), 1e-3, 1)
+        mu0 = np.clip(geo, 0, 1)
+        if O is not None:
+            Ts = np.exp(-_sun_od(p * (1 + (3 * O["H"] if deck else 0.0005)), Lw, O)[:, None] * O["ext"])
+            amb = (diffuse_sky(O, max(5.0, 30.0)) * 1.2 + (1 - np.exp(-O["tau"])) * O["scat"] / (O["tau"] + 1e-6) * 0.1) \
+                * np.clip(geo + 0.25, 0, 1)[:, None]
+        else:
+            Ts = np.ones((len(p), 3)); amb = np.zeros((len(p), 3))
+        if O is None:
+            shade = lam * (0.4 + 0.6 * 2 * mu0 / (mu0 + mu + 1e-6) * smoothstep(0.0, 0.05, mu0))
+            direct = shade[:, None]
+        elif gas or deck:
+            k = 0.85 if gas else 0.9
+            direct = (mu0 ** k * mu ** (k - 1))[:, None] * np.clip(geo * 8, 0, 1)[:, None]
+        else:
+            direct = lam[:, None] * smoothstep(-0.02, 0.06, geo)[:, None]
+        r = C * (direct * Ts + amb)
+        if OC.max() > 0:
+            Hv = Lw[None, :] + V; Hv /= np.linalg.norm(Hv, axis=-1, keepdims=True)
+            NH = np.clip((Nn * Hv).sum(-1), 0, 1)
+            NV = np.clip((Nn * V).sum(-1), 0, 1)
+            F = 0.02 + 0.98 * (1 - NV) ** 5
+            a2 = 0.004
+            D = a2 / (math.pi * ((NH * NH) * (a2 - 1) + 1) ** 2)
+            glint = D * 0.25 * F / np.maximum(NV, 0.05) * lam * 0.6
+            r = r * (1 - OC[:, None] * F[:, None]) + OC[:, None] * (glint[:, None] * Ts + F[:, None] * amb * 2)
+        if clouds is not None:
+            CL = sample(clouds, lat, lon)
+            off = 0.004 * (Lw[None, :] - geo[:, None] * p)
+            ps = p + off; ps /= np.linalg.norm(ps, axis=-1, keepdims=True)
+            CS = sample(clouds, np.arcsin(np.clip(ps[:, 2], -1, 1)), np.arctan2(ps[:, 1], ps[:, 0]))
+            r = r * (1 - 0.75 * CS)[:, None]
+            cl_shade = (0.25 + 0.75 * mu0 + 0.25 * (CL - CS)) * np.clip(geo * 6 + 0.1, 0, 1)
+            crad = 0.85 * (cl_shade[:, None] * Ts + amb * 1.5)
+            r = r * (1 - CL[:, None]) + CL[:, None] * crad
+        night = 1 - smoothstep(-0.1, 0.05, geo)
+        if name in ("lava", "io", "hotjupiter"):
+            r = r + E * (0.6 + 0.6 * night[:, None])
+        else:
+            r = r + E * night[:, None] * 0.5
+        if name in RINGS and abs(Lw[2]) > 1e-4:  # ring shadow on the planet
+            t = -p[:, 2] / Lw[2]
+            q = p + t[:, None] * Lw[None, :]
+            al, _ = ring_alpha(name, np.linalg.norm(q, axis=-1))
+            r = r * (1 - np.where(t > 0, al, 0))[:, None]
+        rad[hit] = r
+        Tbg[hit] = 0; cover[hit] = 1
+    if O is not None:
+        discA = b * b - (c0 - O["top"] ** 2)
+        sqA = np.sqrt(np.clip(discA, 0, None))
+        tA0 = np.clip(-b - sqA, 0, None); tA1 = -b + sqA
+        if deck:
+            dd = b * b - (c0 - (1 + 3 * O["H"]) ** 2)
+            td = -b - np.sqrt(np.clip(dd, 0, None))
+            tA1 = np.where(hit & (dd > 0) & (td > 0), td, np.where(hit, t_hit, tA1))
+        else:
+            tA1 = np.where(hit, t_hit, tA1)
+        inA = (discA > 0) & (tA1 > tA0)
+        if inA.any():
+            ins, Tv = atmosphere_rays(o[inA] + d[inA] * tA0[inA][:, None], d[inA], tA1[inA] - tA0[inA], Lw, O)
+            rad[inA] = rad[inA] * Tv + ins
+            Tbg[inA] = Tbg[inA] * Tv
+    if name in RINGS:
+        dz = d[:, 2]
+        tr = np.where(np.abs(dz) > 1e-6, -o[:, 2] / np.where(np.abs(dz) > 1e-6, dz, 1), -1)
+        q = o + d * tr[:, None]
+        rq = np.linalg.norm(q, axis=-1)
+        al, rc = ring_alpha(name, rq)
+        vis = (tr > 0) & (al > 0) & (~hit | (tr < t_hit))
+        if vis.any():
+            qv = q[vis]
+            bb = qv @ Lw; cc2 = (qv * qv).sum(-1) - 1
+            shadow = (bb < 0) & (bb * bb - cc2 > 0)
+            lit_side = np.sign(Lw[2]) == np.sign(o[vis, 2])
+            aL = abs(Lw[2])
+            base = srgb2lin(rc[vis])
+            av = al[vis]
+            rr_ = np.where(lit_side[:, None], base * (0.25 + aL) * 0.9,
+                           base * (1 - av)[:, None] * 0.6 * (0.2 + aL)) * (~shadow)[:, None]
+            rad[vis] = rad[vis] * (1 - av)[:, None] + av[:, None] * rr_
+            Tbg[vis] = Tbg[vis] * (1 - av)[:, None]
+            cover[vis] = np.maximum(cover[vis], av)
+    return rad, Tbg, cover
+
+
+def render_planet(pl, col, em, ocean, clouds, bg, center, rpx, view=(15, -30), sun=None, exposure=None):
+    """Orthographic planet drawn into the linear HDR canvas bg (copy returned). sun is a direction
+    in camera space (x right, y up, z toward the viewer); tidally locked worlds take it from their
+    substellar point when sun is None."""
+    A = pl["A"]; name = A["name"]
     out = bg.copy()
     Hc, Wc = out.shape[:2]
     cx, cy = center
@@ -1207,8 +1346,8 @@ def render_planet(pl, col, em, ocean, clouds, bg, center, rpx, view=(15, -30), s
     if x0 >= x1 or y0 >= y1:
         return out
     yy, xx = np.mgrid[y0:y1, x0:x1]
-    u = (xx + 0.5 - cx) / rpx; v = -(yy + 0.5 - cy) / rpx
-    rr = u * u + v * v
+    u = ((xx + 0.5 - cx) / rpx).ravel(); v = (-(yy + 0.5 - cy) / rpx).ravel()
+    keep = u * u + v * v < reach * reach
     c, e, n = cam_basis(view)
     if sun is None:
         if A.get("locked"):
@@ -1220,130 +1359,54 @@ def render_planet(pl, col, em, ocean, clouds, bg, center, rpx, view=(15, -30), s
             sun = (-0.55, 0.35, 0.76)
     L = unit(sun)
     Lw = L[0] * e + L[1] * n + L[2] * c
-    reg = out[y0:y1, x0:x1]
-    inside = rr < 1
-    gas = A["tect"] == "gas"
-    deck = A.get("deck") or name == "venus"
-    # ---- surface radiance
-    if inside.any():
-        ui, vi = u[inside], v[inside]
-        zi = np.sqrt(1 - ui * ui - vi * vi)
-        p = ui[:, None] * e + vi[:, None] * n + zi[:, None] * c
-        lat = np.arcsin(np.clip(p[:, 2], -1, 1)); lon = np.arctan2(p[:, 1], p[:, 0])
-        geo = p @ Lw
-        if deck:
-            C = srgb2lin(deck_map(pl, lat, lon))
-        else:
-            C = srgb2lin(sample(col, lat, lon))
-        E = sample(em, lat, lon)
-        OC = sample(ocean, lat, lon)
-        if gas or deck:
-            N = p
-        else:
-            exag = {"moon": 4, "europa": 8, "mars": 4, "venus": 6, "lava": 6, "mercury": 4, "callisto": 4,
-                    "enceladus": 3, "io": 6, "pluto": 5, "ganymede": 6}.get(name, 5)
-            gx, gy = pl.setdefault("_grad", {}).get(exag) or (None, None)
-            if gx is None:
-                gx, gy = normals_world(np.where(ocean > 0, 0, h), A["R"], pl["LAT"], exag)
-                pl["_grad"][exag] = (gx, gy)
-            GX = sample(gx, lat, lon); GY = sample(gy, lat, lon)
-            ep = np.stack([-np.sin(lon), np.cos(lon), np.zeros_like(lon)], -1)
-            np_ = np.stack([-np.sin(lat) * np.cos(lon), -np.sin(lat) * np.sin(lon), np.cos(lat)], -1)
-            N = p - GX[:, None] * ep - GY[:, None] * np_
-            N /= np.linalg.norm(N, axis=-1, keepdims=True) + 1e-9
-        lam = np.clip(N @ Lw, 0, 1)
-        mu = np.clip(zi, 1e-3, 1)
-        mu0 = np.clip(geo, 0, 1)
-        pc = np.stack([ui, vi, zi], -1)  # camera-space surface points
-        if O is not None:
-            Ts = np.exp(-_sun_od(pc * (1 + (3 * O["H"] if deck else 0.0005)), L, O)[:, None] * O["ext"])
-            amb = (1 - np.exp(-O["tau"])) * O["scat"] / (O["tau"] + 1e-6) * np.clip(geo + 0.25, 0, 1)[:, None] * 0.35
-        else:
-            Ts = np.ones((len(ui), 3)); amb = np.zeros((len(ui), 3))
-        if O is None:  # airless regolith: Lommel-Seeliger with a little Lambert, hard terminator
-            shade = lam * (0.4 + 0.6 * 2 * mu0 / (mu0 + mu + 1e-6) * smoothstep(0.0, 0.05, mu0))
-            direct = shade[:, None]
-        elif gas or deck:  # Minnaert limb darkening on cloud tops
-            k = 0.85 if gas else 0.9
-            direct = (mu0 ** k * mu ** (k - 1))[:, None] * np.clip(geo * 8, 0, 1)[:, None]
-        else:
-            direct = lam[:, None] * smoothstep(-0.02, 0.06, geo)[:, None]
-        rad = C * (direct * Ts + amb)
-        # oceans: Fresnel-weighted sky reflection and a GGX-ish sun glint
-        if OC.max() > 0:
-            V = c
-            Hv = Lw + V; Hv = Hv / np.linalg.norm(Hv)
-            NH = np.clip(N @ Hv, 0, 1)
-            F = 0.02 + 0.98 * (1 - np.clip(N @ V, 0, 1)) ** 5
-            a2 = 0.004
-            D = a2 / (math.pi * ((NH * NH) * (a2 - 1) + 1) ** 2)
-            glint = D * 0.25 * F / np.maximum(np.clip(N @ V, 0, 1) * 1, 0.05) * lam * 0.6
-            rad = rad * (1 - OC[:, None] * F[:, None]) + OC[:, None] * (glint[:, None] * Ts + F[:, None] * amb * 2)
-        if clouds is not None:
-            CL = sample(clouds, lat, lon)
-            # shadow: cloud density a little toward the sun
-            off = 0.004 * (Lw - geo[:, None] * p)
-            ps = p + off; ps /= np.linalg.norm(ps, axis=-1, keepdims=True)
-            CS = sample(clouds, np.arcsin(np.clip(ps[:, 2], -1, 1)), np.arctan2(ps[:, 1], ps[:, 0]))
-            rad = rad * (1 - 0.75 * CS)[:, None]
-            cl_shade = (0.25 + 0.75 * mu0 + 0.25 * (CL - CS)) * np.clip(geo * 6 + 0.1, 0, 1)
-            crad = 0.85 * (cl_shade[:, None] * Ts + amb * 1.5)
-            rad = rad * (1 - CL[:, None]) + CL[:, None] * crad
-        # emission: city lights only at night, magma and self-glow always
-        night = 1 - smoothstep(-0.1, 0.05, geo)
-        if name in ("lava", "io", "hotjupiter"):
-            rad = rad + E * (0.6 + 0.6 * night[:, None])
-        else:
-            rad = rad + E * night[:, None] * 0.5
-        # ring shadow on the planet
-        if name in RINGS:
-            a = np.array([0.0, math.cos(math.radians(view[0])), math.sin(math.radians(view[0]))])
-            aL = a @ L
-            if abs(aL) > 1e-4:
-                t = -(pc @ a) / aL
-                q = pc + t[:, None] * L
-                al, _ = ring_alpha(name, np.linalg.norm(q, axis=-1))
-                rad = rad * (1 - np.where(t > 0, al, 0))[:, None]
-        if O is not None:
-            ztop = np.sqrt(np.clip(O["top"] ** 2 - ui * ui - vi * vi, 0, None))
-            org = np.stack([ui, vi, ztop], -1)
-            zend = np.sqrt(np.clip((1 + 3 * O["H"]) ** 2 - ui * ui - vi * vi, 0, None)) if deck else zi
-            ins, Tv = atmosphere(org, ztop - zend, L, O)
-            rad = rad * Tv + ins
-        reg[inside] = rad
-    # ---- atmosphere seen beyond the limb
-    if O is not None:
-        ring_m = (rr >= 1) & (rr < O["top"] ** 2)
-        if ring_m.any():
-            uo, vo = u[ring_m], v[ring_m]
-            zt = np.sqrt(O["top"] ** 2 - uo * uo - vo * vo)
-            ins, Tv = atmosphere(np.stack([uo, vo, zt], -1), 2 * zt, L, O)
-            reg[ring_m] = reg[ring_m] * Tv + ins
-    # ---- rings
-    if name in RINGS:
-        a = np.array([0.0, math.cos(math.radians(view[0])), math.sin(math.radians(view[0]))])
-        if abs(a[2]) > 1e-3:
-            zq = -(a[1] * v) / a[2]
-            q = np.stack([u, v, zq], -1)
-            rq = np.linalg.norm(q, axis=-1)
-            al, rc = ring_alpha(name, rq)
-            zs = np.sqrt(np.clip(1 - rr, 0, None))
-            vis = (al > 0) & (~inside | (zq > zs))
-            if vis.any():
-                qv = q[vis]
-                b = qv @ L; cc2 = (qv * qv).sum(-1) - 1
-                shadow = (b < 0) & (b * b - cc2 > 0)
-                lit_side = np.sign(a @ L) == np.sign(a[2])
-                aL = abs(a @ L)
-                if lit_side:
-                    ringrad = srgb2lin(rc[vis]) * (0.25 + aL) * 0.9
-                else:
-                    ringrad = srgb2lin(rc[vis]) * (1 - al[vis])[:, None] * 0.6 * (0.2 + aL)
-                ringrad = ringrad * (~shadow)[:, None]
-                av = al[vis][:, None]
-                reg[vis] = reg[vis] * (1 - av) + av * ringrad
-    out[y0:y1, x0:x1] = reg
+    o = (u[keep, None] * e + v[keep, None] * n + 20.0 * c)
+    d = np.broadcast_to(-c, o.shape).copy()
+    rad, Tbg, cover = render_rays(pl, col, em, ocean, clouds, o, d, Lw)
+    reg = out[y0:y1, x0:x1].reshape(-1, 3)
+    sub = reg[keep]
+    reg[keep] = sub * Tbg + rad
+    out[y0:y1, x0:x1] = reg.reshape(y1 - y0, x1 - x0, 3)
     return out
+
+
+def look_basis(fwd, up_hint=(0, 0, 1)):
+    f = unit(fwd)
+    r = np.cross(f, up_hint)
+    if np.linalg.norm(r) < 1e-6:
+        r = np.cross(f, [0, 1, 0])
+    r = unit(r); u = np.cross(r, f)
+    return f, r, u
+
+
+def render_persp(pl, col, em, ocean, clouds, cam, fwd, W=1920, H=1080, fov=60.0, sun_w=None, up=(0, 0, 1),
+                 bg=None, star=None, real_atm=True):
+    """Perspective view from cam (planet frame, radii) looking along fwd: approach shots, low
+    orbit with the curved limb, a moon's sky. sun_w: direction to the star in the planet frame."""
+    f, r, u = look_basis(fwd, up)
+    t = math.tan(math.radians(fov / 2))
+    yy, xx = np.mgrid[0:H, 0:W]
+    sx = ((xx + 0.5) / W * 2 - 1) * t; sy = (1 - (yy + 0.5) / H * 2) * t * H / W
+    d = f[None, None, :] + sx[..., None] * r + sy[..., None] * u
+    d = (d / np.linalg.norm(d, axis=-1, keepdims=True)).reshape(-1, 3)
+    o = np.broadcast_to(np.asarray(cam, float), d.shape).copy()
+    Lw = unit(sun_w if sun_w is not None else (1, -0.4, 0.3))
+    if bg is None:
+        bg = starfield(H, W, seed=21, milky=True)
+    if star is not None:
+        bg = draw_star(bg, d.reshape(H, W, 3), Lw, *star)
+    rad, Tbg, cover = render_rays(pl, col, em, ocean, clouds, o, d, Lw, real_atm)
+    return (bg.reshape(-1, 3) * Tbg + rad).reshape(H, W, 3)
+
+
+def draw_star(bg, dirs, Lw, cls="G", rdeg=0.27, glare=1.0):
+    """The star's photosphere (limb darkened) and a glare halo, seen along per-pixel dirs."""
+    col = star_rgb(STAR_T.get(cls, 5800))
+    ang = np.degrees(np.arccos(np.clip(dirs @ Lw, -1, 1)))
+    x = ang / rdeg
+    mu = np.sqrt(np.clip(1 - x * x, 0, 1))
+    disc = (x < 1) * (1 - 0.6 * (1 - mu))
+    halo = glare * (0.6 * np.exp(-x / 1.5) + 0.08 * np.exp(-x / 12) + 0.01 * np.exp(-ang / 15))
+    return bg + (disc * 80 + halo)[..., None] * col
 
 
 def deck_map(pl, lat, lon):
@@ -1510,7 +1573,7 @@ def _shadow(hm, px, Len, sun_el):
     return smoothstep(-0.6 * px, 0.4 * px, hm - best)
 
 
-def site_spot(pl, ocean, kind="auto"):
+def site_spot(pl, ocean, kind="auto", n=1):
     """A buildable base site with a view: flat ground within ~1 px, high relief within ~10 px.
     kind: land, ocean (open water), shore (land next to water)."""
     h, A = pl["h"], pl["A"]
@@ -1550,7 +1613,7 @@ def site_spot(pl, ocean, kind="auto"):
     if not cand:
         cand = [np.unravel_index(np.argmax(score), score.shape)]
     Rm = A["R"] * 1000
-    best = None
+    best = None; ranked = []
     for r, c in cand:
         la = (0.5 - (r + 0.5) / Hh) * math.pi
         h0 = h[r, c] * 1000 if not (kind == "ocean") else max(h[r, c] * 1000, 0)
@@ -1568,8 +1631,12 @@ def site_spot(pl, ocean, kind="auto"):
             top.append(ang)
         top = np.array(top)
         q = np.sum(np.exp(-((top - 5) / 3) ** 2)) + 0.3 * np.sum(top > 0.5)
+        ranked.append((q, r, c))
         if best is None or q > best[0]:
             best = (q, r, c)
+    if n > 1:
+        ranked.sort(key=lambda t: -t[0])
+        return [((0.5 - (r_ + 0.5) / Hh) * 180, ((c_ + 0.5) / W - 0.5) * 360, None) for _, r_, c_ in ranked[:n]]
     _, r, c = best
     lat = (0.5 - (r + 0.5) / Hh) * 180; lon = ((c + 0.5) / W - 0.5) * 360
     # look toward the highest ground within 12 px
@@ -1728,7 +1795,14 @@ def ground_material(A, cl, hm, sl, X, Y, nz, px):
                               "titan": (0.4, 0.33, 0.25), "europa": (0.75, 0.72, 0.68)}.get(name, (0.36, 0.34, 0.32))))
     steep = smoothstep(0.45, 0.9, sl)[..., None]
     if name in ("earthlike", "superearth", "ocean", "eyeball"):
-        grass = cl * np.array([0.55, 0.6, 0.5]) * (0.8 + 0.4 * smoothstep(-0.3, 0.3, nz.perlin(E_ := X / 60, Y / 60, np.full_like(X, 6.1))))[..., None]
+        g1 = srgb2lin(np.array([0.30, 0.38, 0.16])); g2 = srgb2lin(np.array([0.22, 0.30, 0.12]))
+        straw = srgb2lin(np.array([0.55, 0.50, 0.32])); dirt = srgb2lin(np.array([0.36, 0.30, 0.22]))
+        dryness = np.clip(cl.mean(-1, keepdims=True) / (srgb2lin(np.array([0.5])) + 1e-6), 0, 1.5)
+        m1 = smoothstep(-0.25, 0.25, nz.perlin(X / 35, Y / 35, np.full_like(X, 6.1)) + 0.5 * nz.perlin(X / 6, Y / 6, np.full_like(X, 6.7)))
+        grass = lerpc(g1, g2, m1)
+        grass = lerpc(grass, straw, np.clip(smoothstep(0.1, 0.5, nz.perlin(X / 120, Y / 120, np.full_like(X, 7.3))) * dryness[..., 0], 0, 1))
+        grass = lerpc(grass, dirt, smoothstep(0.35, 0.55, nz.perlin(X / 25, Y / 25, np.full_like(X, 8.1))) * 0.8)
+        grass = grass * (0.8 + 0.4 * nz.perlin(X / (px * 2.5), Y / (px * 2.5), np.full_like(X, 9.9)))[..., None]
         forest = cl * np.array([0.35, 0.45, 0.35])
         f = smoothstep(0.0, 0.25, nz.perlin(X / 400, Y / 400, np.full_like(X, 1.7)) + 0.1 * nz.perlin(X / 40, Y / 40, np.full_like(X, 2.9)))
         g = lerpc(grass, forest, f * smoothstep(0.6, 0.2, sl))
@@ -1835,7 +1909,8 @@ def auto_exposure(img, key=0.2):
 
 
 def render_ground(pl, col, em, ocean, lat_c, lon_c, az, out_w=1280, out_h=720, eye=3.0, hfov=70.0,
-                  sun_el=None, sun_az=-40.0, star=None, body=None, seed=0, exposure=1.2, levels=None, eye_m=None):
+                  sun_el=None, sun_az=-40.0, star=None, body=None, seed=0, exposure=1.2, levels=None, eye_m=None,
+                  clouds_cover=None):
     """Perspective view from a base site: voxel-space columns over nested levels, global map
     beyond, physical sky with the star disc, a parent planet or moon in the sky, aerial
     perspective, cast shadows, curvature drop. Returns linear HDR."""
@@ -1918,6 +1993,13 @@ def render_ground(pl, col, em, ocean, lat_c, lon_c, az, out_w=1280, out_h=720, e
         frame = frame + ld[..., None] * srgb_star * Ts * 60.0
         frame = frame + (np.exp(-d / 3) * 0.25 + np.exp(-d / 25) * 0.04)[..., None] * srgb_star * Ts * (0.3 if O is None else 1.0)
     sky_h = frame[min(int(yh), out_h - 1)].copy()  # horizon colour per column for aerial perspective
+    if clouds_cover is None and O is not None and A.get("clouds"):
+        cm = cloud_map(pl)
+        if cm is not None:
+            clouds_cover = float(sample(cm, np.array([math.radians(lat_c)]), np.array([math.radians(lon_c)]))[0])
+            clouds_cover = float(np.clip(0.15 + 0.85 * clouds_cover, 0, 0.9))
+    if clouds_cover and O is not None:
+        frame = sky_clouds(frame, el, azc, sa, se, clouds_cover, direct, amb_sky, O, A, sky_h, seed=seed)
     # ---------------- terrain
     lin_glob = srgb2lin(col)
     ggy, ggx = np.gradient(gh * 1000, A["px_km"] * 1000)
@@ -1930,6 +2012,7 @@ def render_ground(pl, col, em, ocean, lat_c, lon_c, az, out_w=1280, out_h=720, e
     z = 0.6
     zmax = min(2.2e6, 2 * math.sqrt(2 * R * 12000))
     wave_nz = Noise(4242)
+    sky_blur = ndimage.gaussian_filter(frame, (out_h / 60, out_w / 400, 0))  # rough water blurs its mirror
     while z < zmax:
         X = xs * z; Y = np.full(out_w, z)
         hs, cs, wt = _ground_sample(levels, glob, z, X, Y, a, la0, lo0, R)
@@ -1942,20 +2025,28 @@ def render_ground(pl, col, em, ocean, lat_c, lon_c, az, out_w=1280, out_h=720, e
             cols = np.nonzero(draw)[0]
             if wt[cols].any():  # water: Fresnel sky reflection, sun glitter, deep colour
                 wc = cols[wt[cols]]
-                amp = 0.35 * np.exp(-z / 800.0) + 0.06
                 xw, yw = X[wc], Y[wc]
-                e1 = 0.6 * wave_nz.perlin(xw / 7, yw / 19, np.full_like(xw, 0.3)) + 0.4 * wave_nz.perlin(xw / 2.3, yw / 3.1, np.full_like(xw, 1.3))
-                e2 = 0.6 * wave_nz.perlin(xw / 7 + 5, yw / 19, np.full_like(xw, 0.3)) + 0.4 * wave_nz.perlin(xw / 2.3, yw / 3.1 + 5, np.full_like(xw, 2.3))
-                nw = np.stack([e1 * amp, e2 * amp, np.ones_like(xw)], -1); nw /= np.linalg.norm(nw, axis=-1, keepdims=True)
+                foot = z * 1.0 / f  # metres per pixel at this distance
+                sx_ = np.zeros_like(xw); sy_ = np.zeros_like(xw)
+                for (kx, ky, lam, ph, sl) in WAVES:
+                    if lam < 3 * foot:  # too small to resolve: becomes roughness, not a normal
+                        continue
+                    arg = (kx * xw + ky * yw) * (2 * math.pi / lam) + ph
+                    c_ = np.cos(arg) * sl
+                    sx_ += kx * c_; sy_ += ky * c_
+                nw = np.stack([-sx_, -sy_, np.ones_like(xw)], -1); nw /= np.linalg.norm(nw, axis=-1, keepdims=True)
                 v = np.stack([-xw, -yw, np.full_like(xw, cam_h)], -1); v /= np.linalg.norm(v, axis=-1, keepdims=True)
                 rdir = 2 * (nw * v).sum(-1, keepdims=True) * nw - v
                 rel = np.degrees(np.arcsin(np.clip(rdir[:, 2], 0.005, 1)))
                 rct = rdir @ np.array([Lc[0], Lc[1], Lc[2]])
-                refl = sky_dir(O, rel, rct, sun_el) * srgb_star if O is not None else np.zeros((len(wc), 3))
+                # screen-space reflection: the mirrored row of what is already drawn (sky, clouds, hills)
+                yr = np.clip((yh - f * np.tan(np.radians(rel))).astype(np.int64), 0, out_h - 1)
+                yr = np.minimum(yr, np.maximum(ybuf[wc] - 1, 0))
+                refl = sky_blur[yr, wc] if O is not None else np.zeros((len(wc), 3))
                 F = 0.02 + 0.98 * (1 - np.clip((nw * v).sum(-1), 0, 1)) ** 5
                 hv = v + Lc; hv /= np.linalg.norm(hv, axis=-1, keepdims=True)
                 NH = np.clip((nw * hv).sum(-1), 0, 1)
-                a2 = 0.02 + 0.02 * smoothstep(0, 2000, z)
+                a2 = 0.01 + 0.05 * smoothstep(0, 1500, z)
                 D = a2 / (math.pi * ((NH * NH) * (a2 - 1) + 1) ** 2)
                 glit = (D * F * 0.25 / np.maximum(v[:, 2], 0.05))[:, None] * direct * (Lc[2] > 0)
                 deep = np.array({"methane": (0.012, 0.009, 0.006), "tar": (0.004, 0.003, 0.002)}.get(A["liquid"], (0.008, 0.035, 0.05)))
@@ -1978,6 +2069,48 @@ def render_ground(pl, col, em, ocean, lat_c, lon_c, az, out_w=1280, out_h=720, e
                 break
         z += max(0.02, z * 0.004)
     return frame
+
+
+_wr = np.random.default_rng(99)
+# wind waves: direction near the wind (+x), wavelengths 1.5-40 m, slope amplitude falling with size
+WAVES = [(math.cos(t), math.sin(t), lam, ph, 0.03 * (lam / 10) ** -0.35)
+         for lam, t, ph in zip(np.geomspace(1.5, 40, 18), _wr.normal(0, 0.55, 18), _wr.uniform(0, 6.28, 18))]
+
+
+def sky_clouds(frame, el, azc, sa, se, cover, direct, amb, O, A, sky_h, seed=0, base_m=1800.0, thick_m=900.0):
+    """A cumulus layer seen from the ground: each sky pixel's ray meets the cloud base at
+    t = base/sin(el); density is 2-D fBm thresholded by the local cover; the side toward the sun
+    is lit (Henyey-Greenstein silver lining), the far side and the bases darker; aerial
+    perspective fades distant clouds into the horizon sky."""
+    Hh, W = frame.shape[:2]
+    elr = np.radians(np.broadcast_to(el, (Hh, W)))
+    az = np.broadcast_to(azc, (Hh, W))
+    up = elr > math.radians(0.4)
+    t = np.where(up, base_m / np.maximum(np.sin(elr), 1e-3), 0)
+    t = np.minimum(t, 1.2e5)
+    X = np.sin(az) * np.cos(elr) * t; Y = np.cos(az) * np.cos(elr) * t
+    nz = Noise(777 + seed)
+
+    def dens(x, y):
+        q = np.stack([x / 9000, y / 9000, np.full_like(x, 0.3)], -1)
+        wv = np.stack([nz.fbm(q, 1.0, 3, k=k) for k in (1, 2)], -1)
+        q2 = np.stack([x / 2600 + 0.8 * wv[..., 0], y / 2600 + 0.8 * wv[..., 1], np.full_like(x, 0.7)], -1)
+        b = nz.fbm(q2, 1.0, 6, k=5)
+        return smoothstep(0.42 - cover * 0.75, 0.62 - cover * 0.6, b + 0.35)
+    d = dens(X, Y) * up
+    sx, sy = math.sin(sa) * math.cos(se), math.cos(sa) * math.cos(se)
+    d_sun = dens(X + sx * 500, Y + sy * 500)
+    alpha = 1 - np.exp(-4.0 * d * (1 + thick_m / 1000))
+    cos_th = np.sin(elr) * math.sin(se) + np.cos(elr) * math.cos(se) * np.cos(az - sa)
+    g = 0.6
+    hg = (1 - g * g) / (1 + g * g - 2 * g * cos_th) ** 1.5 / 4.0
+    lit = np.clip(1.0 - 1.3 * (d_sun - d) - 0.35 * d, 0.15, 1.2)
+    sunpart = direct[None, None, :] * (0.95 * lit + 0.35 * hg * (1 - d))[..., None] * max(math.sin(se), 0.25) ** 0.5
+    crad = sunpart + amb[None, None, :] * (2.6 * (1.1 - 0.45 * d))[..., None]
+    Hkm = scale_height_km(A)
+    T = np.exp(-O["tau"][None, None, :] * (t / 1000.0 / Hkm * math.exp(-base_m / 1000 / Hkm))[..., None])
+    crad = crad * T + sky_h[None, :, :] * (1 - T)
+    return frame * (1 - alpha[..., None]) + crad * alpha[..., None]
 
 
 def _sky_body(frame, sb, f, yh, W, H, Lc, O, el):
@@ -2099,6 +2232,102 @@ def cmd_sheet(args):
     print(os.path.join(args.out, "sheet.png"))
 
 
+# ---------------------------------------------------------------- scenes for a game
+def _planet(arch, seed, width):
+    pl = generate(arch, seed, width, log=lambda *_: None)
+    col, em, ocean = colorize(pl)
+    return pl, col, em, ocean, cloud_map(pl)
+
+
+def _write(img_lin, path, meta, scene=False):
+    save_png(tonemap_scene(bloom(img_lin)) if scene else tonemap(bloom(img_lin), meta.get("exposure", 1.25)), path)
+    with open(os.path.splitext(path)[0] + ".json", "w") as f:
+        json.dump(meta, f, indent=1, default=float)
+    print(path)
+
+
+def scene_ground(arch, seed=1, width=1024, out=".", views=3, w=1920, h=1080, site="auto", sun_el=None,
+                 sun_az=-40.0, eye=3.0, lat=None, lon=None, az=None):
+    """Base-site views: the best few sites by skyline, each looking at its best azimuth."""
+    pl, col, em, ocean, cl = _planet(arch, seed, width)
+    if pl["A"]["tect"] == "gas":
+        sys.exit(f"{arch} has no surface: use orbit or space")
+    sites = [(lat, lon, az)] if lat is not None else site_spot(pl, ocean, site, n=max(views, 2))[:views]
+    for i, (la, lo, a_) in enumerate(sites):
+        img = render_ground(pl, col, em, ocean, la, lo, a_, out_w=w, out_h=h, eye=eye, sun_el=sun_el, sun_az=sun_az)
+        _write(img, os.path.join(out, f"{arch}_ground_{seed}_{i}.png"),
+               dict(arch=arch, seed=seed, view="ground", lat=la, lon=lo, sun_el=sun_el, sun_az=sun_az,
+                    eye_m=eye, version=VERSION), scene=True)
+
+
+def orbit_target(pl, ocean):
+    """Where an orbital view is worth looking: a coastline on wet worlds, the roughest region on
+    dry ones, avoiding the poles."""
+    h = pl["h"]; Hh, W = h.shape
+    alat = np.abs(np.degrees(pl["LAT"]))
+    if ocean.max() > 0 and 0.02 < (ocean > 0.5).mean() < 0.98:
+        lf = ndimage.uniform_filter((ocean < 0.5).astype(float), 41, mode="wrap")
+        sc = np.exp(-((lf - 0.45) / 0.15) ** 2)
+    else:
+        sc = ndimage.uniform_filter(np.abs(h - ndimage.uniform_filter(h, 9, mode="wrap")), 41, mode="wrap")
+    sc = sc * smoothstep(60, 35, alat)
+    r, c = np.unravel_index(np.argmax(sc), sc.shape)
+    return (0.5 - (r + 0.5) / Hh) * 180, ((c + 0.5) / W - 0.5) * 360
+
+
+def scene_orbit(arch, seed=1, width=2048, out=".", alt_km=None, lat=None, lon=None, heading=90.0,
+                w=1920, h=1080, fov=70.0, sun_up=0.45, tilt=9.0):
+    """A low-orbit station's window: the curved limb, the atmosphere band, the star near the
+    horizon. alt_km defaults to ~6% of the radius (the ISS sits at 6.6% of Earth's)."""
+    pl, col, em, ocean, cl = _planet(arch, seed, width)
+    R = pl["A"]["R"]
+    alt = alt_km if alt_km is not None else max(0.12 * R, 15.0)
+    r = 1 + alt / R
+    if lat is None or lon is None:  # stand back from the target so the camera looks at it
+        tl, tn = orbit_target(pl, ocean)
+        lat, lon = tl, tn - math.degrees(math.acos(1 / r)) * 0.8 / max(math.cos(math.radians(tl)), 0.3)
+    up = ll2v(math.radians(lat), math.radians(lon))
+    hd = math.radians(heading)
+    east = np.array([-math.sin(math.radians(lon)), math.cos(math.radians(lon)), 0.0])
+    north = np.cross(up, east)
+    tang = unit(east * math.sin(hd) + north * math.cos(hd))
+    dip = math.acos(1 / r)
+    fwd = tang * math.cos(dip + math.radians(tilt)) - up * math.sin(dip + math.radians(tilt))
+    sun = unit(-tang * 0.15 + up * sun_up + np.cross(tang, up) * 0.85)
+    img = render_persp(pl, col, em, ocean, cl, up * r, fwd, w, h, fov, sun_w=sun, up=up,
+                       star=(SITE_STAR.get(arch, ("G", 0.27))[0], 0.27))
+    _write(img, os.path.join(out, f"{arch}_orbit_{seed}.png"),
+           dict(arch=arch, seed=seed, view="orbit", alt_km=alt, lat=lat, lon=lon, heading=heading,
+                sun=list(sun), version=VERSION))
+
+
+def scene_space(arch, seed=1, width=1024, out=".", dist=3.2, phase=60.0, offset=(0.22, -0.05), w=1920,
+                h=1080, fov=50.0, star="G", star_deg=0.5, moon=None, lat=12.0, lon=-30.0, tag="space"):
+    """The ship's view: the planet at `dist` radii at phase angle `phase` (0 = full, 150 = thin
+    crescent), optionally a moon, the star in frame when phase is high. The planet sits off-centre
+    by `offset` (fractions of the half-width) to leave room for UI."""
+    pl, col, em, ocean, cl = _planet(arch, seed, width)
+    tgt = ll2v(math.radians(lat), math.radians(lon))
+    cam = tgt * dist
+    to_pl = -unit(cam)
+    f, r_, u_ = look_basis(to_pl)
+    t = math.tan(math.radians(fov / 2))
+    fwd = unit(f - offset[0] * t * r_ - offset[1] * t * h / w * u_)
+    ph = math.radians(phase)
+    sun = unit(-to_pl * math.cos(ph) + r_ * math.sin(ph) * 0.9 + u_ * math.sin(ph) * 0.3)
+    bg = starfield(h, w, seed=seed + 40, milky=True)
+    img = render_persp(pl, col, em, ocean, cl, cam, fwd, w, h, fov, sun_w=sun, bg=None,
+                       star=(star, star_deg))
+    if moon:
+        pm, cm, emm, om, clm = _planet(moon, seed + 1, 512)
+        rm = ARCH[moon]["R"] / ARCH[arch]["R"]
+        Mpos = cam + unit(fwd + r_ * 0.55 * t + u_ * 0.25 * t) * (dist * 2.2)
+        img = render_persp(pm, cm, emm, om, clm, (cam - Mpos) / rm, fwd, w, h, fov, sun_w=sun, bg=img)
+    _write(img, os.path.join(out, f"{arch}_{tag}_{seed}.png"),
+           dict(arch=arch, seed=seed, view="space", dist_radii=dist, phase_deg=phase, star=star,
+                sun=list(sun), moon=moon, version=VERSION))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", action="version", version=VERSION)
@@ -2116,7 +2345,41 @@ def main(argv=None):
     c.add_argument("--arch", default=""); c.add_argument("--seed", type=int, default=1)
     c.add_argument("--width", type=int, default=512)
     sp.add_parser("list")
+    g = sp.add_parser("ground", help="base-site views at ground level (several sites)")
+    g.add_argument("arch", choices=list(ARCH)); g.add_argument("--seed", type=int, default=1)
+    g.add_argument("--width", type=int, default=1024); g.add_argument("--out", default="planet-out")
+    g.add_argument("--views", type=int, default=3); g.add_argument("--w", type=int, default=1920)
+    g.add_argument("--h", type=int, default=1080); g.add_argument("--site", default="auto",
+                                                                  choices=["auto", "land", "shore", "ocean"])
+    g.add_argument("--sun-el", type=float, default=None); g.add_argument("--sun-az", type=float, default=-40.0)
+    g.add_argument("--eye", type=float, default=3.0, help="camera height in metres (3 = standing, 30 = tower)")
+    g.add_argument("--lat", type=float); g.add_argument("--lon", type=float); g.add_argument("--az", type=float)
+    o = sp.add_parser("orbit", help="low-orbit view with the curved limb")
+    o.add_argument("arch", choices=list(ARCH)); o.add_argument("--seed", type=int, default=1)
+    o.add_argument("--width", type=int, default=2048); o.add_argument("--out", default="planet-out")
+    o.add_argument("--alt", type=float, default=None, help="altitude km")
+    o.add_argument("--lat", type=float, default=None); o.add_argument("--lon", type=float, default=None)
+    o.add_argument("--heading", type=float, default=90.0); o.add_argument("--w", type=int, default=1920)
+    o.add_argument("--h", type=int, default=1080)
+    v = sp.add_parser("space", help="the ship's view: planet, star, optional moon")
+    v.add_argument("arch", choices=list(ARCH)); v.add_argument("--seed", type=int, default=1)
+    v.add_argument("--width", type=int, default=1024); v.add_argument("--out", default="planet-out")
+    v.add_argument("--dist", type=float, default=3.2, help="camera distance in planet radii")
+    v.add_argument("--phase", type=float, default=60.0, help="0 full, 90 half, 150 crescent")
+    v.add_argument("--star", default="G", choices=list(STAR_T)); v.add_argument("--star-deg", type=float, default=0.5)
+    v.add_argument("--moon", default=None, choices=list(ARCH)); v.add_argument("--w", type=int, default=1920)
+    v.add_argument("--h", type=int, default=1080)
     a = ap.parse_args(argv)
+    if a.cmd in ("ground", "orbit", "space"):
+        os.makedirs(a.out, exist_ok=True)
+    if a.cmd == "ground":
+        scene_ground(a.arch, a.seed, a.width, a.out, a.views, a.w, a.h, a.site, a.sun_el, a.sun_az, a.eye,
+                     a.lat, a.lon, a.az)
+    elif a.cmd == "orbit":
+        scene_orbit(a.arch, a.seed, a.width, a.out, a.alt, a.lat, a.lon, a.heading, a.w, a.h)
+    elif a.cmd == "space":
+        scene_space(a.arch, a.seed, a.width, a.out, a.dist, a.phase, w=a.w, h=a.h, star=a.star,
+                    star_deg=a.star_deg, moon=a.moon)
     if a.cmd == "list":
         for k, v in ARCH.items():
             print(f"{k:11s} g={v['g']:5.2f} R={v['R']:6d} km  {v['note']}")

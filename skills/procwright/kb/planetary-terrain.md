@@ -2,7 +2,7 @@
 
 Harvest ids: hesiod (https://github.com/ottolink-dev/Hesiod), top100 (https://www.redblobgames.com/maps/terrain-from-noise/).
 
-Load for: a whole planet or moon, alien worlds (airless, lava, super-Earth, ice moon, dead world), planet maps for a space game, "scientifically accurate terrain". Tool: `scripts/planet.py` (needs numpy, scipy, Pillow; the one procwright script that is not standard library). Harvested 2026-12-18 from the terrain harvest (100 sources plus Hesiod); sources at the end.
+Load for: a whole planet or moon, alien worlds (airless, lava, super-Earth, ice moon, dead world, water world, gas giant, eyeball, hycean, carbon), planet maps for a space game, photoreal backgrounds (a base on the ground, a station in low orbit, a ship's window), "scientifically accurate terrain". Tool: `scripts/planet.py` (needs numpy, scipy, Pillow; the one procwright script that is not standard library). Harvested 2026-12-18 from the terrain harvest (100 sources plus Hesiod); sources at the end.
 
 ## Work on the sphere, not the plane
 
@@ -26,7 +26,34 @@ Load for: a whole planet or moon, alien worlds (airless, lava, super-Earth, ice 
 | Tidally locked lava world | magma ocean where the substellar angle is small, crust on the night side, crust floes and glowing cracks at the terminator | flat, bright day hemisphere; rugged dark night side |
 | Ice shell over an ocean | relief under ~2 km, double-ridge lineae, chaos terrain, few craters | smooth white ball with brown streaks |
 
-## Close-ups that stay consistent with the globe
+## The archetypes (planet.py 0.2.0, `planet.py list`)
+
+| Family | Archetypes | What sets them apart |
+|---|---|---|
+| Rocky with air | earthlike, superearth, ocean, hycean, snowball, eyeball, desert, carbon, deadworld, mars, venus | plates or lid; ocean fraction; frozen sea; tidally locked climate; dune seas; tar lowlands and smog |
+| Airless rock | moon, mercury, lava | saturated craters, maria, thrust scarps, ray craters; dayside magma |
+| Icy moons | europa, ganymede, callisto, enceladus, pluto | lineae and chaos; grooved lanes; multi-ring basin; tiger stripes; a nitrogen plain with convection cells |
+| Volcanic and hazy moons | io, titan | paterae, plume rings, hot calderas; orange haze over dunes and methane seas |
+| Giants | jupiter, saturn, neptune, uranus, hotjupiter | zonal bands from a random latitude profile, vortices by rotating sample points (swirl), polar hexagon, rings with gaps, a glowing nightside |
+
+## Making it look photographic (planet.py 0.2.0)
+
+1. **Linear light, then tone map.** Albedo maps are sRGB: decode to linear before lighting, light in HDR, then ACES-fit (globes) or exposure on the ground plus extended Reinhard to a sky white point (ground views), then encode sRGB. Writing linear values straight to PNG gives muddy midtones and clipped highlights, the main reason v1 looked CG.
+2. **Scatter, do not tint.** Single scattering with Rayleigh (λ⁻⁴: blue zenith, red terminator), Mie with a Henyey-Greenstein phase (bright forward glow around the sun, dust), absorption per channel (Titan's haze eats blue, methane eats red on Neptune), and a two-stream diffuse term so thick hazes glow instead of going black. Optics per world are three vertical optical depths, a Mie colour and a scale height.
+3. **Two scale heights.** A whole globe needs an exaggerated visual scale height (about 1% of the radius) to show a limb at 1000 px; ground and orbit views need the true one (kT/mg: Earth 8.5 km, Mars 11, Titan ~20) or the air fogs the view.
+4. **The right reflectance per surface.** Regolith: Lommel-Seeliger, hard terminator, near-black shadows. Cloud tops and gas giants: Minnaert limb darkening. Oceans: Schlick Fresnel plus a GGX sun glint, and reflected sky at grazing angles. Clouds cast shadows offset toward the sun.
+5. **Ground views use nested grids.** Thirteen camera-centred levels from 8 cm to 330 m cells; each level is the cubic upsample of the coarser one plus only the octaves, craters and rocks it can resolve, so detail never pops or disagrees. Small-scale amplitude follows a measured RMS slope (Moon ~7° at 10 m, Mars ~5°, Earth ~12°; Hurst ~0.85), not the global map's extrapolation, which gives melted spikes. Rocks follow a cumulative size-frequency law N(>D) ∝ D^-2.5. Beyond the grids the global map is sampled with a prefiltered cubic spline.
+6. **Light the ground like a photograph.** Direct sun through the airmass (Kasten-Young), sky ambient, ground bounce, cast shadows by a horizon sweep toward the sun, cheap AO, aerial perspective with the true scale height, curvature drop d²/2R (small moons have near horizons), the star disc at its real angular size and colour (black body), the parent planet or moon in the sky rendered as a full globe at its angular size.
+7. **Pick the site, then the view.** Rank flat sites by the skyline a standing observer would see (2–9° of mountains, no wall within 400 m), then scan the azimuths the same way.
+
+## Views for a game
+
+- `ground ARCH --views N`: base sites on land, shore or open ocean (floating base); eye height 3 m (`--eye 30` for a tower).
+- `orbit ARCH`: a low-orbit station's window, 12% of the radius up, looking past a coastline or the roughest region to the curved limb.
+- `space ARCH --phase P --moon M --star M|K|G|F|A`: the ship's view; phase 0 is full, 150 a thin crescent with the star in frame.
+Each writes a PNG and a JSON sidecar (sun direction, site, seed) so the game can light its own sprites to match.
+
+## Close-ups that stay consistent with the globe (0.1, kept for reference)
 
 A global map at 1536 px has 10–30 km pixels: a close-up made from it alone is flat. `planet.py` amplifies a crop:
 1. measure the local structure function on the source window (σ(l) ∝ l^H, H = Hurst exponent, clipped to 0.4–0.9) and extend it below the grid scale;
@@ -37,6 +64,12 @@ Render with a heightfield column renderer (the Comanche "voxel space" method): n
 
 ## Pitfalls found while building it
 
+- A vegetation canopy added inside the nested levels is inherited by every finer level and stacks into 100 m mesas: keep bare ground for nesting and add the canopy on top per level.
+- Linear interpolation of a 40 km map turns ridges into teeth at ground level: sample the far field with a cubic B-spline.
+- A flattened "base pad" under the camera reads as an artificial step; let the game place the base.
+- Ground-keyed exposure blows the sky to white; cap it with the sky's 90th percentile or tone map luminance to a white point.
+- Facing the sun from orbit gives a wall of forward-scattered haze: light orbital shots from the side.
+
 - Heights in km and distances in pixels: the projection must divide by distance in km, or relief shrinks by the pixel size (cost a round of flat renders).
 - Normalise ridged fBm before scaling it: its spread is ~0.1, not 1.
 - Put the camera near the ground (≈0.5% of the crop width above the terrain), not above the 85th percentile: from 10 km up every world looks flat.
@@ -45,4 +78,4 @@ Render with a heightfield column renderer (the Comanche "voxel space" method): n
 
 ## Sources (harvest-terrain, 2026-12-18)
 
-Red Blob Games (noise maps; sphere maps; river basins), Sebastian Lague (hydraulic erosion; landmass), dandrino/terrain-erosion-3-ways, weigert/SimpleHydrology and SoilMachine, Braun & Willett 2013 (implicit stream power), Cordonnier et al. (glacial erosion; ecosystem and erosion), Šťava et al. 2008 and Mei et al. 2007 (GPU hydraulic erosion), Inigo Quilez (domain warping; raymarched terrain), Losasso & Hoppe 2004 and GPU Gems 2 ch. 2 (geometry clipmaps, for engine LOD), s-macke/VoxelSpace (column renderer), ottolink-dev/Hesiod (GPL-3.0: node catalogue read for method names only, e.g. CraterField, Plates, Strata, BasaltField, Caldera, coastal and aeolian erosion). Planetary-science values: Melosh, *Impact Cratering* (1989); Pike (1977, 1980) crater depth/diameter; Hartmann crater SFDs; Strom et al. on Venus crater screening.
+Red Blob Games (noise maps; sphere maps; river basins), Sebastian Lague (hydraulic erosion; landmass), dandrino/terrain-erosion-3-ways, weigert/SimpleHydrology and SoilMachine, Braun & Willett 2013 (implicit stream power), Cordonnier et al. (glacial erosion; ecosystem and erosion), Šťava et al. 2008 and Mei et al. 2007 (GPU hydraulic erosion), Inigo Quilez (domain warping; raymarched terrain), Losasso & Hoppe 2004 and GPU Gems 2 ch. 2 (geometry clipmaps, for engine LOD), s-macke/VoxelSpace (column renderer), ottolink-dev/Hesiod (GPL-3.0: node catalogue read for method names only, e.g. CraterField, Plates, Strata, BasaltField, Caldera, coastal and aeolian erosion). Rendering (0.2.0): Nishita et al. 1993 and Bruneton & Neyret 2008 (atmospheric single scattering), Hillaire 2020 (multiple-scattering approximation), Henyey & Greenstein 1941 (phase function), Kasten & Young 1989 (airmass), Minnaert 1941 (limb darkening), Hapke (Lommel-Seeliger regolith reflectance), Schlick 1994 (Fresnel), Walter et al. 2007 (GGX), Reinhard et al. 2002 (photographic tone reproduction), Narkowicz 2015 (ACES fit), Golombek & Rapp 1997 (Mars rock size-frequency), Rosenburg et al. 2011 (lunar surface roughness). Planetary-science values: Melosh, *Impact Cratering* (1989); Pike (1977, 1980) crater depth/diameter; Hartmann crater SFDs; Strom et al. on Venus crater screening.
