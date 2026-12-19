@@ -48,7 +48,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -155,7 +155,7 @@ SKY = {
     "snowball": dict(tR=0.22, tM=0.03, mie=(0.97, 0.97, 0.97), ab=(0, 0, 0.01), gM=0.76, H=0.012),
     "eyeball": dict(tR=0.32, tM=0.06, mie=(0.95, 0.95, 0.95), ab=(0, 0.005, 0.02), gM=0.76, H=0.012),
     "desert": dict(tR=0.14, tM=0.35, mie=(0.95, 0.78, 0.58), ab=(0, 0.04, 0.12), gM=0.7, H=0.012),
-    "carbon": dict(tR=0.25, tM=1.0, mie=(0.85, 0.65, 0.45), ab=(0.05, 0.2, 0.5), gM=0.65, H=0.02),
+    "carbon": dict(tR=0.25, tM=0.6, mie=(0.8, 0.72, 0.62), ab=(0.03, 0.08, 0.18), gM=0.65, H=0.02),
     "mars": dict(tR=0.01, tM=0.45, mie=(0.92, 0.7, 0.5), ab=(0.01, 0.05, 0.12), gM=0.7, H=0.012),
     "deadworld": dict(tR=0.03, tM=0.12, mie=(0.9, 0.75, 0.6), ab=(0, 0.03, 0.08), gM=0.7, H=0.01),
     "venus": dict(tR=0.6, tM=0.6, mie=(0.98, 0.93, 0.8), ab=(0.02, 0.08, 0.3), gM=0.7, H=0.02),
@@ -166,7 +166,7 @@ SKY = {
     "saturn": dict(tR=0.3, tM=0.25, mie=(0.95, 0.9, 0.8), ab=(0, 0.02, 0.06), gM=0.7, H=0.006),
     "neptune": dict(tR=0.9, tM=0.15, mie=(0.9, 0.95, 1.0), ab=(0.6, 0.12, 0.0), gM=0.7, H=0.008),
     "uranus": dict(tR=0.7, tM=0.3, mie=(0.9, 0.97, 1.0), ab=(0.35, 0.06, 0.03), gM=0.7, H=0.008),
-    "hotjupiter": dict(tR=0.4, tM=0.1, mie=(0.6, 0.7, 0.9), ab=(0.05, 0.03, 0.0), gM=0.7, H=0.008),
+    "hotjupiter": dict(tR=0.12, tM=0.35, mie=(0.75, 0.55, 0.45), ab=(0.6, 0.25, 0.05), gM=0.7, H=0.008),
 }
 RAY = np.array([0.175, 0.41, 1.0])  # Rayleigh lambda^-4 for ~680/550/440 nm, blue = 1
 
@@ -841,9 +841,12 @@ def colorize(pl):
     elif name == "carbon":
         lowc = h < np.quantile(h, A["ocean"])
         ocean_mask = lowc.astype(float)
-        graph = np.array([0.13, 0.13, 0.14]); carb = np.array([0.32, 0.31, 0.33])
-        col = lerpc(graph, carb, smoothstep(0.04, 0.12, slope)) * (0.85 + 0.3 * n1[..., None])
-        col = np.where(lowc[..., None], np.array([0.03, 0.025, 0.02]), col)
+        graph = np.array([0.22, 0.22, 0.24]); carb = np.array([0.42, 0.41, 0.44])
+        col = lerpc(graph, carb, smoothstep(0.03, 0.10, slope)) * (0.8 + 0.4 * n1[..., None])
+        strata = noise.fbm(noise.warp(P, 4, 0.15, k=87), 9, 5, k=88)
+        col = lerpc(col, np.array([0.30, 0.26, 0.22]), smoothstep(0.0, 0.3, strata) * 0.5)  # tholin-brown plains
+        col = lerpc(col, np.array([0.55, 0.55, 0.58]), smoothstep(0.5, 2.0, h - np.median(h)) * 0.4)  # graphite highs
+        col = np.where(lowc[..., None], np.array([0.05, 0.04, 0.03]), col)
     elif name in ("mercury", "callisto"):
         ocean_mask = np.zeros_like(h)
         if name == "mercury":
@@ -955,7 +958,7 @@ GAS_PAL = {  # zone, belt, accent, polar
     "uranus": ((0.66, 0.85, 0.88), (0.60, 0.80, 0.84), (0.66, 0.85, 0.88), (0.76, 0.90, 0.92)),
     "hotjupiter": ((0.22, 0.30, 0.48), (0.14, 0.19, 0.33), (0.28, 0.34, 0.52), (0.16, 0.22, 0.36)),
 }
-GAS_CONTRAST = {"jupiter": 1.0, "saturn": 0.55, "neptune": 0.6, "uranus": 0.12, "hotjupiter": 0.5}
+GAS_CONTRAST = {"jupiter": 1.0, "saturn": 0.55, "neptune": 0.6, "uranus": 0.12, "hotjupiter": 0.9}
 
 
 def gas_colors(pl):
@@ -1587,7 +1590,7 @@ def site_spot(pl, ocean, kind="auto", n=1):
     score *= smoothstep(70, 50, alat)
     wet = ocean > 0.5
     if kind == "auto":
-        kind = "ocean" if A["ocean"] > 0.9 and A["liquid"] == "water" else "land"
+        kind = "ocean" if A["ocean"] > 0.9 and A["liquid"] == "water" else ("shore" if A["name"] == "eyeball" else "land")
     if A["ocean"] > 0 or wet.any():
         near = ndimage.uniform_filter(wet.astype(float), 9, mode="wrap")
         if kind == "ocean" and wet.any():
@@ -1598,6 +1601,8 @@ def site_spot(pl, ocean, kind="auto", n=1):
             score *= (~wet) * (near < 0.5)
     if A["name"] == "lava":  # near the terminator, on the crust
         score *= np.exp(-(pl["extra"]["cosz"] / 0.25) ** 2) * (pl["extra"]["solid"] > 0.8)
+    if A["name"] in ("earthlike", "superearth"):  # temperate, below the snow line
+        score *= smoothstep(55, 35, alat) * smoothstep(2.2, 1.2, h)
     if A["name"] == "eyeball":
         cz = pl["P"] @ ll2v(0, 0)
         score *= smoothstep(0.2, 0.5, cz) * smoothstep(0.95, 0.75, cz)
@@ -1771,8 +1776,12 @@ def ground_levels(pl, col, ocean, lat_c, lon_c, az, n=384, px0=0.08, nlev=13, se
             water = water & (oc > 0.5)
         emi = np.stack([ndimage.map_coordinates(em[..., c], [gr, gc], order=1, mode="grid-wrap") for c in range(3)], -1)
         if A["name"] == "lava" and px <= 400:
-            crk = np.exp(-(nz.perlin(E / (px * 40), Nn / (px * 40), np.full_like(E, 2.2)) / 0.03) ** 2)
-            emi = emi + crk[..., None] * np.array([1.0, 0.3, 0.05]) * 0.6
+            emi = emi * 0.0  # the global crack glow is km-wide here: drop it, draw metre-scale cracks
+            pw = (nz.perlin(E / (px * 40), Nn / (px * 40), np.full_like(E, 2.2))
+                  + 0.15 * nz.perlin(E / (px * 7), Nn / (px * 7), np.full_like(E, 3.4)))
+            crk = np.exp(-(pw / 0.008) ** 2)
+            cl = cl * (1 - 0.6 * np.exp(-(pw / 0.05) ** 2))[..., None]  # chilled dark rims
+            emi = emi + crk[..., None] * np.array([1.0, 0.32, 0.06]) * 0.9
         lev = dict(h=hm, hb=hb, px=px, size=size, col=cl, water=water, k=k, em=emi)
         levels.append(lev); prev = lev
     levels.sort(key=lambda d: d["k"])
@@ -1874,6 +1883,9 @@ def best_view_az(levels, glob, cam_h, la0, lo0, R, n_az=48):
     out = np.array(out); near = np.array(near)
     q = np.exp(-((out - 5) / 3.5) ** 2) - (out > 14) * 2.0 - np.clip(near - 3, 0, None) * 0.4
     q = q + 0.3 * np.roll(q, 1) + 0.3 * np.roll(q, -1)
+    for sh in range(2, n_az * 35 // 360 + 1):  # no wall anywhere across a 70 degree frame
+        for sgn in (1, -1):
+            q = q - 0.6 * (np.roll(out, sgn * sh) > 14) - 0.3 * np.clip(np.roll(near, sgn * sh) - 6, 0, None)
     i = int(np.argmax(q))
     return math.degrees(2 * math.pi * i / n_az), out
 
@@ -2076,6 +2088,9 @@ def render_ground(pl, col, em, ocean, lat_c, lon_c, az, out_w=1280, out_h=720, e
             if ybuf.max() <= 0:
                 break
         z += max(0.02, z * 0.004)
+    if A["name"] == "titan":  # orange haze reads oversaturated: pull toward grey, lift the floor
+        lum = frame.mean(-1, keepdims=True)
+        frame = lum + (frame - lum) * 0.55 + 0.04 * lum.mean()
     return frame
 
 
@@ -2294,8 +2309,13 @@ def scene_orbit(arch, seed=1, width=2048, out=".", alt_km=None, lat=None, lon=No
     horizon. alt_km defaults to ~6% of the radius (the ISS sits at 6.6% of Earth's)."""
     pl, col, em, ocean, cl = _planet(arch, seed, width)
     R = pl["A"]["R"]
-    alt = alt_km if alt_km is not None else max(0.12 * R, 15.0)
+    gas = pl["A"]["tect"] == "gas"
+    alt = alt_km if alt_km is not None else (0.42 * R if gas else max(0.12 * R, 15.0))
     r = 1 + alt / R
+    if gas:  # bands run east-west: look north across them from the southern belts
+        heading = 0.0 if heading == 90.0 else heading
+        lat = -12.0 if lat is None else lat
+        lon = 0.0 if lon is None else lon
     if lat is None or lon is None:  # stand back from the target so the camera looks at it
         tl, tn = orbit_target(pl, ocean)
         lat, lon = tl, tn - math.degrees(math.acos(1 / r)) * 0.8 / max(math.cos(math.radians(tl)), 0.3)
