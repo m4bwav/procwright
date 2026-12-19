@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.71.0"
+VERSION = "0.72.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2803,6 +2803,127 @@ def render_chords_wav(res, path, bpm=80, beats=2, rate=WAV_RATE):
         for m in c["satb"]:
             _add_tone(buf, int(t * rate), d * 0.97, m, 0.22, rate)
         t += d
+    return write_wav(path, buf, rate)
+
+
+# ---------------------------------------------------------------- melody over chords
+# A lead line over a `chords` progression, one bar (16 sixteenths) per chord.
+# Rhythm: per beat a weighted cell of note lengths; the final bar is one held
+# note. Pitch: onsets on beats 1 and 3 must be chord tones; other onsets are
+# scale tones within a third of the last note (passing and neighbour tones).
+# Each pick minimises leap + distance to an arch contour (rises to a peak about
+# 60% through, falls to the cadence) + a seeded jitter, so phrases climb and
+# settle. The last note is the final chord's root (the tonic after an authentic,
+# or plagal cadence; a deceptive one ends on vi's root, a half one on V's).
+MELODY_CELLS = [([4], 4), ([2, 2], 5), ([3, 1], 2), ([1, 1, 2], 2), ([2, 1, 1], 2), ([1, 1, 1, 1], 1)]
+
+
+def melody(seed, prog, low=60, high=84, density=1.0):
+    """Lead melody over a chords() result. Returns {key, notes:[{step, midi,
+    note, dur, chord, strong}], steps_per_bar} with one bar per chord."""
+    if not 0 <= low < high <= 127 or high - low < 12:
+        raise ValueError("melody range must span at least an octave inside 0-127")
+    if not 0.25 <= density <= 2.0:
+        raise ValueError("density must be 0.25-2.0")
+    root = NOTE_NAMES.index(prog["key"].split()[0])
+    minor = prog["key"].endswith("minor")
+    sc = SCALES["harmonic" if minor else "major"]
+    scale = [m for m in range(low, high + 1) if (m - root) % 12 in sc]
+    r = Rng(seed, "melody")
+    cells = [c for c, _ in MELODY_CELLS]
+    wts = [max(1, int(round(w * (density if len(c) > 1 else 1 / density) * 4))) for c, w in MELODY_CELLS]
+    n_bars = len(prog["chords"])
+    onsets = []                                  # (step, dur, bar)
+    for b in range(n_bars):
+        if b == n_bars - 1:
+            onsets.append((b * 16, 16, b))
+            continue
+        st = b * 16
+        for beat in range(4):
+            for d in cells[r.weighted(wts)]:
+                onsets.append((st, d, b))
+                st += d
+    total = n_bars * 16
+    peak_at = 0.5 + r.below(21) / 100.0          # 0.50-0.70
+    mid, span = (low + high) / 2.0, (high - low) / 2.0
+    notes, prev = [], None
+    for j, (st, d, b) in enumerate(onsets):
+        pcs = chord_pcs(prog["degrees"][b], minor, root)
+        strong = st % 8 == 0
+        t = st / float(total)
+        shape = t / peak_at if t <= peak_at else (1 - t) / (1 - peak_at)
+        target = mid - span * 0.5 + span * 0.9 * shape
+        if j == len(onsets) - 1:
+            pool = [m for m in scale if m % 12 == pcs[0]]
+            pick = min(pool, key=lambda m: (abs(m - (prev or target)), m))
+        else:
+            if strong:
+                pool = [m for m in scale if m % 12 in pcs]
+            else:
+                pool = [m for m in scale if prev is None or 0 < abs(m - prev) <= 4]
+            if prev is not None:
+                near = [m for m in pool if abs(m - prev) <= 7]
+                pool = near or pool
+                if len(notes) >= 2 and notes[-1]["midi"] == notes[-2]["midi"] == prev:
+                    pool = [m for m in pool if m != prev] or pool
+            pick = min(pool, key=lambda m: (abs(m - prev) * 0.6 if prev is not None else 0)
+                       + abs(m - target) * 0.35 + r.below(1000) / 400.0)
+        notes.append({"step": st, "midi": pick, "note": note_name(pick), "dur": d,
+                      "chord": prog["roman"][b], "strong": strong})
+        prev = pick
+    return {"key": prog["key"], "roman": prog["roman"], "steps_per_bar": 16, "bars": n_bars,
+            "peak_at": peak_at, "notes": notes}
+
+
+def melody_stats(res, prog):
+    """Checks (rule counts must be 0): strong-beat notes off the chord,
+    out-of-scale notes; plus ends on the final chord's root, largest leap, step
+    share, where the highest note falls (0-1) and the span."""
+    root = NOTE_NAMES.index(res["key"].split()[0])
+    minor = res["key"].endswith("minor")
+    sc = SCALES["harmonic" if minor else "major"]
+    ns = res["notes"]
+    ms = [n["midi"] for n in ns]
+    leaps = [abs(b - a) for a, b in zip(ms, ms[1:])]
+    total = res["bars"] * res["steps_per_bar"]
+    top = max(range(len(ms)), key=lambda i: (ms[i], -i))
+    return {"notes": len(ms),
+            "strong_off_chord": sum(1 for n in ns if n["strong"] and n["midi"] % 12 not in
+                                    chord_pcs(prog["degrees"][n["step"] // 16], minor, root)),
+            "out_of_scale": sum(1 for m in ms if (m - root) % 12 not in sc),
+            "ends_on_root": ms[-1] % 12 == chord_pcs(prog["degrees"][-1], minor, root)[0],
+            "max_leap": max(leaps) if leaps else 0,
+            "step_share": round(sum(1 for l in leaps if l <= 2) / len(leaps), 3) if leaps else 1.0,
+            "peak_pos": round(ns[top]["step"] / float(total), 3),
+            "span": max(ms) - min(ms)}
+
+
+def render_song_wav(prog, mel, path, bpm=100, voices="kick:4,snare:2:4,hat:8", rate=WAV_RATE):
+    """Song mode: chord pad (SATB, quiet) + bass an octave down + Euclidean
+    drums (one bar per chord, the last bar drums only on beat 1) + the melody."""
+    step = 60.0 / bpm / 4
+    bars = len(prog["chords"])
+    buf = [0.0] * int((bars * 16 * step + 0.6) * rate)
+    pats = [(_drum_kind(n), euclid(k, 16, rot)) for n, k, rot in parse_voices(voices)]
+    for b, c in enumerate(prog["chords"]):
+        s0 = int(b * 16 * step * rate)
+        for m in c["satb"][:3]:
+            _add_tone(buf, s0, 16 * step * 0.98, m, 0.07, rate)
+        _add_tone(buf, s0, 16 * step * 0.9, c["satb"][3] - 12, 0.16, rate)
+        for kind, pat in pats:
+            for i, ch in enumerate(pat):
+                if ch == "x" and (b < bars - 1 or i == 0):
+                    _add_drum(buf, int((b * 16 + i) * step * rate), kind, 0.5 if kind != "hat" else 0.3, rate)
+    for n in mel["notes"]:
+        _add_tone(buf, int(n["step"] * step * rate), n["dur"] * step * 0.92, n["midi"], 0.3, rate)
+    return write_wav(path, buf, rate)
+
+
+def render_melody_wav(mel, path, bpm=100, rate=WAV_RATE):
+    step = 60.0 / bpm / 4
+    buf = [0.0] * int((mel["bars"] * 16 * step + 0.3) * rate)
+    for n in mel["notes"]:
+        _add_tone(buf, int(n["step"] * step * rate), n["dur"] * step * 0.92, n["midi"], 0.3, rate)
     return write_wav(path, buf, rate)
 
 
@@ -10944,6 +11065,21 @@ def main(argv=None):
     s.add_argument("--wav", metavar="PATH", help="also render the SATB chords to a 16-bit mono WAV")
     s.add_argument("--bpm", type=float, default=80)
 
+    s = sub.add_parser("melody", help="lead melody over a chords progression (chord tones on strong beats, arch contour, cadence); --song layers chords+drums+melody")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--length", type=int, default=8, help="chords (bars)")
+    s.add_argument("--key", default="C", help=" ".join(NOTE_NAMES))
+    s.add_argument("--minor", action="store_true")
+    s.add_argument("--cadence", default="authentic", help="|".join(sorted(CADENCES)))
+    s.add_argument("--low", type=int, default=60)
+    s.add_argument("--high", type=int, default=84)
+    s.add_argument("--density", type=float, default=1.0, help="0.25-2: higher = more short notes")
+    s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one melody")
+    s.add_argument("--wav", metavar="PATH", help="render the melody alone to a 16-bit mono WAV")
+    s.add_argument("--song", metavar="PATH", help="render chords + bass + drums + melody as one WAV")
+    s.add_argument("--voices", default="kick:4,snare:2:4,hat:8", help="drums for --song, name:hits[:rotation],...")
+    s.add_argument("--bpm", type=float, default=100)
+
     s = sub.add_parser("quest", help="Doran-Parberry quest: motivation -> strategy -> recursive action tree, all leaves atomic")
     s.add_argument("--seed", default="0")
     s.add_argument("--depth", type=int, default=3, help="recursion bound; deeper nonterminals take their atomic base rule")
@@ -12158,6 +12294,36 @@ def main(argv=None):
                     res["audio"] = render_chords_wav(res, a.wav, bpm=a.bpm)
         except ValueError as e:
             p.error("chords: %s" % e)
+        print(json.dumps(res))
+    elif a.cmd == "melody":
+        ck = dict(length=a.length, key=a.key, minor=a.minor, cadence=a.cadence)
+        mk = dict(low=a.low, high=a.high, density=a.density)
+        try:
+            if a.range:
+                rows, seen = [], set()
+                for sd in range(1, a.range + 1):
+                    pr = chords(sd, **ck)
+                    m = melody(sd, pr, **mk)
+                    rows.append(melody_stats(m, pr))
+                    seen.add(tuple(n["midi"] for n in m["notes"]))
+                med = lambda k: sorted(x[k] for x in rows)[len(rows) // 2]
+                res = {"seeds": a.range, "distinct": len(seen),
+                       "strong_off_chord": sum(x["strong_off_chord"] for x in rows),
+                       "out_of_scale": sum(x["out_of_scale"] for x in rows),
+                       "ends_on_root": sum(x["ends_on_root"] for x in rows),
+                       "max_leap": max(x["max_leap"] for x in rows),
+                       "step_share_p50": med("step_share"), "peak_pos_p50": med("peak_pos"),
+                       "span_p50": med("span"), "notes_p50": med("notes")}
+            else:
+                pr = chords(a.seed, **ck)
+                res = melody(a.seed, pr, **mk)
+                res["stats"] = melody_stats(res, pr)
+                if a.wav:
+                    res["audio"] = render_melody_wav(res, a.wav, bpm=a.bpm)
+                if a.song:
+                    res["song"] = render_song_wav(pr, res, a.song, bpm=a.bpm, voices=a.voices)
+        except ValueError as e:
+            p.error("melody: %s" % e)
         print(json.dumps(res))
     elif a.cmd == "quest":
         try:
