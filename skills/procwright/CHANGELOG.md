@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.25.0] · 2026-12-19
+- C-20261219-affix · added the `affix` command (`pcg.affixes`, `pcg.affix_item`, `pcg.affix_stats`): item and affix generator with weighted rarity tiers, weighted bases, affix pools with exclusion groups, prefix/suffix caps, `min_rarity` gates and a per-rarity value budget; item k seeded by (seed, k); `--stats` expressive range with rule checks. Example `examples/affixes.json`. Tests: 600 items keep every rule (groups, caps, budget, stat ranges, min_rarity), item-k stability, golden hash, clean CLI error on a bad spec. Trigger eval trigger-11. No existing output moved. because: chain steering (new generator concept: item/affix generator).
+
 ## [0.24.0] · 2026-12-19
 - C-20261219-herringbone · added the `herringbone` grid generator (`pcg.herringbone`): Sean Barrett's herringbone Wang tiles. Bricks 2n x n and n x 2n laid by (u - v) mod 4; every unit edge open or shut by a coordinate hash so neighbouring bricks always match; tiles drawn per (kind, edge signature, variant) from their own RNG stream, largest region kept. Works with `range` and `sheet`; pinned in the golden test. Tests: 12 seeds connected and distinct, doors follow the edge signature for all 128 tile keys, the layout covers each unit cell once. Trigger eval trigger-10 3/3 (baseline 0/3). No existing output moved. because: chain steering (new generator concept: herringbone Wang tiles).
 
