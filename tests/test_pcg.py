@@ -160,6 +160,31 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(pcg.weather(["#" * 5] * 5, 1), ["#" * 5] * 5)
         self.assertEqual(pcg.weather(pcg.sieve(2, 61, 33), 9, passes=0), pcg.sieve(2, 61, 33))
 
+    def test_lockkey_gated_and_solvable(self):
+        locked_somewhere = 0
+        for s in range(1, 21):
+            g = pcg.lockkey(s, 61, 33)
+            self.assertEqual(pcg.grid_metrics(g)["regions"], 1, s)
+            r = pcg.keylock(g)
+            self.assertTrue(r["solvable"], s)
+            doors = sorted({ch for row in g for ch in row if "A" <= ch <= "Z" and ch not in "SE"})
+            keys = sorted({ch for row in g for ch in row if "a" <= ch <= "z"})
+            self.assertEqual([d.lower() for d in doors], keys, s)
+            self.assertEqual(r["keys_used"], keys, s)
+            for k in keys:  # every door is a real gate: drop its key, the map is unsolvable
+                no_key = [row.replace(k, pcg.FLOOR) for row in g]
+                self.assertFalse(pcg.keylock(no_key)["solvable"], (s, k))
+            locked_somewhere += bool(keys)
+        self.assertGreaterEqual(locked_somewhere, 18)
+        m = pcg.grid_metrics(pcg.lockkey(3, 61, 33))
+        self.assertEqual(m["locks"], 3)
+        self.assertGreater(m["solve_steps"], m["span_path"] // 2)
+        self.assertEqual(h(pcg.lockkey(3, 61, 33)), h(pcg.lockkey(3, 61, 33)))
+        self.assertNotEqual(h(pcg.lockkey(3, 61, 33)), h(pcg.lockkey(4, 61, 33)))
+        self.assertEqual(pcg.lockkey(1, 8, 8), ["#" * 8] * 8)
+        self.assertEqual([r.translate(str.maketrans("SEabcABC", "........")) for r in pcg.lockkey(5, 61, 33)],
+                         pcg.sieve(5, 61, 33))
+
     def test_prim_perfect_maze(self):
         for s in range(1, 8):
             g = pcg.prim(s, 41, 21)
