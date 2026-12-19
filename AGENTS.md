@@ -18,6 +18,16 @@ procwright: a cross-agent plugin with one skill, `skills/procwright/`, for proce
 - Public repository: no person named other than the author credit and published authors, no machine, no absolute local path, no credential. Plain short sentences, relative markdown links. Never brand the plugin as one agent product's.
 - No AI attribution anywhere.
 
+## Definition of Done for a new generator or technique (owner rule, 2026-12-19)
+
+A generator is not done until the GitHub wiki (clone https://github.com/m4bwav/procwright.wiki.git) has:
+1. its own page `Generator-<command>.md` (what it does, the algorithm in two or three sentences, what to use it for, a verified example command, links to Gallery and Recipes);
+2. an entry in `Recipes.md` (goal heading, command, link to the page), or a recipes sub-page once Recipes grows past ~60 entries;
+3. an entry in `Gallery.md` (or a gallery sub-page) with its image;
+4. one or more images, almost always: add a fixed-seed job to `tools/wiki_gallery.py`, run `python tools/wiki_gallery.py <wiki-clone>/images --only <name>` and commit the image to the wiki repo. Skip only if the output is truly too abstract to picture; text generators get a rendered sample or a chart;
+5. a README.md mention if it is worthy of note (new family of technique, headline feature).
+Run each example command before pushing, check the pages return 200, and add the generator's sidebar entry if the sidebar lists generators.
+
 ## Commands
 
 - Tests: `python -m unittest discover -s tests`

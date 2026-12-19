@@ -16,6 +16,8 @@ Most procgen advice stops at "here is a noise function". procwright also makes t
 
 ## pcg.py
 
+Pictures of the generators: the [wiki Gallery](https://github.com/m4bwav/procwright/wiki/Gallery); goal-first commands: [Recipes](https://github.com/m4bwav/procwright/wiki/Recipes).
+
 One standard-library Python file (3.9+), no dependencies. Every command is seeded and deterministic.
 
 ```sh
