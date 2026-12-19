@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.51.0"
+VERSION = "0.51.1"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -455,55 +455,127 @@ def spacecol(seed, w, h, attractors=0, step=1, kill=2, radius=0):
     pts = [(1 + rng.below(w - 2), 1 + rng.below(h - 3)) for _ in range(n)]
     nodes = [(w // 2, h - 2)]
     g[h - 2][w // 2] = FLOOR
-    # Each attractor keeps its nearest node (lowest index on ties) and only new
-    # nodes are checked each round; same result as the full rescan, far faster.
+    # Each attractor keeps its nearest node (lowest index on ties); only new
+    # nodes are checked each round, and only against attractor buckets whose
+    # largest current distance could still improve. Per-node pull sums are kept
+    # incrementally. Same output as the full rescan, far faster at 1024.
     r2, k2 = radius * radius + 1, kill * kill
-    near = []
-    for p in pts:
-        d = (nodes[0][0] - p[0]) ** 2 + (nodes[0][1] - p[1]) ** 2
-        near.append((0, d) if d < r2 else (None, r2))
-    keep = [k for k in range(len(pts)) if (nodes[0][0] - pts[k][0]) ** 2 + (nodes[0][1] - pts[k][1]) ** 2 > k2]
-    pts, near = [pts[k] for k in keep], [near[k] for k in keep]
+    n0x, n0y = nodes[0]
+    P = [p for p in pts if (n0x - p[0]) ** 2 + (n0y - p[1]) ** 2 > k2]
+    m = len(P)
+    px = [p[0] for p in P]
+    py = [p[1] for p in P]
+    best, bd = [None] * m, [r2] * m
+    cnt, sx, sy, act = [0], [0], [0], set()
+    for k in range(m):
+        d = (n0x - px[k]) ** 2 + (n0y - py[k]) ** 2
+        if d < r2:
+            best[k], bd[k] = 0, d
+            cnt[0] += 1
+            sx[0] += px[k]
+            sy[0] += py[k]
+            act.add(0)
+    C = min(16, max(4, max(w, h) // 8))
+    cw = (w + C - 1) // C
+    buckets = {}
+    for k in range(m):
+        buckets.setdefault((py[k] // C) * cw + px[k] // C, []).append(k)
+    cells = []  # [x0, x1, y0, y1, members, maxbd]
+    for key in sorted(buckets):
+        mem = buckets[key]
+        bx, by = key % cw, key // cw
+        mem.sort(key=lambda k: -bd[k])
+        cells.append([bx * C, bx * C + C - 1, by * C, by * C + C - 1, mem, bd[mem[0]], [bd[k] for k in mem]])
+    alive, lbrow = m, {}
     for _ in range(w * h):
-        if not pts:
-            break
-        pull = {}
-        for p, (best, _bd) in zip(pts, near):
-            if best is not None:
-                pull.setdefault(best, []).append(p)
-        if not pull:
+        if not alive or not act:
             break
         first = len(nodes)
-        for i in sorted(pull):
+        for i in sorted(act):
             nx, ny = nodes[i]
-            sx = sum(p[0] - nx for p in pull[i])
-            sy = sum(p[1] - ny for p in pull[i])
-            if abs(sx) >= abs(sy):
-                cand = (nx + (step if sx > 0 else -step if sx < 0 else 0), ny)
+            c = cnt[i]
+            ax, ay = sx[i] - c * nx, sy[i] - c * ny
+            if abs(ax) >= abs(ay):
+                cand = (nx + (step if ax > 0 else -step if ax < 0 else 0), ny)
             else:
-                cand = (nx, ny + (step if sy > 0 else -step))
+                cand = (nx, ny + (step if ay > 0 else -step))
             cx, cy = min(w - 2, max(1, cand[0])), min(h - 2, max(1, cand[1]))
             if g[cy][cx] != FLOOR:
                 g[cy][cx] = FLOOR
                 nodes.append((cx, cy))
         if len(nodes) == first:
             break
-        new = list(enumerate(nodes))[first:]
-        np_, nn = [], []
-        for p, (best, bd) in zip(pts, near):
-            px, py = p
-            dead = False
-            for j, (nx, ny) in new:
-                d = (nx - px) ** 2 + (ny - py) ** 2
-                if d <= k2:
-                    dead = True
-                    break
-                if d < bd:
-                    best, bd = j, d
-            if not dead:
-                np_.append(p)
-                nn.append((best, bd))
-        pts, near = np_, nn
+        grow = len(nodes) - first
+        cnt += [0] * grow
+        sx += [0] * grow
+        sy += [0] * grow
+        dirty, old = set(), {}
+        groups = {}
+        for j in range(first, len(nodes)):
+            groups.setdefault((nodes[j][1] // C) * cw + nodes[j][0] // C, []).append(j)
+        for jj in range(first, len(nodes)):
+            gk = (nodes[jj][1] // C) * cw + nodes[jj][0] // C
+            if gk not in groups:
+                continue
+            row = lbrow.get(gk)
+            if row is None:
+                gx0, gy0 = (gk % cw) * C, (gk // cw) * C
+                row = lbrow[gk] = [
+                    (max(0, cl[0] - gx0 - C + 1, gx0 - cl[1]) ** 2 + max(0, cl[2] - gy0 - C + 1, gy0 - cl[3]) ** 2)
+                    for cl in cells]
+            cand_cells = [ci for ci, lb in enumerate(row) if lb < cells[ci][5] and cells[ci][5] > k2]
+            for j in groups.pop(gk):
+                nx, ny = nodes[j]
+                for ci in cand_cells:
+                    cell = cells[ci]
+                    mb = cell[5]
+                    dx = cell[0] - nx if nx < cell[0] else nx - cell[1] if nx > cell[1] else 0
+                    dy = cell[2] - ny if ny < cell[2] else ny - cell[3] if ny > cell[3] else 0
+                    lb2 = dx * dx + dy * dy
+                    if lb2 >= mb:
+                        continue
+                    touched = False
+                    for k, sb in zip(cell[4], cell[6]):
+                        if sb <= lb2:
+                            break
+                        b = bd[k]
+                        if b < 0:
+                            continue
+                        d = (nx - px[k]) ** 2 + (ny - py[k]) ** 2
+                        if d < b or d <= k2 or (d == b and best[k] is not None and j < best[k]):
+                            if k not in old:
+                                old[k] = best[k]
+                            touched = True
+                            if d <= k2:
+                                bd[k], best[k] = -1, None
+                            else:
+                                best[k], bd[k] = j, d
+                    if touched:
+                        dirty.add(ci)
+        for k, o in old.items():
+            n_ = best[k]
+            if o == n_:
+                continue
+            if o is not None:
+                cnt[o] -= 1
+                sx[o] -= px[k]
+                sy[o] -= py[k]
+                if not cnt[o]:
+                    act.discard(o)
+            if bd[k] < 0:
+                alive -= 1
+            if n_ is not None:
+                cnt[n_] += 1
+                sx[n_] += px[k]
+                sy[n_] += py[k]
+                act.add(n_)
+        for ci in dirty:
+            cell = cells[ci]
+            mem = [k for k in cell[4] if bd[k] >= 0]
+            mem.sort(key=lambda k: -bd[k])
+            cell[4] = mem
+            cell[6] = [bd[k] for k in mem]
+            cell[5] = cell[6][0] if mem else 0
     return ["".join(r) for r in g]
 
 

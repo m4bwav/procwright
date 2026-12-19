@@ -1269,3 +1269,55 @@ class TestAutotile(unittest.TestCase):
         self.assertIn("grid file or --gen", r.stderr)
         r = subprocess.run(exe + ["no_such_grid.txt"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
+
+
+def _spacecol_naive(seed, w, h, attractors=0, step=1, kill=2, radius=0):
+    """Reference: full rescan of every node for every attractor each round."""
+    rng = pcg.Rng(seed, "spacecol")
+    g = [[pcg.WALL] * w for _ in range(h)]
+    n = attractors or max(4, (w - 2) * (h - 2) // 12)
+    radius = radius or max(w, h)
+    pts = [(1 + rng.below(w - 2), 1 + rng.below(h - 3)) for _ in range(n)]
+    nodes = [(w // 2, h - 2)]
+    g[h - 2][w // 2] = pcg.FLOOR
+    r2, k2 = radius * radius + 1, kill * kill
+    pts = [p for p in pts if (nodes[0][0] - p[0]) ** 2 + (nodes[0][1] - p[1]) ** 2 > k2]
+    for _ in range(w * h):
+        if not pts:
+            break
+        pull = {}
+        for p in pts:
+            best, bd = None, r2
+            for i, (nx, ny) in enumerate(nodes):
+                d = (nx - p[0]) ** 2 + (ny - p[1]) ** 2
+                if d < bd:
+                    best, bd = i, d
+            if best is not None:
+                pull.setdefault(best, []).append(p)
+        if not pull:
+            break
+        first = len(nodes)
+        for i in sorted(pull):
+            nx, ny = nodes[i]
+            sx = sum(p[0] - nx for p in pull[i])
+            sy = sum(p[1] - ny for p in pull[i])
+            if abs(sx) >= abs(sy):
+                cand = (nx + (step if sx > 0 else -step if sx < 0 else 0), ny)
+            else:
+                cand = (nx, ny + (step if sy > 0 else -step))
+            cx, cy = min(w - 2, max(1, cand[0])), min(h - 2, max(1, cand[1]))
+            if g[cy][cx] != pcg.FLOOR:
+                g[cy][cx] = pcg.FLOOR
+                nodes.append((cx, cy))
+        if len(nodes) == first:
+            break
+        pts = [p for p in pts if all((nx - p[0]) ** 2 + (ny - p[1]) ** 2 > k2 for nx, ny in nodes[first:])]
+    return ["".join(r) for r in g]
+
+
+class TestSpacecolFast(unittest.TestCase):
+    def test_matches_naive_rescan(self):
+        for w, h in ((5, 5), (20, 10), (41, 23), (64, 40)):
+            for seed in (1, 2, 3):
+                for kw in ({}, {"kill": 1}, {"radius": 6}, {"step": 2, "attractors": 40}):
+                    self.assertEqual(pcg.spacecol(seed, w, h, **kw), _spacecol_naive(seed, w, h, **kw), (w, h, seed, kw))

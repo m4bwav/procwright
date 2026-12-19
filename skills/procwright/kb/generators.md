@@ -58,7 +58,7 @@ Checks for lock-and-key grids: `keylock` (BFS over cell and keys held; honours v
 | maze | 0.3 | 0.3 | 0.8 |
 | prim | 0.3 | 0.3 | 1.0 |
 | dla | 11.7 (was 23.4) | 45 (was 105) | 141 |
-| spacecol | 5.9 (was >300) | 104 (was >300) | >300 |
+| spacecol | 1.7 (0.51.1; was 5.9) | 20 (0.51.1; was 74-104) | 472 (0.51.1; was >300) |
 | rogue | 0.2 | 0.2 | 0.2 |
 | sieve | 0.2 | 0.7 | 6.9 |
 | ruin | 0.5 | 1.5 | 10.3 |
@@ -66,7 +66,7 @@ Checks for lock-and-key grids: `keylock` (BFS over cell and keys held; honours v
 | cyclic | 0.3 | 0.7 | 6.7 |
 | mission | 0.2 | 0.2 | 0.2 |
 
-bsp, rogue and mission cap their room counts, so they stay flat. dla is a random walk per tile (budget w*h*400), inherently slow; 0.18.1 inlined its SplitMix64 step and keeps a "touches floor" byte grid. spacecol 0.18.1 keeps each attractor's nearest node and checks only new nodes each round (was every node every round). Both stay byte-identical. Past 256x256, prefer cave/walk/sieve or grow dla/spacecol at low resolution and upscale. Re-time with a loop over `python pcg.py GEN --seed 1 --width W --height H --out NUL`.
+bsp, rogue and mission cap their room counts, so they stay flat. dla is a random walk per tile (budget w*h*400), inherently slow; 0.18.1 inlined its SplitMix64 step and keeps a "touches floor" byte grid. spacecol 0.18.1 keeps each attractor's nearest node and checks only new nodes each round (was every node every round). 0.51.1 buckets attractors in a 16-cell grid and skips buckets no new node can improve, with pull sums kept incrementally (about 3.7x at 512); its remaining cost is real nearest-node changes (13.7 M at 512, each tip step re-points nearby attractors), so it grows faster than the area. Both stay byte-identical. Past 256x256, prefer cave/walk/sieve or grow dla/spacecol at low resolution and upscale. Re-time with a loop over `python pcg.py GEN --seed 1 --width W --height H --out NUL`.
 
 Rivers and roads on a heightmap: `roads --seed 3 --sheet map.png` makes an fBm heightmap, floods the lowest `--sea` share, drains land by priority flood (Barnes et al. 2014, so pits fill and rivers run to the sea or edge) and marks cells draining at least `--river` of the map as river `w`, carved slightly deeper. Towns `T` are Poisson-disc points on the largest landmass, joined along a Delaunay minimum spanning tree; each road `=` is an 8-connected A* with step cost length x (1 + `--slope` x rise), plus `--bridge` per river cell crossed (bridges `H`), and `--reuse` x cost on existing road so roads merge. No diagonal slipping between two river or sea cells. `roads --range 20` reports connected share, bridges, road length span, grade p50, the share of maps whose roads are flatter than straight lines between towns, and diversity; add `--sheet` for a contact sheet. Range 12 seeds 96x64: all connected, roads flatter than straight lines on every seed, 3 bridges, diversity 0.41. In code: `pcg.roads(seed, w, h, ...)` returns (grid, heights, stats). Planet-scale rivers live in `planet.py` (numpy stream power on a sphere).
 
