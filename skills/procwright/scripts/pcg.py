@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -503,6 +503,9 @@ def grid_metrics(g):
         a = min(reg)
         far = max(reg, key=lambda p: abs(p[0] - a[0]) + abs(p[1] - a[1]))
         m["span_path"] = bfs_path(g, a, far)
+    if any("S" in r for r in g) and any("E" in r for r in g):
+        m["locks"] = sum(ch.isupper() and ch not in "SE" for r in g for ch in r)
+        m["solve_steps"] = keylock(g)["steps"]
     return m
 
 
@@ -564,11 +567,17 @@ def sieve(seed, w, h, share=55, cell=4):
     (3x3 down to 1x1, larger shapes weighted higher), and a random spanning tree
     over room adjacency puts one door in each shared wall. One region by
     construction; rooms differ in size and shape, never overlap."""
+    return ["".join(r) for r in _sieve(seed, w, h, share, cell)[0]]
+
+
+def _sieve(seed, w, h, share=55, cell=4):
+    """sieve() parts: (grid rows as lists, rooms as coarse-cell lists, doors as
+    (room a, room b, (x, y)) in tree order). Shared by sieve and lockkey."""
     rng = Rng(seed, "sieve")
     g = [[WALL] * w for _ in range(h)]
     cols, rows = (w - 1) // cell, (h - 1) // cell
     if cols < 2 or rows < 2:
-        return ["".join(r) for r in g]
+        return g, [], []
     want = max(2, cols * rows * share // 100)
     x, y = rng.below(cols), rng.below(rows)
     blob = {(x, y)}
@@ -604,7 +613,7 @@ def sieve(seed, w, h, share=55, cell=4):
             b = owner.get((cx + dx, cy + dy))
             if b is not None and b != a:
                 walls.setdefault((a, b), []).append((cx, cy, dx, dy))
-    seen = {0}
+    seen, doors = {0}, []
     edges = sorted(walls)
     frontier = [e for e in edges if 0 in e]
     while frontier:
@@ -617,11 +626,13 @@ def sieve(seed, w, h, share=55, cell=4):
         cx, cy, dx, dy = segs[rng.below(len(segs))]
         off = 1 + rng.below(cell - 1)
         if dx:
-            g[cy * cell + off][(cx + 1) * cell] = FLOOR
+            d = ((cx + 1) * cell, cy * cell + off)
         else:
-            g[(cy + 1) * cell][cx * cell + off] = FLOOR
+            d = (cx * cell + off, (cy + 1) * cell)
+        g[d[1]][d[0]] = FLOOR
+        doors.append((e[0], e[1], d))
         frontier += [f for f in edges if n in f]
-    return ["".join(r) for r in g]
+    return g, rooms, doors
 
 
 def weather(grid, seed, passes=3, strength=35):
@@ -655,6 +666,77 @@ def ruin(seed, w, h, passes=3, strength=35):
     return weather(sieve(seed, w, h), Rng(seed, "ruin").below(1 << 30), passes, strength)
 
 
+def lockkey(seed, w, h, locks=3, cell=4):
+    """Lock-and-key dungeon (mission-first, after Dormans): a `sieve` room tree,
+    S in a random room, E in the room farthest from it, up to `locks` doors A, B,
+    C... on tree edges spread along the S-to-E path, key a for door A, b for B
+    and so on. Each key sits in a room reachable once the earlier doors are open
+    but before its own door, side-branch rooms first, so the player detours.
+    Rooms join only through one-tile doors in a tree, so every door is a true
+    gate: solvable, and never solvable without the keys. `keylock` checks it."""
+    g, rooms, doors = _sieve(seed, w, h, cell=cell)
+    n = len(rooms)
+    if n < 2:
+        return ["".join(r) for r in g]
+    rng = Rng(seed, "lockkey")
+    adj = collections.defaultdict(list)
+    for a, b, d in doors:
+        adj[a].append((b, d))
+        adj[b].append((a, d))
+
+    def tree_from(root, cut=None):
+        par, order = {root: None}, [root]
+        for r in order:
+            for m, d in adj[r]:
+                if m not in par and d != cut:
+                    par[m] = (r, d)
+                    order.append(m)
+        return par
+    s_room = rng.below(n)
+    par = tree_from(s_room)
+    depth = {s_room: 0}
+    for r in par:
+        if par[r]:
+            depth[r] = depth[par[r][0]] + 1
+    e_room = max(sorted(par), key=lambda r: depth[r])
+    path, r = [], e_room
+    while par[r]:
+        path.append(par[r][1])
+        r = par[r][0]
+    path.reverse()
+    on_path = set()
+    r = e_room
+    while r is not None:
+        on_path.add(r)
+        r = par[r][0] if par[r] else None
+    k = min(locks, len(path), 26)
+    gates = [path[(i + 1) * len(path) // (k + 1)] for i in range(k)] if k else []
+    used = set()
+
+    def spot(room):
+        cells = rooms[room]
+        tiles = [(tx, ty) for cx, cy in cells
+                 for ty in range(cy * cell + 1, (cy + 1) * cell)
+                 for tx in range(cx * cell + 1, (cx + 1) * cell)
+                 if g[ty][tx] == FLOOR and (tx, ty) not in used]
+        t = tiles[rng.below(len(tiles))]
+        used.add(t)
+        return t
+    for (x, y), ch in ((spot(s_room), "S"), (spot(e_room), "E")):
+        g[y][x] = ch
+    before = {s_room}
+    for i, d in enumerate(gates):
+        reach = set(tree_from(s_room, d))
+        fresh = sorted(reach - before - {e_room}) or sorted(reach - {e_room})
+        side = [r for r in fresh if r not in on_path]
+        pool = side or fresh
+        kx, ky = spot(pool[rng.below(len(pool))])
+        g[ky][kx] = chr(97 + i)
+        g[d[1]][d[0]] = chr(65 + i)
+        before = reach
+    return ["".join(r) for r in g]
+
+
 GENERATORS = {
     "cave": lambda s, w, h: cave(s, w, h),
     "bsp": lambda s, w, h: bsp(s, w, h),
@@ -666,6 +748,7 @@ GENERATORS = {
     "rogue": lambda s, w, h: rogue(s, w, h),
     "sieve": lambda s, w, h: sieve(s, w, h),
     "ruin": lambda s, w, h: ruin(s, w, h),
+    "lockkey": lambda s, w, h: lockkey(s, w, h),
 }
 
 
@@ -1673,6 +1756,7 @@ def main(argv=None):
             m["seed"] = sd
             rows.append(m)
         keys = ["seed", "floor_share", "regions", "largest_share", "span_path"]
+        keys += [k for k in ("locks", "solve_steps") if any(k in r for r in rows)]
         if a.csv:
             with open(a.csv, "w", encoding="utf-8", newline="\n") as f:
                 f.write(",".join(keys) + "\n")
