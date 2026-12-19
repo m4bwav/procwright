@@ -43,7 +43,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.32.0"
+VERSION = "0.33.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2643,6 +2643,178 @@ def autotile_png(path, tiles, scale=3):
     write_png(path, w * k, h * k, img, rgb=True)
 
 
+# ---------------------------------------------------------------- life
+# Life-like and Generations cellular automata from a rule string. "B3/S23" (Life),
+# "S23/B3", "23/3" (S/B), Generations "B2/S/C3" or "/2/3" (S/B/C, Brian's Brain).
+LIFE_RULES = {"life": "B3/S23", "highlife": "B36/S23", "seeds": "B2/S", "daynight": "B3678/S34678",
+              "maze": "B3/S12345", "coral": "B3/S45678", "replicator": "B1357/S1357",
+              "brian": "B2/S/C3", "starwars": "B2/S345/C4", "frogs": "B34/S12/C3"}
+
+
+def life_rule(text):
+    """Parse a rule string into (birth set, survive set, states). states 2 = Life-like."""
+    t = LIFE_RULES.get(text.strip().lower(), text).strip().upper().replace(" ", "")
+    b = s = None
+    c = 2
+    parts = t.split("/")
+    if any(p[:1] in "BSCG" and p for p in parts):
+        for p in parts:
+            if not p:
+                continue
+            k, v = p[0], p[1:]
+            if k not in "BSCG" or not (v.isdigit() or (v == "" and k in "BS")):
+                raise ValueError("bad rule part %r" % p)
+            if k == "B":
+                b = v
+            elif k == "S":
+                s = v
+            else:
+                c = int(v)
+        b, s = b or "", s or ""
+    else:
+        if len(parts) not in (2, 3) or not all(p == "" or p.isdigit() for p in parts):
+            raise ValueError("bad rule %r" % text)
+        s, b = parts[0], parts[1]
+        if len(parts) == 3:
+            c = int(parts[2] or 2)
+    if any(ch in "9" for ch in b + s):
+        raise ValueError("neighbour counts are 0-8")
+    if not 2 <= c <= 36:
+        raise ValueError("states must be 2-36")
+    return frozenset(int(ch) for ch in b), frozenset(int(ch) for ch in s), c
+
+
+def rule_text(rule):
+    b, s, c = rule
+    r = "B%s/S%s" % ("".join(map(str, sorted(b))), "".join(map(str, sorted(s))))
+    return r + ("/C%d" % c if c > 2 else "")
+
+
+def life_step(g, rule, wrap=False):
+    """One synchronous step. Cells: 0 dead, 1 alive, 2..C-1 dying (Generations).
+    Only alive cells count as neighbours."""
+    b, s, c = rule
+    h, w = len(g), len(g[0])
+    out = []
+    for y in range(h):
+        row = []
+        for x in range(w):
+            v = g[y][x]
+            if v >= 2:
+                row.append((v + 1) % c)
+                continue
+            n = 0
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    if dx or dy:
+                        yy, xx = y + dy, x + dx
+                        if wrap:
+                            n += g[yy % h][xx % w] == 1
+                        elif 0 <= yy < h and 0 <= xx < w:
+                            n += g[yy][xx] == 1
+            if v == 1:
+                row.append(1 if n in s else (2 % c))
+            else:
+                row.append(1 if n in b else 0)
+        out.append(row)
+    return out
+
+
+def life_soup(seed, w, h, fill=35):
+    rng = Rng(seed, "life")
+    return [[1 if rng.below(100) < fill else 0 for _ in range(w)] for _ in range(h)]
+
+
+def life(seed, w, h, rule="B3/S23", fill=35, steps=200, wrap=False, grid=None):
+    """Run a soup (or `grid`) up to `steps` steps, stopping at the first repeated state.
+    Returns (final grid, stats): population series, period (1 = still life, 0 = extinct,
+    None = no repeat within steps), transient length."""
+    r = life_rule(rule) if isinstance(rule, str) else rule
+    g = [row[:] for row in grid] if grid is not None else life_soup(seed, w, h, fill)
+    seen = {}
+    pop = []
+    period = start = None
+    for t in range(steps + 1):
+        key = hashlib.sha1(bytes(v for row in g for v in row)).digest()
+        pop.append(sum(v == 1 for row in g for v in row))
+        if key in seen:
+            start, period = seen[key], t - seen[key]
+            break
+        seen[key] = t
+        if t < steps:
+            g = life_step(g, r, wrap)
+    if period is not None and not any(v for row in g for v in row):
+        period = 0
+    return g, {"rule": rule_text(r), "states": r[2], "steps": len(pop) - 1, "period": period,
+               "transient": start, "population": pop[-1], "pop_max": max(pop), "pop_min": min(pop),
+               "series": pop}
+
+
+def life_text(g):
+    return ["".join(".#"[v] if v < 2 else "0123456789abcdefghijklmnopqrstuvwxyz"[min(v - 1, 35)] for v in row)
+            for row in g]
+
+
+def life_parse(lines):
+    return [[0 if ch in ".0 " else 1 if ch in "#O*" else (int(ch, 36) + 1) for ch in ln] for ln in lines]
+
+
+def life_check(prev, nxt, rule, wrap=False):
+    """Count cells of `nxt` that break the rule given `prev`, counting neighbours again
+    by a different route (a padded or wrapped copy) so the stepper is checked independently."""
+    b, s, c = rule
+    h, w = len(prev), len(prev[0])
+    if wrap:
+        pad = [prev[(y - 1) % h][-1:] + prev[(y - 1) % h] + prev[(y - 1) % h][:1] for y in range(h + 2)]
+    else:
+        pad = [[0] * (w + 2)] + [[0] + r + [0] for r in prev] + [[0] * (w + 2)]
+    bad = 0
+    for y in range(h):
+        for x in range(w):
+            blk = [pad[y + i][x + j] for i in range(3) for j in range(3)]
+            n = sum(v == 1 for v in blk) - (blk[4] == 1)
+            v = prev[y][x]
+            want = (v + 1) % c if v >= 2 else (1 if n in s else 2 % c) if v == 1 else (1 if n in b else 0)
+            bad += nxt[y][x] != want
+    return bad
+
+
+def life_png(path, g, scale=4, states=2):
+    h, w = len(g), len(g[0])
+    img = []
+    for row in g:
+        line = bytearray()
+        for v in row:
+            if v == 0:
+                px = b"\x10\x12\x18"
+            elif v == 1:
+                px = b"\xf0\xe8\xc0"
+            else:
+                k = 40 + int(150 * (states - v) / max(1, states - 2))
+                px = bytes((k // 3, k // 2, k))
+            line += px * scale
+        img.extend([bytes(line)] * scale)
+    write_png(path, w * scale, h * scale, img, rgb=True)
+
+
+def life_range(n, w, h, rule="B3/S23", fill=35, steps=200, wrap=False):
+    r = life_rule(rule)
+    periods, pops, finals, bad = {}, [], set(), 0
+    for sd in range(1, n + 1):
+        g0 = life_soup(sd, w, h, fill)
+        g1 = life_step(g0, r, wrap)
+        bad += life_check(g0, g1, r, wrap)
+        g, st = life(sd, w, h, r, fill, steps, wrap)
+        key = "none" if st["period"] is None else "extinct" if st["period"] == 0 else str(st["period"])
+        periods[key] = periods.get(key, 0) + 1
+        pops.append(st["population"])
+        finals.add(hashlib.sha1(bytes(v for row in g for v in row)).hexdigest())
+    pops.sort()
+    return {"rule": rule_text(r), "seeds": n, "periods": dict(sorted(periods.items())),
+            "pop_p50": pops[n // 2], "pop_min": pops[0], "pop_max": pops[-1],
+            "distinct_finals": len(finals), "rule_breaks": bad}
+
+
 # ---------------------------------------------------------------- cli
 def read_grid(path, parser=None):
     try:
@@ -3612,6 +3784,20 @@ def main(argv=None):
     s.add_argument("-n", type=int, default=10)
     s.add_argument("--stats", action="store_true", help="print the expressive-range stats only")
 
+    s = sub.add_parser("life", help="Life-like and Generations cellular automata from a rule string (B3/S23, B2/S/C3), period detection")
+    s.add_argument("--rule", default="B3/S23", help="B/S rule, S/B like 23/3, Generations B2/S/C3 or /2/3, or a name: " + ", ".join(LIFE_RULES))
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=64)
+    s.add_argument("--height", type=int, default=32)
+    s.add_argument("--fill", type=int, default=35, help="percent alive in the starting soup")
+    s.add_argument("--steps", type=int, default=200)
+    s.add_argument("--wrap", action="store_true", help="torus edges (default: dead border)")
+    s.add_argument("--grid", help="start from a pattern file (. dead, # or O alive) instead of a soup")
+    s.add_argument("--out", help="write the final grid as text")
+    s.add_argument("--png", help="render the final grid")
+    s.add_argument("--series", action="store_true", help="include the population per step")
+    s.add_argument("--range", type=int, default=0, help="periods, populations and a rule check over seeds 1..N")
+
     s = sub.add_parser("autotile", help="blob-47 autotiling bitmask pass over a grid: tile index per cell, coverage of the 47 set")
     s.add_argument("grid", nargs="?", help="grid file (or use --gen)")
     s.add_argument("--gen", choices=list(GENERATORS), help="autotile a generator's output instead of a file")
@@ -3925,6 +4111,27 @@ def main(argv=None):
     elif a.cmd == "markov":
         names, tries = markov_names(read_text(a.file, p, "word list").split(), a.n, a.order, a.seed)
         print(json.dumps({"names": names, "tries": tries, "note": "training words excluded"}))
+    elif a.cmd == "life":
+        try:
+            rule = life_rule(a.rule)
+        except ValueError as e:
+            p.error("life: %s" % e)
+        if a.range:
+            res = life_range(a.range, a.width, a.height, a.rule, a.fill, a.steps, a.wrap)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        start = life_parse(read_grid(a.grid, p)) if a.grid else None
+        if start:
+            wd = max(len(r) for r in start)
+            start = [r + [0] * (wd - len(r)) for r in start]
+        g, st = life(a.seed, a.width, a.height, rule, a.fill, a.steps, a.wrap, start)
+        if not a.series:
+            del st["series"]
+        if a.out:
+            emit_grid(life_text(g), a.out)
+        if a.png:
+            life_png(a.png, g, states=rule[2])
+        print(json.dumps(st))
     elif a.cmd == "autotile":
         if not a.gen and not a.grid:
             p.error("autotile needs a grid file or --gen")

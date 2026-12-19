@@ -1,0 +1,1 @@
+Add a cellular automaton toy to my game that takes a rule string like B3/S23 or Brian's Brain (B2/S/C3) with dying states, runs a seeded random soup, and tells me when it settles: still life, oscillator period, or extinct. Check over many seeds that every step obeys the rule.
