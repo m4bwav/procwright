@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.11.0"
+VERSION = "0.13.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -557,6 +557,73 @@ def rogue(seed, w, h, cols=3, rows=3, loops=1):
     return ["".join(r) for r in g]
 
 
+def sieve(seed, w, h, share=55, cell=4):
+    """Polyomino room sieving (two-pass room fitting, "The Labyrinth"): a drunkard
+    walk grows one blob polyomino on a coarse grid of `cell`-tile cells (blueprint
+    pass), then a sieve pass cuts it greedily into rectangular room polyominoes
+    (3x3 down to 1x1, larger shapes weighted higher), and a random spanning tree
+    over room adjacency puts one door in each shared wall. One region by
+    construction; rooms differ in size and shape, never overlap."""
+    rng = Rng(seed, "sieve")
+    g = [[WALL] * w for _ in range(h)]
+    cols, rows = (w - 1) // cell, (h - 1) // cell
+    if cols < 2 or rows < 2:
+        return ["".join(r) for r in g]
+    want = max(2, cols * rows * share // 100)
+    x, y = rng.below(cols), rng.below(rows)
+    blob = {(x, y)}
+    while len(blob) < want:
+        dx, dy = ((1, 0), (-1, 0), (0, 1), (0, -1))[rng.below(4)]
+        x, y = min(cols - 1, max(0, x + dx)), min(rows - 1, max(0, y + dy))
+        blob.add((x, y))
+    shapes = [(3, 3, 6), (3, 2, 5), (2, 3, 5), (2, 2, 4), (2, 1, 2), (1, 2, 2), (1, 1, 1)]
+    owner, rooms, left = {}, [], set(blob)
+    for c in sorted(blob, key=lambda c: (c[1], c[0])):
+        if c not in left:
+            continue
+        fits = [(sw, sh, wt) for sw, sh, wt in shapes
+                if all((c[0] + i, c[1] + j) in left for i in range(sw) for j in range(sh))]
+        pick = rng.below(sum(f[2] for f in fits))
+        for sw, sh, wt in fits:
+            if pick < wt:
+                break
+            pick -= wt
+        cells = [(c[0] + i, c[1] + j) for j in range(sh) for i in range(sw)]
+        for k in cells:
+            left.discard(k)
+            owner[k] = len(rooms)
+        rooms.append(cells)
+    for k, cells in enumerate(rooms):
+        xs, ys = [c[0] for c in cells], [c[1] for c in cells]
+        for ty in range(min(ys) * cell + 1, (max(ys) + 1) * cell):
+            for tx in range(min(xs) * cell + 1, (max(xs) + 1) * cell):
+                g[ty][tx] = FLOOR
+    walls = {}
+    for (cx, cy), a in owner.items():
+        for dx, dy in ((1, 0), (0, 1)):
+            b = owner.get((cx + dx, cy + dy))
+            if b is not None and b != a:
+                walls.setdefault((a, b), []).append((cx, cy, dx, dy))
+    seen = {0}
+    edges = sorted(walls)
+    frontier = [e for e in edges if 0 in e]
+    while frontier:
+        e = frontier.pop(rng.below(len(frontier)))
+        n = e[1] if e[0] in seen else e[0]
+        if n in seen:
+            continue
+        seen.add(n)
+        segs = walls[e]
+        cx, cy, dx, dy = segs[rng.below(len(segs))]
+        off = 1 + rng.below(cell - 1)
+        if dx:
+            g[cy * cell + off][(cx + 1) * cell] = FLOOR
+        else:
+            g[(cy + 1) * cell][cx * cell + off] = FLOOR
+        frontier += [f for f in edges if n in f]
+    return ["".join(r) for r in g]
+
+
 GENERATORS = {
     "cave": lambda s, w, h: cave(s, w, h),
     "bsp": lambda s, w, h: bsp(s, w, h),
@@ -566,6 +633,7 @@ GENERATORS = {
     "dla": lambda s, w, h: dla(s, w, h),
     "spacecol": lambda s, w, h: spacecol(s, w, h),
     "rogue": lambda s, w, h: rogue(s, w, h),
+    "sieve": lambda s, w, h: sieve(s, w, h),
 }
 
 

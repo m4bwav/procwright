@@ -136,6 +136,16 @@ class TestGrids(unittest.TestCase):
         self.assertNotEqual(h(pcg.rogue(3, 60, 24)), h(pcg.rogue(4, 60, 24)))
         self.assertEqual(pcg.rogue(1, 8, 8), ["#" * 8] * 8)
 
+    def test_sieve_rooms_one_region(self):
+        for s in range(1, 8):
+            g = pcg.sieve(s, 61, 33)
+            m = pcg.grid_metrics(g)
+            self.assertEqual(m["regions"], 1, s)
+            self.assertGreaterEqual(sum(r.count(pcg.FLOOR) for r in g) / (61 * 33), 0.1, s)
+        self.assertEqual(h(pcg.sieve(3, 61, 33)), h(pcg.sieve(3, 61, 33)))
+        self.assertNotEqual(h(pcg.sieve(3, 61, 33)), h(pcg.sieve(4, 61, 33)))
+        self.assertEqual(pcg.sieve(1, 8, 8), ["#" * 8] * 8)
+
     def test_prim_perfect_maze(self):
         for s in range(1, 8):
             g = pcg.prim(s, 41, 21)
