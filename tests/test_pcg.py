@@ -450,6 +450,11 @@ class TestGrids(unittest.TestCase):
     def test_version_matches_plugin(self):
         with open(os.path.join(SK, "..", "..", "plugin.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["version"], pcg.VERSION)
+        for rel in (("..", "..", ".claude-plugin", "plugin.json"),):
+            with open(os.path.join(SK, *rel), encoding="utf-8") as f:
+                self.assertEqual(json.load(f)["version"], pcg.VERSION)
+        with open(os.path.join(SK, "SKILL.md"), encoding="utf-8") as f:
+            self.assertIn('version: "%s"' % pcg.VERSION, f.read(), "SKILL.md metadata.version is stale")
 
     def test_keylock_valve_one_way(self):
         self.assertTrue(pcg.keylock(["#####", "#S>E#", "#####"])["solvable"])
