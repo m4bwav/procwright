@@ -21,3 +21,4 @@ The seed promise: same seed and generator version give the same output on every 
 - Two processes, different `PYTHONHASHSEED`: `PCG determinism <cmd> ...` does this.
 - Chunk-order test (rule 4); part-equals-whole test: generating `galaxy/7/system/31` alone equals the same system inside its galaxy.
 - Canary: a planted change must turn the golden test red.
+- Field report 2026-12-16: "Same seed, 5 launches, 5 different dungeons in Godot 4.7.2" (https://www.reddit.com/r/proceduralgeneration/comments/1ym2dhf/ , thread body not readable by fetchwright). The everyday version of rule 1: a global or unseeded RNG somewhere in the pipeline. `PCG determinism` catches it.
