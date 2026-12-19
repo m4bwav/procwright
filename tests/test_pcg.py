@@ -1502,6 +1502,64 @@ class TestPieces(unittest.TestCase):
         self.assertLess(c["tgm3"]["max_drought"], c["tgm1"]["max_drought"])
 
 
+class TestSlitherlink(unittest.TestCase):
+    @staticmethod
+    def brute(w, h, clues):
+        """All single simple loops on a w x h grid: every edge subset with vertex degrees 0/2, one component."""
+        n, cell, vert, ends = pcg.slither_geom(w, h)
+        count = 0
+        for m in range(1, 1 << n):
+            on = [m >> e & 1 for e in range(n)]
+            if any(sum(on[e] for e in cell[c]) != k for c, k in clues.items()):
+                continue
+            if pcg.slither_propagate((n, cell, vert, ends), {}, on) is not None:
+                count += 1
+        return count
+
+    def test_count_equals_brute_force(self):
+        self.assertEqual(self.brute(2, 2, {}), 13)  # 4 singles, 4 dominoes, 4 L-trominoes, the full square
+        rng = pcg.Rng(11, "t")
+        for w, h in ((2, 2), (3, 2)):
+            for _ in range(8):
+                inside = pcg.slither_region(rng, w, h, 0.5)
+                full = pcg.slither_clues_of(pcg.slither_loop_edges(inside, w, h), w, h)
+                clues = {c: k for c, k in full.items() if rng.below(2)}
+                want = self.brute(w, h, clues)
+                sols, done = pcg.slither_count(w, h, clues, cap=100)
+                self.assertTrue(done)
+                self.assertEqual(len(sols), want, (w, h, clues))
+
+    def test_generator_unique_and_deterministic(self):
+        for kw in ({}, {"w": 5, "h": 6, "fill": 0.35}):
+            for seed in (1, 2, 3):
+                p1 = pcg.slitherlink(seed, **kw)
+                self.assertIsNotNone(p1)
+                self.assertEqual(p1, pcg.slitherlink(seed, **kw))
+                self.assertEqual(pcg.slitherlink_stats(p1)["rule_breaks"], [])
+                self.assertIn(p1["grade"], ("easy", "medium", "hard"))
+                self.assertLess(p1["givens"], p1["width"] * p1["height"])
+
+    def test_checker_catches_bad_clue_and_two_loops(self):
+        p = pcg.slitherlink(1, 5, 5)
+        rows = [list(r) for r in p["clues"]]
+        y, x = next((y, x) for y, r in enumerate(rows) for x, ch in enumerate(r) if ch != ".")
+        rows[y][x] = str((int(rows[y][x]) + 1) % 4)
+        bad = dict(p, clues=["".join(r) for r in rows])
+        self.assertTrue(pcg.slitherlink_stats(bad)["rule_breaks"])
+        two = pcg.slither_loop_edges({(0, 0), (2, 2)}, 3, 3)
+        self.assertIsNone(pcg.slither_propagate(pcg.slither_geom(3, 3), {}, two))
+
+    def test_cli_solve(self):
+        import tempfile, subprocess
+        p = pcg.slitherlink(4, 5, 5)
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write(chr(10).join(p["clues"]))
+        r = subprocess.run([sys.executable, pcg.__file__, "slitherlink", "--solve", f.name], capture_output=True, text=True)
+        os.unlink(f.name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["loop"], p["loop"])
+
+
 class TestKakuro(unittest.TestCase):
     def test_combos(self):
         self.assertEqual(pcg.kaku_combos(2, 3), [0b110])

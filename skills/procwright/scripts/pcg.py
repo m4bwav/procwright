@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.58.0"
+VERSION = "0.59.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -7711,6 +7711,279 @@ def kakuro_range(n, w, h, white, sym, tries, edits):
 
 
 
+# ---------------------------------------------------------------- slitherlink
+
+def slither_geom(w, h):
+    """Edges of a w x h cell grid: horizontal (x, y) for y 0..h, then vertical. Returns (n edges, cell -> 4 edge
+    ids, vertex -> edge ids, edge -> its two vertices)."""
+    hid = lambda x, y: y * w + x
+    vid = lambda x, y: (h + 1) * w + y * (w + 1) + x
+    n = (h + 1) * w + h * (w + 1)
+    cell = {(x, y): (hid(x, y), hid(x, y + 1), vid(x, y), vid(x + 1, y)) for y in range(h) for x in range(w)}
+    ends = [None] * n
+    for y in range(h + 1):
+        for x in range(w):
+            ends[hid(x, y)] = ((x, y), (x + 1, y))
+    for y in range(h):
+        for x in range(w + 1):
+            ends[vid(x, y)] = ((x, y), (x, y + 1))
+    vert = {}
+    for e, (a, b) in enumerate(ends):
+        vert.setdefault(a, []).append(e)
+        vert.setdefault(b, []).append(e)
+    return n, cell, vert, ends
+
+
+def slither_loop_edges(inside, w, h):
+    """Edge ids on the boundary of a cell set."""
+    n, cell, _, _ = slither_geom(w, h)
+    on = [0] * n
+    for c in inside:
+        for e in cell[c]:
+            on[e] ^= 1
+    return on
+
+
+def slither_region(rng, w, h, fill):
+    """Grow a cell region from one seed cell; a cell joins only if the outside stays 4-connected to the border
+    and no 2x2 block becomes a diagonal checkerboard, so the boundary is one simple loop."""
+    inside = {(rng.below(w), rng.below(h))}
+    target = max(1, int(round(fill * w * h)))
+
+    def ok(c):
+        s = inside | {c}
+        cx, cy = c
+        for dx in (-1, 0):
+            for dy in (-1, 0):
+                q = [(cx + dx + i, cy + dy + j) in s for j in (0, 1) for i in (0, 1)]
+                if q == [True, False, False, True] or q == [False, True, True, False]:
+                    return False
+        seen, todo = set(), [(x, y) for x in range(-1, w + 1) for y in (-1, h)] + [(x, y) for y in range(h) for x in (-1, w)]
+        seen.update(todo)
+        while todo:
+            x, y = todo.pop()
+            for nb in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                if -1 <= nb[0] <= w and -1 <= nb[1] <= h and nb not in seen and nb not in s:
+                    seen.add(nb); todo.append(nb)
+        return len(seen) + len(s) == (w + 2) * (h + 2)
+
+    stall = 0
+    while len(inside) < target and stall < 4 * w * h:
+        front = sorted({(x + dx, y + dy) for x, y in inside for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                        if 0 <= x + dx < w and 0 <= y + dy < h and (x + dx, y + dy) not in inside})
+        if not front:
+            break
+        c = front[rng.below(len(front))]
+        if ok(c):
+            inside.add(c)
+        else:
+            stall += 1
+    return inside
+
+
+def slither_propagate(geom, clues, s):
+    """Cell counts, vertex degree 0 or 2, and the single-loop rule to a fixed point. None on contradiction."""
+    n, cell, vert, ends = geom
+    s = list(s)
+    changed = True
+    while changed:
+        changed = False
+        for c, k in clues.items():
+            es = cell[c]
+            on = sum(1 for e in es if s[e] == 1)
+            unk = [e for e in es if s[e] < 0]
+            if on > k or on + len(unk) < k:
+                return None
+            if unk and (on == k or on + len(unk) == k):
+                v = 0 if on == k else 1
+                for e in unk:
+                    s[e] = v
+                changed = True
+        for v, es in vert.items():
+            on = sum(1 for e in es if s[e] == 1)
+            unk = [e for e in es if s[e] < 0]
+            if on > 2 or (on == 1 and not unk):
+                return None
+            if unk and (on == 2 or (on == 0 and len(unk) == 1)):
+                for e in unk:
+                    s[e] = 0
+                changed = True
+            elif on == 1 and len(unk) == 1:
+                s[unk[0]] = 1
+                changed = True
+        # loop rule: path components by union-find over on edges
+        par = {}
+
+        def f(a):
+            while par.setdefault(a, a) != a:
+                par[a] = par[par[a]]
+                a = par[a]
+            return a
+        ons = [e for e in range(n) if s[e] == 1]
+        for e in ons:
+            a, b = ends[e]
+            par[f(a)] = f(b)
+        deg = {}
+        for e in ons:
+            for v in ends[e]:
+                deg[v] = deg.get(v, 0) + 1
+        comps = {}
+        for v in deg:
+            comps.setdefault(f(v), []).append(v)
+        closed = [r for r, vs in comps.items() if all(deg[v] == 2 for v in vs)]
+        if closed:
+            if len(comps) > 1:
+                return None
+            if any(x < 0 for x in s):
+                s = [0 if x < 0 else x for x in s]
+                changed = True
+            continue
+        if len(comps) > 1:  # an edge joining the two ends of one path would close a loop while others remain
+            for e in range(n):
+                if s[e] < 0:
+                    a, b = ends[e]
+                    if a in deg and b in deg and f(a) == f(b):
+                        s[e] = 0
+                        changed = True
+    if all(x >= 0 for x in s) and not any(s):
+        return None
+    return s
+
+
+def slither_count(w, h, clues, cap=2, nodes=20000, stats=None):
+    """Loop fillings of a slitherlink, up to cap, via search_count. Returns (solutions, complete)."""
+    geom = slither_geom(w, h)
+    n, _, vert, ends = geom
+    calls = [0]
+
+    def prop(s):
+        calls[0] += 1
+        return slither_propagate(geom, clues, s)
+
+    def branch(s):
+        unk = [e for e in range(n) if s[e] < 0]
+        if not unk:
+            return []
+        pick = unk[0]
+        for e in unk:  # extend a path end first
+            if any(sum(1 for q in vert[v] if s[q] == 1) == 1 for v in ends[e]):
+                pick = e
+                break
+        a, b = list(s), list(s)
+        a[pick], b[pick] = 1, 0
+        return [a, b]
+
+    sols, done = search_count([-1] * n, prop, branch, cap, nodes)
+    if stats is not None:
+        stats["nodes"] = calls[0]
+        root = slither_propagate(geom, clues, [-1] * n)
+        stats["no_guess"] = root is not None and all(x >= 0 for x in root)
+    return sols, done
+
+
+def slither_clues_of(on, w, h):
+    _, cell, _, _ = slither_geom(w, h)
+    return {c: sum(on[e] for e in es) for c, es in cell.items()}
+
+
+def slitherlink(seed, w=7, h=7, fill=0.5, tries=10, nodes=20000):
+    """Grow a loop region, give every cell its count, then remove clues in random order while the search still
+    finds exactly one loop. Grade from slither_grade."""
+    rng = Rng(seed, "slitherlink")
+    for t in range(tries):
+        inside = slither_region(rng, w, h, fill)
+        on = slither_loop_edges(inside, w, h)
+        full = slither_clues_of(on, w, h)
+        sols, done = slither_count(w, h, full, 2, nodes)
+        if not done or len(sols) != 1:
+            continue
+        clues = dict(full)
+        order = sorted(full)
+        for i in range(len(order) - 1, 0, -1):
+            j = rng.below(i + 1)
+            order[i], order[j] = order[j], order[i]
+        for c in order:
+            k = clues.pop(c)
+            sols, done = slither_count(w, h, clues, 2, nodes)
+            if not done or len(sols) != 1:
+                clues[c] = k
+        st = {}
+        slither_count(w, h, clues, 2, nodes, st)
+        return {"seed": str(seed), "width": w, "height": h, "try": t,
+                "clues": ["".join(str(clues[(x, y)]) if (x, y) in clues else "." for x in range(w)) for y in range(h)],
+                "loop": on, "inside": len(inside), "givens": len(clues),
+                "grade": slither_grade(st, w, h), "nodes": st["nodes"]}
+    return None
+
+
+def slither_grade(st, w, h):
+    """easy: the rules alone solve it; medium: the search needs at most 4 nodes per cell; hard: more."""
+    return "easy" if st["no_guess"] else "medium" if st["nodes"] <= 4 * w * h else "hard"
+
+
+def slither_parse(rows):
+    h, w = len(rows), len(rows[0]) if rows else 0
+    if not h or any(len(r) != w for r in rows) or any(ch not in "0123." for r in rows for ch in r):
+        raise ValueError("rows must be equal length, chars 0-3 or .")
+    return w, h, {(x, y): int(ch) for y, r in enumerate(rows) for x, ch in enumerate(r) if ch != "."}
+
+
+def slitherlink_stats(puz):
+    """Re-check: the loop is one simple closed loop, every clue matches it, and the clues admit one loop."""
+    w, h, clues = slither_parse(puz["clues"])
+    n, cell, vert, ends = slither_geom(w, h)
+    on = puz["loop"]
+    br = []
+    for c, k in clues.items():
+        if sum(on[e] for e in cell[c]) != k:
+            br.append("clue %s" % (c,))
+    if any(sum(on[e] for e in es) not in (0, 2) for es in vert.values()):
+        br.append("vertex degree")
+    st = slither_propagate((n, cell, vert, ends), {}, on)
+    if st is None:
+        br.append("not one loop")
+    sols, done = slither_count(w, h, clues, 2)
+    if not done or len(sols) != 1:
+        br.append("not unique")
+    return {"rule_breaks": br}
+
+
+def slitherlink_text(puz, blank=False):
+    w, h, clues = slither_parse(puz["clues"])
+    n, cell, _, _ = slither_geom(w, h)
+    on = [0] * n if blank else puz["loop"]
+    out = []
+    for y in range(h + 1):
+        out.append("+" + "+".join("--" if on[y * w + x] else "  " for x in range(w)) + "+")
+        if y < h:
+            vrow = ""
+            for x in range(w + 1):
+                vrow += "|" if on[(h + 1) * w + y * (w + 1) + x] else " "
+                if x < w:
+                    vrow += (str(clues[(x, y)]) if (x, y) in clues else " ") + " "
+            out.append(vrow)
+    return "\n".join(out)
+
+
+def slitherlink_range(n, w, h, fill, tries):
+    made, br, distinct, giv, grades, nd = 0, 0, set(), [], {}, []
+    for sd in range(1, n + 1):
+        puz = slitherlink(sd, w, h, fill, tries)
+        if puz is None:
+            continue
+        made += 1
+        br += len(slitherlink_stats(puz)["rule_breaks"])
+        distinct.add(tuple(puz["loop"]))
+        giv.append(puz["givens"]); nd.append(puz["nodes"])
+        grades[puz["grade"]] = grades.get(puz["grade"], 0) + 1
+
+    def p50(v):
+        return sorted(v)[len(v) // 2] if v else None
+    return {"seeds": n, "made": made, "rule_breaks": br, "distinct": len(distinct), "givens_p50": p50(giv),
+            "givens_min": min(giv) if giv else None, "givens_max": max(giv) if giv else None,
+            "grades": grades, "nodes_p50": p50(nd), "nodes_max": max(nd) if nd else None}
+
+
 # --- racetrack: closed spline circuit from a perturbed convex hull ---------------------------
 
 def _rt_hull(pts):
@@ -8219,6 +8492,18 @@ def main(argv=None):
     s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
     s.add_argument("--out")
 
+    s = sub.add_parser("slitherlink", help="slitherlink loop puzzles: grown region -> boundary loop -> cell counts, clues removed while the search finds exactly one loop")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=7)
+    s.add_argument("--height", type=int, default=7)
+    s.add_argument("--fill", type=float, default=0.5, help="target share of cells inside the loop")
+    s.add_argument("--tries", type=int, default=10)
+    s.add_argument("--blank", action="store_true", help="text render without the loop")
+    s.add_argument("--solve", help="text file of clue rows (0-3 or .) to count loops of")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
+    s.add_argument("--out")
+
     s = sub.add_parser("life", help="Life-like and Generations cellular automata from a rule string (B3/S23, B2/S/C3), period detection")
     s.add_argument("--rule", help="B/S rule (default B3/S23), S/B like 23/3, Generations B2/S/C3 or /2/3, a trailing H (hex) or V (von Neumann), Larger than Life R5,C0,M1,S34..58,B34..45,NM, or a name: " + ", ".join(list(LIFE_RULES) + list(LTL_RULES)))
     s.add_argument("--seed", default="0")
@@ -8632,6 +8917,34 @@ def main(argv=None):
             return 2
         puz["rule_breaks"] = kakuro_stats(puz)["rule_breaks"]
         text = json.dumps(puz) if a.json else kakuro_text(puz, a.blank)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                print(text, file=f)
+        print(text)
+    elif a.cmd == "slitherlink":
+        if a.solve:
+            try:
+                w, h, clues = slither_parse([r.strip() for r in read_text(a.solve, p, "puzzle file").splitlines() if r.strip()])
+            except ValueError as e:
+                p.error("slitherlink: bad puzzle file: %s" % e)
+            st = {}
+            sols, done = slither_count(w, h, clues, 2, 20000, st)
+            print(json.dumps({"solutions": len(sols), "unique": len(sols) == 1 and done, "search_complete": done,
+                              "grade": slither_grade(st, w, h), "nodes": st["nodes"],
+                              "loop": sols[0] if sols else None}))
+            return 0 if len(sols) == 1 and done else 1
+        if a.width < 2 or a.height < 2 or not 0 < a.fill < 1:
+            p.error("slitherlink: need a grid at least 2x2 and 0 < --fill < 1")
+        if a.range:
+            res = slitherlink_range(a.range, a.width, a.height, a.fill, a.tries)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        puz = slitherlink(a.seed, a.width, a.height, a.fill, a.tries)
+        if puz is None:
+            print(json.dumps({"error": "no unique slitherlink in %d tries; raise --tries" % a.tries}))
+            return 2
+        puz["rule_breaks"] = slitherlink_stats(puz)["rule_breaks"]
+        text = json.dumps(puz) if a.json else slitherlink_text(puz, a.blank)
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 print(text, file=f)

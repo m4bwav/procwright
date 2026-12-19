@@ -1,0 +1,1 @@
+I want my puzzle game to make a new slitherlink (loop) puzzle from a seed every day. How do I generate the loop and the number clues, and make sure each puzzle has exactly one solution, maybe with an easy/hard rating?
