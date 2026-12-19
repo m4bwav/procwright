@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.53.0] · 2026-12-19
+- C-20261219-nonogram · New `nonogram` command: picross puzzles. A seeded picture (random fill, majority smoothing for blobs, optional `--sym` mirror) gives row and column clues; an exact line solver (all placements per line by memoised DP, forced cells = intersection) runs to a fixed point, and while it stalls the generator flips the picture at a random undetermined cell (Batenburg-Kosters style repair) until line solving alone reaches the picture, so every puzzle is unique and needs no guessing. `nonogram_stats` re-derives clues, counts solutions by propagation plus branching (cap 2) and re-runs the line solver; `--solve clues.json` checks your own; `--range N`. Range 20 at 15x15: 0 rule breaks, 20 distinct, edits p50 0 (blobs are usually line-solvable already), sweeps p50 5; `--smooth 0` (noise pictures) edits p50 3 max 12, sweeps p50 10. Existing outputs unchanged. Reason: new generator concept (puzzle with uniqueness check).
+- T-20261219-nonogram · TestNonogram: line solver cases, solution count equals brute force over all 2^(w*h) grids on 25 random 3-4 cell pictures, ambiguous 2x2 counted 2, generator unique and deterministic over smooth/noise/sym.
+
 ## [0.52.2] · 2026-12-19
 - C-20261219-profileland · planet.py 0.3.2: `profile` takes surface and rock colours only from dry pixels when the site is on land. The ±16 px patch at width 1024 took in nearby sea, so earthlike and superearth seed 1 baked navy-blue ground for SpaceDeckBuilder2. Outputs that moved: `profile` surfaceTop/surfaceBottom/rockTint at coastal land sites.
 - T-20261219-profileland · test_colony_profile_land_site_not_sea_coloured (failed before the fix).

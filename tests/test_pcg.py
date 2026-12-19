@@ -1339,3 +1339,43 @@ class TestSpacecolFast(unittest.TestCase):
             for seed in (1, 2, 3):
                 for kw in ({}, {"kill": 1}, {"radius": 6}, {"step": 2, "attractors": 40}):
                     self.assertEqual(pcg.spacecol(seed, w, h, **kw), _spacecol_naive(seed, w, h, **kw), (w, h, seed, kw))
+
+
+class TestNonogram(unittest.TestCase):
+    def test_line_solver(self):
+        self.assertEqual(pcg.nono_line([3], [-1] * 4), [-1, 1, 1, -1])
+        self.assertEqual(pcg.nono_line([1, 1], [-1] * 3), [1, 0, 1])
+        self.assertEqual(pcg.nono_line([], [-1, -1]), [0, 0])
+        self.assertIsNone(pcg.nono_line([2], [1, 0, 1]))
+
+    def test_count_matches_brute_force(self):
+        import itertools
+        rng = pcg.Rng(7)
+        for _ in range(25):
+            w, h = 3 + rng.below(2), 3 + rng.below(2)
+            sol = [[rng.below(2) for _ in range(w)] for _ in range(h)]
+            rows, cols = pcg.nono_clues(sol)
+            brute = 0
+            for bits in itertools.product((0, 1), repeat=w * h):
+                g = [list(bits[y * w:(y + 1) * w]) for y in range(h)]
+                if pcg.nono_clues(g) == (rows, cols):
+                    brute += 1
+            n, _, done = pcg.nono_count(rows, cols, cap=99)
+            self.assertTrue(done)
+            self.assertEqual(n, brute)
+
+    def test_ambiguous_detected(self):
+        n, _, _ = pcg.nono_count([[1], [1]], [[1], [1]], 5)
+        self.assertEqual(n, 2)
+
+    def test_generator_unique_and_deterministic(self):
+        for seed in (1, 2, 3):
+            for kw in ({}, {"smooth": 0}, {"sym": True, "w": 12, "h": 9}):
+                p1 = pcg.nonogram(seed, **kw)
+                self.assertEqual(p1, pcg.nonogram(seed, **kw))
+                st = pcg.nonogram_stats(p1)
+                self.assertEqual(st["rule_breaks"], [], (seed, kw))
+                self.assertEqual(st["solutions"], 1)
+        p = pcg.nonogram(1)
+        bad = dict(p, rows=[[9]] + p["rows"][1:])
+        self.assertTrue(pcg.nonogram_stats(bad)["rule_breaks"])
