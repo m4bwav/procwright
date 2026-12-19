@@ -1,0 +1,1 @@
+The answer must say: (1) Python's built-in hash() of a string is salted per process (PYTHONHASHSEED), so the seed differs between runs; use a stable hash such as blake2b. (2) One shared RNG walked over loaded_chunks makes each chunk's trees depend on load order; derive a per-chunk seed from (world seed, chunk x, chunk y). Pass only if both points are made.
