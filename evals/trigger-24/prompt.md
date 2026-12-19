@@ -1,0 +1,1 @@
+I have a 10x8 ASCII brick pattern and a small PPM swatch of stone. I want to grow bigger tiles from them that look like the sample, not like noise, and the same seed should always give the same tile. Prove the output really looks like the sample (every little window should appear in it) and that the seams between copied pieces are clean.

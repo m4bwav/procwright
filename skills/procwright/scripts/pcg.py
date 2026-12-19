@@ -43,7 +43,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.37.0"
+VERSION = "0.38.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -4555,6 +4555,234 @@ def roads_png(path, maps, cols, scale=4, gap=2):
     write_png(path, W, H, img, rgb=True)
 
 
+# ---------------------------------------------------------------- texture synthesis
+TEXSYNTH_EXEMPLARS = {
+    "bricks": ["##########", "#...#....#", "##########", "...#....#.", "##########",
+               "#...#....#", "##########", "...#....#."],
+    "weave": ["/\\../\\../\\", "\\/..\\/..\\/", "..[]..[]..", "..[]..[]..", "/\\../\\../\\",
+              "\\/..\\/..\\/", "..[]..[]..", "..[]..[].."],
+    "pebbles": ["..oo....O.", ".oooo..OOO", "..oo...OO.", "........o.", ".OO..oo...",
+                "OOOO.oooo.", ".OO...oo..", "....o....o", "..OOO..oo.", "..OO..oooo"],
+}
+
+
+def texsynth_read(path):
+    """Exemplar from a text grid (one glyph per cell) or a PPM (P3 or P6). Returns (grid, rgb)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:2] in (b"P3", b"P6"):
+        pos, hdr = 2, []
+        while len(hdr) < 3:
+            while data[pos:pos + 1].isspace():
+                pos += 1
+            if data[pos:pos + 1] == b"#":
+                while data[pos:pos + 1] not in (b"\n", b""):
+                    pos += 1
+                continue
+            st = pos
+            while data[pos:pos + 1] and not data[pos:pos + 1].isspace():
+                pos += 1
+            hdr.append(int(data[st:pos]))
+        w, h, mx = hdr
+        if data[:2] == b"P6":
+            px = list(data[pos + 1:pos + 1 + 3 * w * h])
+        else:
+            px = [int(t) for t in data[pos:].split()[:3 * w * h]]
+        if len(px) < 3 * w * h or w < 1 or h < 1:
+            raise ValueError("PPM is truncated")
+        if mx != 255:
+            px = [int(round(v * 255.0 / mx)) for v in px]
+        return [[tuple(px[3 * (y * w + x):3 * (y * w + x) + 3]) for x in range(w)] for y in range(h)], True
+    rows = [r.rstrip("\r") for r in data.decode("utf-8").split("\n") if r.rstrip("\r")]
+    if not rows:
+        raise ValueError("exemplar is empty")
+    w = max(len(r) for r in rows)
+    return [list(r.ljust(w, ".")) for r in rows], False
+
+
+def _tsd(a, b, rgb):
+    if rgb:
+        return sum((p - q) * (p - q) for p, q in zip(a, b)) / (3 * 255.0 * 255.0)
+    return 0.0 if a == b else 1.0
+
+
+def _ts_pick(errs, tol, rng):
+    m = min(e for e, _ in errs)
+    return rng.pick([p for e, p in errs if e <= m * (1 + tol) + 1e-12])
+
+
+def texsynth_quilt(ex, w, h, seed=0, patch=5, overlap=2, tol=0.1, rgb=False):
+    """Efros-Freeman image quilting: patches tiled with overlap, each picked among the
+    best-matching exemplar patches, joined along a minimum-error boundary cut.
+    Returns (out, src, seams): src[y][x] is the exemplar cell each output cell copies."""
+    EH, EW = len(ex), len(ex[0])
+    if patch > min(EH, EW) or not 0 < overlap < patch:
+        raise ValueError("need 0 < overlap < patch <= exemplar size")
+    rng = Rng(seed, "texsynth-quilt")
+    step = patch - overlap
+    nx, ny = max(1, -(-(w - overlap) // step)), max(1, -(-(h - overlap) // step))
+    CW, CH = nx * step + overlap, ny * step + overlap
+    src = [[None] * CW for _ in range(CH)]
+    seams = []
+    cands = [(py, px) for py in range(EH - patch + 1) for px in range(EW - patch + 1)]
+    for ty in range(ny):
+        for tx in range(nx):
+            oy, ox = ty * step, tx * step
+            errs = []
+            for py, px in cands:
+                e = 0.0
+                for dy in range(patch):
+                    row = src[oy + dy]
+                    for dx in range(patch):
+                        s = row[ox + dx]
+                        if s is not None:
+                            e += _tsd(ex[s[0]][s[1]], ex[py + dy][px + dx], rgb)
+                errs.append((e, (py, px)))
+            py, px = _ts_pick(errs, tol, rng)
+
+            def cost(dy, dx):
+                s = src[oy + dy][ox + dx]
+                return _tsd(ex[s[0]][s[1]], ex[py + dy][px + dx], rgb)
+            keep = [[False] * patch for _ in range(patch)]
+            for vertical, has in ((True, tx > 0), (False, ty > 0)):
+                if not has:
+                    continue
+                # dynamic programming along the seam: `patch` steps across `overlap` cells
+                E = [[cost(i, j) if vertical else cost(j, i) for j in range(overlap)] for i in range(patch)]
+                D = [E[0][:]]
+                for i in range(1, patch):
+                    D.append([E[i][j] + min(D[i - 1][k] for k in range(max(0, j - 1), min(overlap, j + 2)))
+                              for j in range(overlap)])
+                j = min(range(overlap), key=lambda k: (D[-1][k], k))
+                path = [0] * patch
+                for i in range(patch - 1, -1, -1):
+                    path[i] = j
+                    if i:
+                        j = min(range(max(0, j - 1), min(overlap, j + 2)), key=lambda k: (D[i - 1][k], k))
+                seams.append(sum(E[i][path[i]] for i in range(patch)))
+                for i in range(patch):
+                    for j in range(path[i]):
+                        if vertical:
+                            keep[i][j] = True
+                        else:
+                            keep[j][i] = True
+            for dy in range(patch):
+                for dx in range(patch):
+                    if not keep[dy][dx] or src[oy + dy][ox + dx] is None:
+                        src[oy + dy][ox + dx] = (py + dy, px + dx)
+    src = [r[:w] for r in src[:h]]
+    out = [[ex[s[0]][s[1]] for s in r] for r in src]
+    return out, src, seams
+
+
+def texsynth_efros(ex, w, h, seed=0, n=2, tol=0.1, rgb=False):
+    """Efros-Leung non-parametric sampling in scanline order: each cell copies the exemplar
+    cell whose causal neighbourhood (rows above within n, cells to the left within n) best
+    matches what is already placed, picked at random among matches within tol of the best."""
+    EH, EW = len(ex), len(ex[0])
+    rng = Rng(seed, "texsynth-efros")
+    nb = [(dy, dx) for dy in range(-n, 1) for dx in range(-n, n + 1) if dy < 0 or dx < 0]
+    cands = [(y, x) for y in range(n, EH) for x in range(n, EW - n)]
+    if not cands:
+        raise ValueError("exemplar too small for neighbourhood n")
+    src = [[None] * w for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            known = [(dy, dx, src[y + dy][x + dx]) for dy, dx in nb if 0 <= y + dy and 0 <= x + dx < w]
+            errs = []
+            for cy, cx in cands:
+                e = 0.0
+                for dy, dx, s in known:
+                    e += _tsd(ex[s[0]][s[1]], ex[cy + dy][cx + dx], rgb)
+                errs.append((e, (cy, cx)))
+            src[y][x] = _ts_pick(errs, tol, rng)
+    return [[ex[s[0]][s[1]] for s in r] for r in src], src
+
+
+def texsynth_stats(ex, out, src=None, k=3, ktol=0.0, rgb=False, seed=0):
+    """Independent checks: every cell equals the exemplar at its recorded source and uses only
+    exemplar values (rule breaks otherwise); share of output k x k windows found in the exemplar
+    (within ktol mean per-cell distance), against the same cells shuffled as a baseline."""
+    EH, EW, H, W = len(ex), len(ex[0]), len(out), len(out[0])
+    breaks = []
+    if src is not None:
+        for y in range(H):
+            for x in range(W):
+                s = src[y][x]
+                if not (0 <= s[0] < EH and 0 <= s[1] < EW) or ex[s[0]][s[1]] != out[y][x]:
+                    breaks.append(f"cell {x},{y} differs from its source {s}")
+    palette = {c for r in ex for c in r}
+    foreign = sum(1 for r in out for c in r if c not in palette)
+    if foreign:
+        breaks.append(f"{foreign} cells not in the exemplar palette")
+    exw = [[ex[y + i][x + j] for i in range(k) for j in range(k)]
+           for y in range(EH - k + 1) for x in range(EW - k + 1)]
+    exset = {tuple(v) for v in exw}
+
+    def match(g):
+        hit = tot = 0
+        for y in range(len(g) - k + 1):
+            for x in range(len(g[0]) - k + 1):
+                v = [g[y + i][x + j] for i in range(k) for j in range(k)]
+                tot += 1
+                if tuple(v) in exset or (ktol > 0 and min(
+                        sum(_tsd(a, b, rgb) for a, b in zip(v, e)) / (k * k) for e in exw) <= ktol):
+                    hit += 1
+        return hit / tot if tot else 0.0
+    flat = Rng(seed, "texsynth-baseline").shuffle([c for r in out for c in r])
+    base = [flat[i * W:(i + 1) * W] for i in range(H)]
+    return {"rule_breaks": breaks, "window": k, "window_match": round(match(out), 4),
+            "baseline_match": round(match(base), 4)}
+
+
+def texsynth(ex, w=48, h=24, seed=0, method="quilt", patch=5, overlap=2, n=2, tol=0.1, rgb=False):
+    if w < 1 or h < 1:
+        raise ValueError("need width and height >= 1")
+    if method == "quilt":
+        out, src, seams = texsynth_quilt(ex, w, h, seed, patch, overlap, tol, rgb)
+    else:
+        (out, src), seams = texsynth_efros(ex, w, h, seed, n, tol, rgb), []
+    return {"out": out, "src": src, "seams": seams}
+
+
+def texsynth_range(ex, seeds, w=48, h=24, method="quilt", k=3, rgb=False, **kw):
+    q = lambda v, f: sorted(v)[int(f * (len(v) - 1))] if v else 0
+    outs, wm, bm, seam, breaks = set(), [], [], [], 0
+    for s in range(1, seeds + 1):
+        r = texsynth(ex, w, h, s, method, rgb=rgb, **kw)
+        st = texsynth_stats(ex, r["out"], r["src"], k, rgb=rgb, seed=s)
+        breaks += len(st["rule_breaks"])
+        outs.add(json.dumps(r["out"]))
+        wm.append(st["window_match"])
+        bm.append(st["baseline_match"])
+        if r["seams"]:
+            seam.append(sum(r["seams"]) / len(r["seams"]))
+    return {"seeds": seeds, "method": method, "rule_breaks": breaks, "distinct": len(outs),
+            "window_match_p50": q(wm, 0.5), "window_match_min": min(wm),
+            "baseline_match_p50": q(bm, 0.5),
+            "seam_err_mean_p50": round(q(seam, 0.5), 4) if seam else None,
+            "seam_err_mean_max": round(max(seam), 4) if seam else None}
+
+
+def texsynth_emit(out, rgb, path):
+    if not rgb:
+        text = "\n".join("".join(r) for r in out)
+        if path:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+        else:
+            print(text)
+        return
+    if not path:
+        raise ValueError("an RGB exemplar needs --out file.ppm or file.png")
+    H, W = len(out), len(out[0])
+    if path.lower().endswith(".png"):
+        write_png(path, W, H, [bytes(v for c in r for v in c) for r in out], rgb=True)
+    else:
+        with open(path, "wb") as f:
+            f.write(b"P6\n%d %d\n255\n" % (W, H) + bytes(v for r in out for c in r for v in c))
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -4688,6 +4916,21 @@ def main(argv=None):
     s.add_argument("--seed", default="0")
     s.add_argument("-n", type=int, default=10)
     s.add_argument("--stats", action="store_true", help="print the expressive-range stats only")
+
+    s = sub.add_parser("texsynth", help="texture synthesis from an exemplar: image quilting (min-error cut) or Efros-Leung sampling, checked by window match")
+    s.add_argument("--exemplar", default="bricks", help="text grid or PPM file, or a built-in: " + ", ".join(sorted(TEXSYNTH_EXEMPLARS)))
+    s.add_argument("--method", choices=["quilt", "efros"], default="quilt")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=48)
+    s.add_argument("--height", type=int, default=24)
+    s.add_argument("--patch", type=int, default=5)
+    s.add_argument("--overlap", type=int, default=2)
+    s.add_argument("-n", type=int, default=2, help="efros neighbourhood half-width")
+    s.add_argument("--tol", type=float, default=0.1, help="pick among candidates within (1+tol) of the best error")
+    s.add_argument("--window", type=int, default=3, help="k for the k x k window-match check")
+    s.add_argument("--stats", action="store_true")
+    s.add_argument("--range", type=int, default=0)
+    s.add_argument("--out")
 
     s = sub.add_parser("conlang", help="constructed language: phoneme inventory, syllable structure, bans, spelling; lexicon, place and person names checked against the phonotactics")
     s.add_argument("--seed", default="0")
@@ -4884,6 +5127,28 @@ def main(argv=None):
                 print(text)
         else:
             emit_grid(grid, a.out)
+    elif a.cmd == "texsynth":
+        try:
+            if a.exemplar in TEXSYNTH_EXEMPLARS:
+                ex, rgb = [list(r) for r in TEXSYNTH_EXEMPLARS[a.exemplar]], False
+            else:
+                ex, rgb = texsynth_read(a.exemplar)
+            kw = dict(patch=a.patch, overlap=a.overlap, n=a.n, tol=a.tol)
+            if a.range:
+                res = texsynth_range(ex, a.range, a.width, a.height, a.method, a.window, rgb, **kw)
+                print(json.dumps(res))
+                return 0 if res["rule_breaks"] == 0 else 1
+            r = texsynth(ex, a.width, a.height, a.seed, a.method, rgb=rgb, **kw)
+            if a.stats:
+                st = texsynth_stats(ex, r["out"], r["src"], a.window, rgb=rgb, seed=a.seed)
+                if r["seams"]:
+                    sm = sorted(r["seams"])
+                    st.update(seams=len(sm), seam_err_mean=round(sum(sm) / len(sm), 4), seam_err_max=round(sm[-1], 4))
+                print(json.dumps(st))
+                return 0 if not st["rule_breaks"] else 1
+            texsynth_emit(r["out"], rgb, a.out)
+        except (OSError, ValueError, UnicodeDecodeError) as e:
+            p.error(f"texsynth: {e}")
     elif a.cmd == "conlang":
         if a.words < 1 or a.places < 0 or a.people < 0:
             p.error("conlang: need --words >= 1, --places >= 0, --people >= 0")
