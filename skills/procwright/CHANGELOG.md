@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.67.1] · 2026-12-19
+- planet.py `profile`: skyTop/skyBottom now come from the sky render_ground draws (sky_dir, star colour, exposure 1.25, the same sun elevation) instead of a cruder gradient at exposure 2.2. The game's lava colony had a pale daylight sky while its ground render is dark red under a K star; mars and venus were too pale as well. Reason: SpaceDeckBuilder2 colony-per-archetype snapshots (harvest-terrain).
+
 ## [0.67.0] · 2026-12-19
 - `minesweeper`: boards a logic solver clears from the first click without a guess. Random mines outside the click's 3x3; `mine_solve` plays with zero flood, single-number rules, the subset rule and the global mine count (all sound, it asserts it never opens a mine); while stuck, one unflagged mine on the stuck frontier moves to an unknown cell away from the opened area and the board replays. Graded easy/medium/hard by the rules needed, 3BV reported; `mine_stats` re-checks; `--click`, `--solve` (replay any board), `--range`, `--blank`, `--json`. Beginner, intermediate and expert (30x16, 99) all 0 rule breaks, expert repairs p50 3. TestMinesweeper: solver sound on random boards, 50/50 stays stuck, 3BV, no-guess and deterministic, golden, CLI solve. No existing seeded output moved. Description: 'streaky loot drops' swapped for 'no-guess minesweeper' (loot is still named in the body). Reason: owner's next generator concept.
 
