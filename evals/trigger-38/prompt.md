@@ -1,0 +1,1 @@
+My word-and-number puzzle game needs a stream of kakuro (cross sums) grids generated from a seed. Every grid must have exactly one valid filling. How do I generate them and check that the filling is unique?

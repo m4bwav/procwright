@@ -883,9 +883,6 @@ class TestOthers(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestAdditions020(unittest.TestCase):
     def test_new_noise_bounded_and_seeded(self):
@@ -1379,3 +1376,46 @@ class TestNonogram(unittest.TestCase):
         p = pcg.nonogram(1)
         bad = dict(p, rows=[[9]] + p["rows"][1:])
         self.assertTrue(pcg.nonogram_stats(bad)["rule_breaks"])
+
+
+class TestKakuro(unittest.TestCase):
+    def test_combos(self):
+        self.assertEqual(pcg.kaku_combos(2, 3), [0b110])
+        self.assertEqual(len(pcg.kaku_combos(9, 45)), 1)
+        self.assertEqual(pcg.kaku_combos(2, 18), [])
+
+    def test_count_equals_brute_force(self):
+        import itertools
+        g = [list("###"), list("#.."), list("#..")]
+        cells = [(1, 1), (2, 1), (1, 2), (2, 2)]
+        rng = pcg.Rng(7, "t")
+        for _ in range(15):
+            val = pcg.kaku_fill(rng, g, pcg.kaku_runs(g))
+            clues = pcg.kaku_clues_of(g, val)
+            brute = 0
+            for ds in itertools.product(range(1, 10), repeat=4):
+                v = dict(zip(cells, ds))
+                if any(len({v[c] for c in cs}) != len(cs) for _, _, cs in pcg.kaku_runs(g)):
+                    continue
+                if pcg.kaku_clues_of(g, v) == clues:
+                    brute += 1
+            n, _, done = pcg.kaku_count(g, clues, cap=999)
+            self.assertTrue(done)
+            self.assertEqual(n, brute)
+
+    def test_generator_unique_and_deterministic(self):
+        for seed in (1, 2, 3):
+            for kw in ({}, {"w": 7, "h": 7}, {"sym": True}):
+                p1 = pcg.kakuro(seed, **kw)
+                self.assertIsNotNone(p1, (seed, kw))
+                self.assertEqual(p1, pcg.kakuro(seed, **kw))
+                st = pcg.kakuro_stats(p1)
+                self.assertEqual(st["rule_breaks"], [], (seed, kw))
+                self.assertEqual(st["solutions"], 1)
+        p = pcg.kakuro(1)
+        bad = dict(p, clues=[dict(p["clues"][0], sum=p["clues"][0]["sum"] + 1)] + p["clues"][1:])
+        self.assertTrue(pcg.kakuro_stats(bad)["rule_breaks"])
+
+
+if __name__ == "__main__":
+    unittest.main()

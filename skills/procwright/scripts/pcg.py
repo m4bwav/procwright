@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.53.0"
+VERSION = "0.54.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -6743,27 +6743,21 @@ def nono_count(rows, cols, cap=2, nodes=20000):
     """Count solutions up to `cap` by line propagation plus branching on the first unknown cell.
     Returns (count, first solution or None, complete) where complete is False if the node budget ran out."""
     h, w = len(rows), len(cols)
-    found, left = [], [nodes]
 
-    def rec(g):
-        if len(found) >= cap or left[0] <= 0:
-            return
-        left[0] -= 1
-        g, _ = nono_propagate(rows, cols, g)
-        if g is None:
-            return
+    def branch(g):
         for y in range(h):
             for x in range(w):
                 if g[y][x] == -1:
+                    out = []
                     for v in (1, 0):
                         g2 = [list(r) for r in g]
                         g2[y][x] = v
-                        rec(g2)
-                    return
-        found.append(g)
+                        out.append(g2)
+                    return out
+        return []
 
-    rec([[-1] * w for _ in range(h)])
-    return len(found), (found[0] if found else None), left[0] > 0 or len(found) >= cap
+    found, done = search_count([[-1] * w for _ in range(h)], lambda g: nono_propagate(rows, cols, g)[0], branch, cap, nodes)
+    return len(found), (found[0] if found else None), done
 
 
 def nono_picture(rng, w, h, fill, smooth, sym):
@@ -6860,6 +6854,357 @@ def nonogram_range(n, w, h, fill, smooth, sym, tries, edits):
     return {"seeds": n, "made": made, "rule_breaks": br, "distinct": len(distinct),
             "edits_p50": p50(ed), "edits_max": max(ed) if ed else None,
             "sweeps_p50": p50(sw), "sweeps_max": max(sw) if sw else None, "fill_p50": p50(fl)}
+
+
+# ---------------------------------------------------------------- kakuro
+
+def search_count(start, propagate, branch, cap=2, nodes=20000):
+    """Shared propagate-and-branch solution counter (nonogram and kakuro). `propagate(state)` returns a
+    refined state or None on contradiction; `branch(state)` returns the child states, or [] when solved.
+    Returns (solutions found, up to cap, complete) where complete is False if the node budget ran out."""
+    found, left = [], [nodes]
+
+    def rec(s):
+        if len(found) >= cap or left[0] <= 0:
+            return
+        left[0] -= 1
+        s = propagate(s)
+        if s is None:
+            return
+        kids = branch(s)
+        if not kids:
+            found.append(s)
+            return
+        for k in kids:
+            rec(k)
+
+    rec(start)
+    return found, left[0] > 0 or len(found) >= cap
+
+
+KAKU_COMBOS = {}
+
+
+def kaku_combos(n, total):
+    """Bitmasks (bit d = digit d) of every set of n distinct digits 1-9 summing to total."""
+    key = (n, total)
+    if key not in KAKU_COMBOS:
+        out = []
+        for m in range(1 << 10):
+            if m & 1 or bin(m).count("1") != n:
+                continue
+            if sum(d for d in range(1, 10) if m >> d & 1) == total:
+                out.append(m)
+        KAKU_COMBOS[key] = out
+    return KAKU_COMBOS[key]
+
+
+def kaku_runs(grid):
+    """Runs of white cells ('.') across and down: list of (dir, clue cell, [cells]). Clue cell is the black
+    cell before the run."""
+    h, w = len(grid), len(grid[0])
+    runs = []
+    for y in range(h):
+        x = 0
+        while x < w:
+            if grid[y][x] == "." and (x == 0 or grid[y][x - 1] != "."):
+                cells = []
+                while x < w and grid[y][x] == ".":
+                    cells.append((x, y)); x += 1
+                runs.append(("a", (cells[0][0] - 1, y), cells))
+            else:
+                x += 1
+    for x in range(w):
+        y = 0
+        while y < h:
+            if grid[y][x] == "." and (y == 0 or grid[y - 1][x] != "."):
+                cells = []
+                while y < h and grid[y][x] == ".":
+                    cells.append((x, y)); y += 1
+                runs.append(("d", (x, cells[0][1] - 1), cells))
+            else:
+                y += 1
+    return runs
+
+
+def kaku_layout(rng, w, h, white, sym):
+    """Black/white mask: row 0 and column 0 black, interior white with probability `white`, then cells in
+    runs of 1 blackened and runs over 9 split until stable; the largest white region is kept."""
+    g = [["#"] * w for _ in range(h)]
+    for y in range(1, h):
+        for x in range(1, w):
+            if rng.unit() < white:
+                g[y][x] = "."
+    if sym:
+        for y in range(1, h):
+            for x in range(1, w):
+                yy, xx = h - y, w - x
+                if 1 <= yy < h and 1 <= xx < w:
+                    g[yy][xx] = g[y][x]
+    return kaku_clean(g)
+
+
+def kaku_clean(g):
+    """Blacken cells in runs of 1, split runs over 9, keep the largest white region; repeat until stable."""
+    h, w = len(g), len(g[0])
+    changed = True
+    while changed:
+        changed = False
+        for _, _, cells in kaku_runs(g):
+            if len(cells) == 1:
+                x, y = cells[0]
+                g[y][x] = "#"; changed = True
+            elif len(cells) > 9:
+                x, y = cells[len(cells) // 2]
+                g[y][x] = "#"; changed = True
+        if not changed:
+            comps, seen = [], set()
+            for y in range(h):
+                for x in range(w):
+                    if g[y][x] == "." and (x, y) not in seen:
+                        comp, st = [], [(x, y)]
+                        seen.add((x, y))
+                        while st:
+                            cx, cy = st.pop(); comp.append((cx, cy))
+                            for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                                if 0 <= nx < w and 0 <= ny < h and g[ny][nx] == "." and (nx, ny) not in seen:
+                                    seen.add((nx, ny)); st.append((nx, ny))
+                        comps.append(comp)
+            comps.sort(key=len, reverse=True)
+            for comp in comps[1:]:
+                for x, y in comp:
+                    g[y][x] = "#"
+                changed = True
+    return g
+
+
+def kaku_fill(rng, grid, runs, nodes=20000):
+    """Random digits 1-9 with no repeat in any run, by backtracking in reading order."""
+    cells = [(x, y) for y in range(len(grid)) for x in range(len(grid[0])) if grid[y][x] == "."]
+    of = {}
+    for i, (_, _, cs) in enumerate(runs):
+        for c in cs:
+            of.setdefault(c, []).append(i)
+    used = [set() for _ in runs]
+    val, left = {}, [nodes]
+
+    def rec(i):
+        if i == len(cells):
+            return True
+        left[0] -= 1
+        if left[0] <= 0:
+            return False
+        c = cells[i]
+        for d in rng.shuffle(range(1, 10)):
+            if all(d not in used[r] for r in of[c]):
+                val[c] = d
+                for r in of[c]:
+                    used[r].add(d)
+                if rec(i + 1):
+                    return True
+                for r in of[c]:
+                    used[r].discard(d)
+        return False
+
+    return val if rec(0) else None
+
+
+def kaku_count(grid, clues, cap=2, nodes=20000):
+    sols, done = kaku_solve(grid, clues, cap, nodes)
+    return len(sols), (sols[0] if sols else None), done
+
+
+def kaku_solve(grid, clues, cap=2, nodes=20000):
+    """Count digit fillings of `grid` meeting run sums `clues` ({(dir, clue cell): sum}) up to `cap`.
+    Propagation: each run keeps the digit sets (from kaku_combos) still possible for its cells, a fixed
+    digit is struck from the rest of its run; branching on the cell with fewest candidates."""
+    runs = [(cs, clues[(d, k)]) for d, k, cs in kaku_runs(grid)]
+    cells = sorted({c for cs, _ in runs for c in cs}, key=lambda c: (c[1], c[0]))
+    of = {c: [] for c in cells}
+    for i, (cs, _) in enumerate(runs):
+        for c in cs:
+            of[c].append(i)
+    full = 0b1111111110
+
+    def prop(dom):
+        dom = dict(dom)
+        queue = list(range(len(runs)))
+        inq = set(queue)
+        while queue:
+            i = queue.pop(); inq.discard(i)
+            cs, total = runs[i]
+            ds = [dom[c] for c in cs]
+            fixed = 0
+            for m in ds:
+                if m & (m - 1) == 0:
+                    if fixed & m:
+                        return None
+                    fixed |= m
+            union = 0
+            for combo in kaku_combos(len(cs), total):
+                if combo & fixed != fixed:
+                    continue
+                if all(m & combo for m in ds):
+                    # Hall check: the cells' joint candidates within combo must cover combo
+                    cov = 0
+                    for m in ds:
+                        cov |= m & combo
+                    if cov == combo:
+                        union |= combo
+            if not union:
+                return None
+            for c, m in zip(cs, ds):
+                nm = m & union
+                if m & (m - 1):
+                    nm &= ~fixed
+                if nm != m:
+                    if not nm:
+                        return None
+                    dom[c] = nm
+                    for j in of[c]:
+                        if j not in inq:
+                            queue.append(j); inq.add(j)
+        return dom
+
+    def branch(dom):
+        best = None
+        for c in cells:
+            m = dom[c]
+            if m & (m - 1):
+                k = bin(m).count("1")
+                if best is None or k < best[0]:
+                    best = (k, c)
+        if best is None:
+            return []
+        c = best[1]
+        out = []
+        for d in range(1, 10):
+            if dom[c] >> d & 1:
+                nd = dict(dom); nd[c] = 1 << d
+                out.append(nd)
+        return out
+
+    found, done = search_count({c: full for c in cells}, prop, branch, cap, nodes)
+    return [{c: m.bit_length() - 1 for c, m in f.items()} for f in found], done
+
+
+def kaku_pack(grid, val):
+    rows = []
+    for y, r in enumerate(grid):
+        rows.append("".join(str(val[(x, y)]) if ch == "." else "#" for x, ch in enumerate(r)))
+    return rows
+
+
+def kaku_clues_of(grid, val):
+    return {(d, k): sum(val[c] for c in cs) for d, k, cs in kaku_runs(grid)}
+
+
+def kakuro(seed, w=9, h=9, white=0.75, sym=False, tries=20, edits=60, nodes=3000):
+    """Layout -> digits -> run sums. While the sums allow a second filling, re-pick the digit of one cell where
+    the two fillings differ (any digit not already in its runs) and recompute the sums; a layout that will not
+    settle in `edits` repairs is dropped for a new one. Kept only when the search finds exactly one filling."""
+    rng = Rng(seed, "kakuro")
+    for t in range(tries):  # `nodes` caps each uniqueness search; a layout that needs more is dropped
+        g = kaku_layout(rng, w, h, white, sym)
+        runs = kaku_runs(g)
+        if not runs:
+            continue
+        val = kaku_fill(rng, g, runs)
+        if val is None:
+            continue
+        of = {}
+        for _, _, cs in runs:
+            for c in cs:
+                of.setdefault(c, []).append(cs)
+        for e in range(edits + 1):
+            clues = kaku_clues_of(g, val)
+            sols, done = kaku_solve(g, clues, 2, nodes)
+            if not done:
+                break
+            if len(sols) == 1:
+                return {"seed": str(seed), "width": w, "height": h,
+                        "clues": [{"dir": d, "x": k[0], "y": k[1], "sum": clues[(d, k)], "len": len(cs)}
+                                  for d, k, cs in runs],
+                        "solution": kaku_pack(g, val), "try": t, "edits": e,
+                        "white": len(val)}
+            diff = [c for c in sorted(val, key=lambda c: (c[1], c[0])) if sols[1][c] != sols[0][c]]
+            c = rng.pick(diff)
+            taken = {val[o] for cs in of[c] for o in cs if o != c}
+            opts = [d for d in range(1, 10) if d not in taken and d != val[c]]
+            if opts:
+                # prefer the digit leaving its runs' new sums with the fewest digit sets (rarer sums pin cells)
+                def combos(d):
+                    return sum(len(kaku_combos(len(cs), sum(val[o] for o in cs if o != c) + d)) for cs in of[c])
+                best = min(combos(d) for d in opts)
+                val[c] = rng.pick([d for d in opts if combos(d) == best])
+    return None
+
+
+def kakuro_stats(puz):
+    """Independent re-check: digits 1-9, no repeat in a run, every run at least 2 long, clue sums match the
+    solution, and the solution count by search (cap 2) is 1 and finds the same digits."""
+    g = [["." if ch != "#" else "#" for ch in r] for r in puz["solution"]]
+    val = {(x, y): int(ch) for y, r in enumerate(puz["solution"]) for x, ch in enumerate(r) if ch != "#"}
+    breaks = []
+    if any(not 1 <= v <= 9 for v in val.values()):
+        breaks.append("digit outside 1-9")
+    runs = kaku_runs(g)
+    for d, k, cs in runs:
+        ds = [val[c] for c in cs]
+        if len(cs) < 2:
+            breaks.append("run of 1 at %s" % (k,))
+        if len(set(ds)) != len(ds):
+            breaks.append("repeat in run at %s %s" % (d, k))
+    clues = {(c["dir"], (c["x"], c["y"])): c["sum"] for c in puz["clues"]}
+    if clues != kaku_clues_of(g, val):
+        breaks.append("clues do not match the solution")
+        clues = {(d, k): clues.get((d, k), 0) for d, k, _ in runs}
+    sols, done = kaku_solve(g, clues, 2)
+    if not done:
+        breaks.append("search budget ran out")
+    elif len(sols) != 1:
+        breaks.append("solutions=%d" % len(sols))
+    elif sols[0] != val:
+        breaks.append("search found a different filling")
+    return {"solutions": len(sols), "runs": len(runs), "rule_breaks": breaks}
+
+
+def kakuro_text(puz, blank=False):
+    """Grid of 6-wide cells: clue cells 'down/across', white cells the digit (or '.' with blank)."""
+    a = {(c["x"], c["y"]): c["sum"] for c in puz["clues"] if c["dir"] == "a"}
+    d = {(c["x"], c["y"]): c["sum"] for c in puz["clues"] if c["dir"] == "d"}
+    out = []
+    for y, r in enumerate(puz["solution"]):
+        line = []
+        for x, ch in enumerate(r):
+            if ch == "#":
+                if (x, y) in a or (x, y) in d:
+                    line.append(("%s/%s" % (d.get((x, y), ""), a.get((x, y), ""))).center(6))
+                else:
+                    line.append(" #### ")
+            else:
+                line.append(("." if blank else ch).center(6))
+        out.append("".join(line).rstrip())
+    return "\n".join(out)
+
+
+def kakuro_range(n, w, h, white, sym, tries, edits):
+    br, made, distinct, ed, wh, rn = 0, 0, set(), [], [], []
+    for sd in range(1, n + 1):
+        puz = kakuro(sd, w, h, white, sym, tries, edits)
+        if puz is None:
+            continue
+        made += 1
+        st = kakuro_stats(puz)
+        br += len(st["rule_breaks"])
+        distinct.add(tuple(puz["solution"]))
+        ed.append(puz["edits"]); wh.append(puz["white"]); rn.append(st["runs"])
+
+    def p50(v):
+        return sorted(v)[len(v) // 2] if v else None
+    return {"seeds": n, "made": made, "rule_breaks": br, "distinct": len(distinct),
+            "edits_p50": p50(ed), "edits_max": max(ed) if ed else None,
+            "white_p50": p50(wh), "runs_p50": p50(rn)}
 
 
 def main(argv=None):
@@ -7114,6 +7459,20 @@ def main(argv=None):
     s.add_argument("--tries", type=int, default=20)
     s.add_argument("--edits", type=int, default=40, help="picture flips allowed per try to remove ambiguity")
     s.add_argument("--solve", help="JSON file {rows, cols} to solve instead of generating")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
+    s.add_argument("--out")
+
+    s = sub.add_parser("kakuro", help="kakuro (cross sums) puzzles: layout -> digits -> run sums, repaired until the search finds exactly one filling")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=9, help="including the clue row and column")
+    s.add_argument("--height", type=int, default=9)
+    s.add_argument("--white", type=float, default=0.75, help="white (digit) share before cleanup")
+    s.add_argument("--sym", action="store_true", help="180-degree rotational symmetry of the layout")
+    s.add_argument("--tries", type=int, default=20)
+    s.add_argument("--edits", type=int, default=60, help="digit re-picks per layout to remove a second filling")
+    s.add_argument("--blank", action="store_true", help="text render without the digits")
+    s.add_argument("--solve", help="puzzle JSON (solution rows with '#' for black, any other char white; clues list) to count fillings of")
     s.add_argument("--json", action="store_true")
     s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
     s.add_argument("--out")
@@ -7500,6 +7859,37 @@ def main(argv=None):
             return 2
         puz["rule_breaks"] = nonogram_stats(puz)["rule_breaks"]
         text = json.dumps(puz) if a.json else nonogram_text(puz)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                print(text, file=f)
+        print(text)
+    elif a.cmd == "kakuro":
+        if a.solve:
+            try:
+                d = json.loads(read_text(a.solve, p, "puzzle file"))
+                g = [["#" if ch == "#" else "." for ch in r] for r in d["solution"]]
+                clues = {(c["dir"], (c["x"], c["y"])): c["sum"] for c in d["clues"]}
+                missing = [k for dd, k, _ in kaku_runs(g) if (dd, k) not in clues]
+            except (ValueError, KeyError, TypeError, IndexError) as e:
+                p.error("kakuro: bad puzzle file: %s" % e)
+            if missing:
+                p.error("kakuro: runs without a clue at %s" % missing[:3])
+            sols, done = kaku_solve(g, clues, 2)
+            print(json.dumps({"solutions": len(sols), "unique": len(sols) == 1 and done, "search_complete": done,
+                              "solution": kaku_pack(g, sols[0]) if sols else None}))
+            return 0 if len(sols) == 1 and done else 1
+        if a.width < 3 or a.height < 3 or not 0 < a.white < 1:
+            p.error("kakuro: need a map at least 3x3 and 0 < --white < 1")
+        if a.range:
+            res = kakuro_range(a.range, a.width, a.height, a.white, a.sym, a.tries, a.edits)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        puz = kakuro(a.seed, a.width, a.height, a.white, a.sym, a.tries, a.edits)
+        if puz is None:
+            print(json.dumps({"error": "no unique kakuro in %d tries; raise --edits or --tries" % a.tries}))
+            return 2
+        puz["rule_breaks"] = kakuro_stats(puz)["rule_breaks"]
+        text = json.dumps(puz) if a.json else kakuro_text(puz, a.blank)
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 print(text, file=f)
