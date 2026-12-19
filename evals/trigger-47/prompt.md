@@ -1,0 +1,1 @@
+I'm making a collectible card game and want to generate a few hundred cards from a seed, each with a mana cost and stats or effects that are balanced against a power curve, then auto-build 30-card decks for aggro, midrange and control with a sensible mana curve. How do I generate them and prove they're balanced?

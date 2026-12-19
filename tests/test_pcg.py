@@ -1711,3 +1711,37 @@ class TestCocktail(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCards(unittest.TestCase):
+    def test_cards_on_budget_deterministic(self):
+        self.assertEqual(pcg.card(4), pcg.card(4))
+        for sd in range(1, 60):
+            cd = pcg.card(sd)
+            self.assertIsNotNone(cd, sd)
+            self.assertEqual(pcg.card_stats(cd)["rule_breaks"], [], sd)
+
+    def test_vanilla_curve_and_checker(self):
+        ok = {"cost": 3, "type": "minion", "rarity": "common", "attack": 3, "health": 4}
+        self.assertEqual(pcg.card_stats(ok)["rule_breaks"], [])
+        over = dict(ok, attack=6, health=6)
+        self.assertIn("over-statted", " ".join(pcg.card_stats(over)["rule_breaks"]))
+        bad = {"cost": 2, "type": "spell", "rarity": "common", "effects": [{"kind": "draw", "n": 9}]}
+        self.assertIn("out of", " ".join(pcg.card_stats(bad)["rule_breaks"]))
+        self.assertEqual(pcg.card_stats({"cost": 2, "type": "spell", "effects": [{"kind": "damage", "n": 5}]})["rule_breaks"], [])
+
+    def test_deck_follows_curve_and_copy_limits(self):
+        pool = pcg.card_pool(3, 120)
+        self.assertEqual(pool, pcg.card_pool(3, 120))
+        for arch in sorted(pcg.CD_CURVES):
+            d = pcg.deck_build(3, pool, arch)
+            st = pcg.deck_stats(d, sims=300, seed=3)
+            self.assertEqual(st["rule_breaks"], [], arch)
+            self.assertEqual(st["cards"], 30)
+            self.assertLess(st["curve_error"], 0.15, arch)
+        aggro = pcg.deck_stats(pcg.deck_build(3, pool, "aggro"), sims=300)
+        control = pcg.deck_stats(pcg.deck_build(3, pool, "control"), sims=300)
+        self.assertLess(aggro["mean_cost"], control["mean_cost"])
+        d = pcg.deck_build(3, pool, "midrange")
+        d["cards"] = d["cards"][:29] + [d["cards"][0]] * 2
+        self.assertTrue(any("copies" in b or "wants" in b for b in pcg.deck_stats(d, sims=10)["rule_breaks"]))

@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.62.0"
+VERSION = "0.63.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -8401,6 +8401,245 @@ def constellation_ascii(sky, cols=72, rows=24):
 
 
 
+# ---------------------------------------------------------------- card / deck generator
+# Vanilla test: a card of mana cost c is worth budget(c) = 2c + 1 points (a 3-mana 3/4). Stats cost 1 point each,
+# keywords and spell effects have fixed point prices. Rarity buys a small premium, so power creep stays bounded.
+CD_KEYWORDS = {"taunt": 1.0, "charge": 2.0, "lifesteal": 1.5, "shield": 1.5, "poison": 2.5, "stealth": 1.0, "ranged": 1.5}
+CD_EFFECTS = {  # name: (points per unit, min units, max units, text)
+    "damage": (1.0, 1, 10, "Deal {n} damage"),
+    "aoe": (2.5, 1, 4, "Deal {n} damage to all enemy minions"),
+    "heal": (0.5, 2, 12, "Restore {n} health"),
+    "draw": (2.0, 1, 3, "Draw {n} card{s}"),
+    "armor": (0.75, 2, 10, "Gain {n} armor"),
+    "buff": (2.0, 1, 4, "Give a minion +{n}/+{n}"),
+    "summon": (2.0, 1, 4, "Summon {n} 1/1 token{s}"),
+}
+CD_BATTLECRY = ("damage", "heal", "draw", "armor", "buff")
+CD_RARITY = {"common": 0.0, "rare": 0.5, "epic": 1.0, "legendary": 1.5}
+CD_RARITY_W = (("common", 50), ("rare", 30), ("epic", 14), ("legendary", 6))
+CD_TOL = 0.5
+CD_CURVES = {  # share of a deck by cost 1..7+ (7 means 7 or more)
+    "aggro": (0.20, 0.27, 0.23, 0.13, 0.10, 0.04, 0.03),
+    "midrange": (0.10, 0.20, 0.20, 0.17, 0.15, 0.10, 0.08),
+    "control": (0.07, 0.17, 0.17, 0.17, 0.17, 0.12, 0.13),
+}
+CD_NAME = {"adj": "Ashen Brazen Cinder Dusk Ember Feral Gilded Hollow Iron Jade Keen Lunar Mire Night Oath Pale Quiet Rune Storm Thorn Umber Vale Wild Young".split(),
+           "minion": "Acolyte Brute Champion Drake Envoy Familiar Golem Herald Imp Juggernaut Knight Lurker Mender Nomad Oracle Prowler Ranger Sentinel Titan Warden Whelp".split(),
+           "spell": "Blast Blessing Bolt Call Covenant Edict Flare Insight Mending Nova Rite Surge Tempest Torrent Vow Ward".split()}
+
+
+def card_budget(cost, rarity="common"):
+    return 2 * cost + 1 + CD_RARITY.get(rarity, 0.0)
+
+
+def card_value(card):
+    """Points a card spends: stats, keywords and effects at the CD_* prices; a 0-attack minion refunds half a point."""
+    v = 0.0
+    if card["type"] == "minion":
+        v += card["attack"] + card["health"] - (0.5 if card["attack"] == 0 else 0)
+        v += sum(CD_KEYWORDS[k] for k in card.get("keywords", []))
+    for e in card.get("effects", []):
+        v += CD_EFFECTS[e["kind"]][0] * e["n"]
+    return v
+
+
+def card_text(card):
+    parts = [k.capitalize() for k in card.get("keywords", [])]
+    for e in card.get("effects", []):
+        t = CD_EFFECTS[e["kind"]][3].format(n=e["n"], s="" if e["n"] == 1 else "s")
+        parts.append(("Battlecry: " + t if card["type"] == "minion" else t) + ".")
+    return " ".join(parts)
+
+
+def card_stats(card):
+    """Budget check: |value - budget| <= CD_TOL, legal stats and effect ranges."""
+    breaks = []
+    c, r = card.get("cost", 0), card.get("rarity", "common")
+    if not 0 <= c <= 10:
+        breaks.append("cost %s out of 0..10" % c)
+    if r not in CD_RARITY:
+        breaks.append("unknown rarity %s" % r)
+    if card.get("type") not in ("minion", "spell"):
+        breaks.append("type must be minion or spell")
+        return {"rule_breaks": breaks}
+    if card["type"] == "minion" and (card.get("health", 0) < 1 or card.get("attack", -1) < 0):
+        breaks.append("minion needs health >= 1 and attack >= 0")
+    if card["type"] == "spell" and not card.get("effects"):
+        breaks.append("spell with no effect")
+    for k in card.get("keywords", []):
+        if k not in CD_KEYWORDS:
+            breaks.append("unknown keyword %s" % k)
+    for e in card.get("effects", []):
+        if e.get("kind") not in CD_EFFECTS:
+            breaks.append("unknown effect %s" % e.get("kind")); continue
+        lo, hi = CD_EFFECTS[e["kind"]][1:3]
+        if not lo <= e["n"] <= hi:
+            breaks.append("%s %d out of %d..%d" % (e["kind"], e["n"], lo, hi))
+    if breaks:
+        return {"rule_breaks": breaks}
+    b, v = card_budget(c, r), card_value(card)
+    if abs(v - b) > CD_TOL:
+        breaks.append("%s: value %.2f vs budget %.2f (%s)" % (card.get("name", "card"), v, b, "over-statted" if v > b else "under-statted"))
+    return {"cost": c, "budget": b, "value": round(v, 2), "delta": round(v - b, 2), "rule_breaks": breaks}
+
+
+def _cd_spend(rng, card, left, pool, cap):
+    """Spend `left` points on random effects from pool; returns the remainder."""
+    for _ in range(cap):
+        opts = [k for k in pool if CD_EFFECTS[k][0] * CD_EFFECTS[k][1] <= left + CD_TOL and not any(e["kind"] == k for e in card["effects"])]
+        if not opts:
+            break
+        k = rng.pick(opts)
+        ppu, lo, hi = CD_EFFECTS[k][:3]
+        n = max(lo, min(hi, int((left + CD_TOL) // ppu)))
+        if card["effects"] or rng.chance(1, 2):
+            n = rng.range(lo, n)
+        card["effects"].append({"kind": k, "n": n})
+        left -= ppu * n
+        if left <= CD_TOL:
+            break
+    return left
+
+
+def card(seed, cost=None, ctype=None, rarity=None, tries=40):
+    """One seeded card that passes card_stats: cost, type and rarity drawn, then the budget is spent on
+    keywords / battlecries (minions) or effects (spells) and the remainder becomes stats; re-roll on miss."""
+    for t in range(tries):
+        rng = Rng(seed, "card", t)
+        c = cost if cost is not None else rng.range(1, 8)
+        r = rarity or CD_RARITY_W[rng.weighted([w for _, w in CD_RARITY_W])][0]
+        ty = ctype or ("spell" if rng.chance(1, 3) else "minion")
+        cd = {"cost": c, "type": ty, "rarity": r, "keywords": [], "effects": []}
+        left = card_budget(c, r)
+        if ty == "minion":
+            nk = rng.weighted([5, 4, 2 if r in ("epic", "legendary") else 1])
+            for k in rng.shuffle(sorted(CD_KEYWORDS))[:nk]:
+                if CD_KEYWORDS[k] <= left - 2:
+                    cd["keywords"].append(k); left -= CD_KEYWORDS[k]
+            if c >= 2 and rng.chance(1, 3):
+                res = max(0.0, left - 2.0)
+                left -= res - _cd_spend(rng, cd, res, CD_BATTLECRY, 1)
+            stats = int(round(left + (0.5 if rng.chance(1, 4) else 0)))
+            if stats < 1:
+                continue
+            frac = 0.25 + 0.5 * rng.unit()
+            atk = max(0, min(stats - 1, int(round(stats * frac))))
+            cd["attack"], cd["health"] = atk, stats - atk
+            cd["keywords"].sort()
+        else:
+            left = _cd_spend(rng, cd, left, sorted(CD_EFFECTS), 2)
+        if not card_stats(cd)["rule_breaks"]:
+            nr = Rng(seed, "card", "name", t)
+            cd["name"] = nr.pick(CD_NAME["adj"]) + " " + nr.pick(CD_NAME[ty])
+            cd["text"] = card_text(cd)
+            cd["tries"] = t + 1
+            return cd
+    return None
+
+
+def card_pool(seed, n=120):
+    """n seeded cards, curve-shaped by cost (more cheap cards), names made unique with a suffix."""
+    rng, pool, seen = Rng(seed, "cardpool"), [], {}
+    for i in range(n):
+        c = 1 + rng.weighted([10, 14, 14, 12, 10, 7, 5, 4])
+        cd = card((seed, "pool", i), cost=c)
+        if cd is None:
+            continue
+        seen[cd["name"]] = seen.get(cd["name"], 0) + 1
+        if seen[cd["name"]] > 1:
+            cd["name"] += " " + "IVX"[min(seen[cd["name"]] - 2, 2)] if seen[cd["name"]] <= 4 else " %d" % seen[cd["name"]]
+        cd["id"] = i
+        pool.append(cd)
+    return pool
+
+
+def _cd_bin(c):
+    return max(1, min(7, c)) - 1
+
+
+def deck_build(seed, pool, archetype="midrange", size=30):
+    """Greedy curve fill: each pick goes to the cost bin furthest under its target count, choosing the card with
+    the best value/budget there (ties seeded); 2 copies max, 1 for legendaries. Archetype also tilts types."""
+    if archetype not in CD_CURVES:
+        raise ValueError("archetype must be one of %s" % ", ".join(sorted(CD_CURVES)))
+    rng = Rng(seed, "deck", archetype)
+    target = [s * size for s in CD_CURVES[archetype]]
+    counts, used, deck = [0] * 7, {}, []
+    tilt = {"aggro": ("charge", "damage"), "midrange": ("buff", "taunt"), "control": ("aoe", "draw", "heal", "taunt")}[archetype]
+    jitter = {cd["id"]: rng.unit() for cd in pool}
+
+    def score(cd):
+        s = card_value(cd) - card_budget(cd["cost"], cd["rarity"])
+        s += 0.6 * sum(1 for k in cd.get("keywords", []) + [e["kind"] for e in cd.get("effects", [])] if k in tilt)
+        return s + 0.3 * jitter[cd["id"]]
+    while len(deck) < size:
+        order = sorted(range(7), key=lambda b: (counts[b] - target[b], b))
+        pick = None
+        for b in order:
+            cands = [cd for cd in pool if _cd_bin(cd["cost"]) == b and used.get(cd["id"], 0) < (1 if cd["rarity"] == "legendary" else 2)]
+            if cands:
+                pick = max(cands, key=lambda cd: (score(cd), -cd["id"]))
+                break
+        if pick is None:
+            break
+        used[pick["id"]] = used.get(pick["id"], 0) + 1
+        counts[_cd_bin(pick["cost"])] += 1
+        deck.append(pick)
+    deck.sort(key=lambda cd: (cd["cost"], cd["id"]))
+    return {"archetype": archetype, "size": size, "cards": deck}
+
+
+def deck_stats(deck, sims=2000, seed=0, turns=6):
+    """Curve histogram vs target, mean cost, copies check, and a seeded Monte Carlo of the opening: P(a play on
+    curve) for turns 1..turns (going first, 3-card hand, mulligan cards costing > 3, one draw a turn)."""
+    cards, size = deck["cards"], deck.get("size", 30)
+    breaks = []
+    if len(cards) != size:
+        breaks.append("deck has %d cards, wants %d" % (len(cards), size))
+    cnt = {}
+    for cd in cards:
+        key = cd.get("id", cd.get("name"))
+        cnt[key] = cnt.get(key, 0) + 1
+        lim = 1 if cd.get("rarity") == "legendary" else 2
+        if cnt[key] == lim + 1:
+            breaks.append("too many copies of %s" % cd.get("name", key))
+    for cd in cards:
+        if card_stats(cd)["rule_breaks"]:
+            breaks.append("off-budget card %s" % cd.get("name"))
+    hist = [0] * 7
+    for cd in cards:
+        hist[_cd_bin(cd["cost"])] += 1
+    out = {"cards": len(cards), "curve": hist, "mean_cost": round(sum(cd["cost"] for cd in cards) / max(1, len(cards)), 2)}
+    if deck.get("archetype") in CD_CURVES and cards:
+        tgt = [s * len(cards) for s in CD_CURVES[deck["archetype"]]]
+        out["curve_error"] = round(sum(abs(h - t) for h, t in zip(hist, tgt)) / len(cards), 3)
+    out["minion_share"] = round(sum(1 for cd in cards if cd["type"] == "minion") / max(1, len(cards)), 2)
+    out["mean_delta"] = round(sum(card_value(cd) - card_budget(cd["cost"], cd.get("rarity", "common")) for cd in cards) / max(1, len(cards)), 3)
+    if cards:
+        rng, costs = Rng(seed, "deckstats"), [cd["cost"] for cd in cards]
+        hit = [0] * turns
+        for _ in range(sims):
+            lib = rng.shuffle(costs)
+            hand, lib = lib[:3], lib[3:]
+            keep = [c for c in hand if c <= 3]
+            lib = rng.shuffle(lib + [c for c in hand if c > 3])
+            hand = keep + lib[:3 - len(keep)]
+            lib = lib[3 - len(keep):]
+            for t in range(1, turns + 1):
+                if lib:
+                    hand.append(lib.pop(0))
+                play = [c for c in hand if c == t]
+                if play:
+                    hit[t - 1] += 1; hand.remove(t)
+                else:
+                    fit = sorted((c for c in hand if c < t), reverse=True)
+                    if fit:
+                        hand.remove(fit[0])
+        out["on_curve"] = [round(h / sims, 3) for h in hit]
+    out["rule_breaks"] = breaks
+    return out
+
+
 # ---------------------------------------------------------------- cocktail recipe grammar
 # Ingredient: role, ABV %, sugar g/100 ml, acid %, flavour tags. Numbers after Arnold, Liquid Intelligence (2014).
 CK_INGREDIENTS = {
@@ -9028,6 +9267,18 @@ def main(argv=None):
     s.add_argument("--cut", type=float, default=1.6, help="drop MST edges longer than this x the median")
     s.add_argument("--max-size", type=int, default=10)
     s.add_argument("--json", action="store_true", help="print stars and constellations")
+    s.add_argument("--stats", action="store_true", help="stats only")
+    s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
+
+    s = sub.add_parser("cards", help="card/deck generator: cards priced against a mana budget (vanilla 2c+1 curve, keyword and effect point costs, rarity premium), curve-targeted deck building, balance stats and an opening-hand Monte Carlo")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--pool", type=int, default=120, help="cards in the generated pool")
+    s.add_argument("--archetype", default="midrange", help="aggro, midrange or control")
+    s.add_argument("--size", type=int, default=30)
+    s.add_argument("--sims", type=int, default=2000)
+    s.add_argument("--card", action="store_true", help="print one card for --seed instead of a deck")
+    s.add_argument("--check", help="re-check a card JSON file or a deck JSON file ({cards:[...]})")
+    s.add_argument("--json", action="store_true")
     s.add_argument("--stats", action="store_true", help="stats only")
     s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
 
@@ -9830,6 +10081,53 @@ def main(argv=None):
         res = piece_stats(seq)
         if not a.stats:
             res["sequence"] = "".join(seq)
+        print(json.dumps(res))
+    elif a.cmd == "cards":
+        if a.check:
+            obj = json.load(open(a.check, encoding="utf-8"))
+            print(json.dumps(deck_stats(obj, sims=a.sims) if "cards" in obj else card_stats(obj)))
+            return 0
+        if a.card:
+            cd = card(a.seed)
+            res = card_stats(cd); res["name"] = cd["name"]
+            if a.json:
+                res["card"] = cd
+            elif not a.stats:
+                print("%s  (%d mana %s %s)%s  %s" % (cd["name"], cd["cost"], cd["rarity"], cd["type"],
+                      "  %d/%d" % (cd["attack"], cd["health"]) if cd["type"] == "minion" else "", cd["text"]))
+            print(json.dumps(res)); return 0
+        try:
+            if a.range:
+                rows = []
+                for sd in range(1, a.range + 1):
+                    pool = card_pool(sd, a.pool)
+                    d = deck_build(sd, pool, a.archetype, a.size)
+                    st = deck_stats(d, sims=200, seed=sd)
+                    st["pool"] = len(pool); st["pool_breaks"] = sum(len(card_stats(c)["rule_breaks"]) for c in pool)
+                    st["distinct"] = len({c["id"] for c in d["cards"]}); rows.append(st)
+                med = lambda f: sorted(f(r) for r in rows)[len(rows) // 2]
+                print(json.dumps({"seeds": a.range, "archetype": a.archetype, "pool_p50": med(lambda r: r["pool"]),
+                                  "rule_breaks": sum(len(r["rule_breaks"]) + r["pool_breaks"] for r in rows),
+                                  "mean_cost_p50": med(lambda r: r["mean_cost"]), "curve_error_p50": med(lambda r: r["curve_error"]),
+                                  "distinct_p50": med(lambda r: r["distinct"]), "on_curve_t2_p50": med(lambda r: r["on_curve"][1]),
+                                  "on_curve_t3_p50": med(lambda r: r["on_curve"][2])}))
+                return 0
+            pool = card_pool(a.seed, a.pool)
+            d = deck_build(a.seed, pool, a.archetype, a.size)
+        except ValueError as e:
+            p.error("cards: %s" % e)
+        res = deck_stats(d, sims=a.sims, seed=a.seed)
+        res["pool"] = len(pool)
+        if a.json:
+            res["deck"] = d
+        elif not a.stats:
+            last = None
+            for cd in d["cards"]:
+                if cd is last:
+                    continue
+                n = sum(1 for x in d["cards"] if x is cd); last = cd
+                print("%dx %-22s %d %-9s %-6s %s %s" % (n, cd["name"], cd["cost"], cd["rarity"], cd["type"],
+                      "%d/%d" % (cd["attack"], cd["health"]) if cd["type"] == "minion" else "   ", cd["text"]))
         print(json.dumps(res))
     elif a.cmd == "cocktail":
         if a.check:
