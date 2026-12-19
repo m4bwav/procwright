@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.8.0"
+VERSION = "0.8.1"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1378,7 +1378,10 @@ def main(argv=None):
     elif a.cmd == "loot":
         with open(a.file, encoding="utf-8") as f:
             table = json.load(f)
-        draws = loot(a.seed, table, a.n, a.mode)
+        try:
+            draws = loot(a.seed, table, a.n, a.mode)
+        except ValueError as e:
+            p.error("loot: %s" % e)
         res = loot_stats(draws, list(table))
         if not a.stats:
             res["draws"] = draws

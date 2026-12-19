@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.8.1] · 2026-12-18
+- C-20261218-9 · fixed `loot --mode prd` with a table of 3+ entries: it raised a raw ValueError traceback; the CLI now exits 2 with a clean argparse error. No seeded output moved. 32 unit tests. because: bug found after 0.8.0.
+
 ## [0.8.0] · 2026-12-18
 - C-20261218-8 · added `loot` command to pcg.py: weighted drops from a JSON table in three modes, `roll` (independent), `bag` (shuffle bag, exact proportions per full bag) and `prd` (pseudo-random distribution, increment C found by bisection, droughts bounded). Prints counts and longest drought per item; `--stats` drops the draw list. Fixed the stale `VERSION` string in pcg.py (was 0.5.0). No existing seeded output moved. 31 unit tests. because: HANDOFF Next was blocked; loot and drop-rate fairness is a common procgen ask with no tool in the hub.
 
