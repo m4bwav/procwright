@@ -544,6 +544,32 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(r["rule_breaks"], 0)
         self.assertEqual(r["distinct"], 10)
 
+    def test_ecosim_ledger_and_range(self):
+        x = pcg.ecosim(1)
+        self.assertEqual(x, pcg.ecosim(1))
+        digest = hashlib.sha256(json.dumps(x["series"]).encode()).hexdigest()[:16]
+        self.assertEqual((digest, len(x["series"])), ("7dbf58c45a56b311", 801))
+        st = pcg.ecosim_stats(x)
+        self.assertEqual(st["rule_breaks"], [])
+        self.assertTrue(st["coexist"] and st["oscillating"])
+        # a population that does not match its births and deaths, or a negative count, is caught
+        bad = json.loads(json.dumps(x))
+        bad["series"][50]["prey"] += 1
+        self.assertTrue(pcg.ecosim_stats(bad)["rule_breaks"])
+        bad = json.loads(json.dumps(x))
+        bad["series"][-1]["pred"] = -1
+        self.assertTrue(pcg.ecosim_stats(bad)["rule_breaks"])
+        # no predators: prey alone, outcome says so
+        self.assertEqual(pcg.ecosim_stats(pcg.ecosim(2, predators=0, steps=100))["outcome"], "predators extinct")
+        # a clean sine is periodic, flat noise is not
+        import math
+        self.assertEqual(pcg.eco_period([round(100 + 50 * math.sin(2 * math.pi * t / 40)) for t in range(400)])[0], 40)
+        self.assertIsNone(pcg.eco_period([5] * 200)[0])
+        r = pcg.ecosim_range(6)
+        self.assertEqual(r["rule_breaks"], 0)
+        self.assertEqual(r["distinct"], 6)
+        self.assertGreaterEqual(r["coexist_rate"], 0.8)
+
     def test_sokoban_solver_and_generator(self):
         # one box one push from its goal; a box in a dead corner is unsolvable
         w, g, b, pl = pcg.soko_parse(["#####", "#@$.#", "#####"])

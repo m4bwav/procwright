@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.40.0] · 2026-12-19
+- C-20261219-ecosim · `ecosim` command: predator/prey/grass agent ecosystem (Wilensky wolf-sheep) on a torus with a seeded shuffled agent order; `ecosim_stats` checks a births-minus-deaths ledger per step, non-negative counts, final census; outcome and autocorrelation oscillation period; `--range N` coexistence rate and period. Range 30: 0 rule breaks, coexist 30/30, 23 oscillating, period p50 177. Reason: new generator concept (simulation-driven procgen).
+
 ## [0.39.0] · 2026-12-19
 - C-20261219-lots · `streets --lots` (`pcg.street_lots`, `pcg.lots_stats`): building lots along every block edge, each with a `floorplan` whose entrance faces its street; `lots_stats` checks every tile inside its lot and block, no overlaps, door walk lands on its street. `--range 30 --lots`: 0 rule breaks, lots p50 206. `--out` draws buildings. Reason: chain steering (streets x floorplan combination). No existing output moved.
 - C-20261219-desc · SKILL.md description trimmed from 1036 to 1016 characters (dropped "(shuffle bag, pity)") to fit the 1024 limit. Reason: chain steering.

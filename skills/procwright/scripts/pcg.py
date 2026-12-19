@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.39.0"
+VERSION = "0.40.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -3855,6 +3855,202 @@ def history_range(n, regions=16, factions=4, years=200):
             "events": {"min": min(events), "p50": q(events, 0.5), "max": max(events)}, "kinds": dict(sorted(kinds.items()))}
 
 
+
+ECO_DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
+
+
+ECO_DEFAULTS = dict(w=40, h=40, prey=100, predators=25, steps=800, regrow=20, prey_gain=4, pred_gain=30,
+                    prey_birth=10, pred_birth=5)
+
+
+def ecosim(seed, w=40, h=40, prey=100, predators=25, steps=800, regrow=20, prey_gain=4, pred_gain=30,
+           prey_birth=10, pred_birth=5):
+    """Wolf-sheep-grass agent model (Wilensky 1997) on a torus. Grass cells regrow `regrow` steps after being
+    eaten; prey and predators move one cell, pay 1 energy, eat (grass, prey), breed with chance birth% by
+    halving energy, and die at energy 0. Agents act in a seeded shuffled order each step.
+    Returns {params, series: [{t, grass, prey, pred}], events: [per-step counts], final: census}."""
+    rng = Rng(seed, "ecosim")
+    cells = w * h
+    timer = [0 if rng.chance(1, 2) else rng.range(1, regrow) for _ in range(cells)]  # 0 = grown
+    agents = {}  # id -> [kind, x, y, energy]
+    nid = 0
+    for kind, n, gain in (("prey", prey, prey_gain), ("pred", predators, pred_gain)):
+        for _ in range(n):
+            agents[nid] = [kind, rng.below(w), rng.below(h), rng.range(1, 2 * gain)]
+            nid += 1
+    count = lambda k: sum(1 for a in agents.values() if a[0] == k)
+    series = [{"t": 0, "grass": timer.count(0), "prey": count("prey"), "pred": count("pred")}]
+    events = []
+    for t in range(1, steps + 1):
+        ev = {"prey_born": 0, "pred_born": 0, "prey_starved": 0, "pred_starved": 0, "prey_eaten": 0, "grass_eaten": 0, "grass_grown": 0}
+        at = {}
+        for i, a in agents.items():
+            if a[0] == "prey":
+                at.setdefault(a[1] + a[2] * w, []).append(i)
+        for i in rng.shuffle(sorted(agents)):
+            a = agents.get(i)
+            if a is None:
+                continue  # eaten earlier this step
+            k, x, y = a[0], a[1], a[2]
+            if k == "prey":
+                at[x + y * w].remove(i)
+            dx, dy = rng.pick(ECO_DIRS)
+            x, y = (x + dx) % w, (y + dy) % h
+            a[1], a[2] = x, y
+            a[3] -= 1
+            c = x + y * w
+            if k == "prey":
+                if timer[c] == 0:
+                    timer[c] = regrow
+                    a[3] += prey_gain
+                    ev["grass_eaten"] += 1
+            else:
+                here = at.get(c)
+                if here:
+                    v = here.pop(rng.below(len(here)))
+                    del agents[v]
+                    a[3] += pred_gain
+                    ev["prey_eaten"] += 1
+            if a[3] <= 0:
+                del agents[i]
+                ev[k + "_starved"] += 1
+                continue
+            if k == "prey":
+                at.setdefault(c, []).append(i)
+            if rng.below(100) < (prey_birth if k == "prey" else pred_birth) and a[3] >= 2:
+                half = a[3] // 2
+                a[3] -= half
+                agents[nid] = [k, x, y, half]
+                if k == "prey":
+                    at[c].append(nid)
+                nid += 1
+                ev[k + "_born"] += 1
+        for c in range(cells):
+            if timer[c] > 0:
+                timer[c] -= 1
+                if timer[c] == 0:
+                    ev["grass_grown"] += 1
+        events.append(ev)
+        series.append({"t": t, "grass": timer.count(0), "prey": count("prey"), "pred": count("pred")})
+        if not agents:
+            break
+    final = {"grass": timer.count(0), "prey": count("prey"), "pred": count("pred"),
+             "min_energy": min((a[3] for a in agents.values()), default=None),
+             "in_bounds": all(0 <= a[1] < w and 0 <= a[2] < h for a in agents.values())}
+    return {"seed": str(seed), "params": {"w": w, "h": h, "prey": prey, "predators": predators, "steps": steps, "regrow": regrow,
+            "prey_gain": prey_gain, "pred_gain": pred_gain, "prey_birth": prey_birth, "pred_birth": pred_birth},
+            "series": series, "events": events, "final": final}
+
+
+def eco_period(xs):
+    """Dominant period of a series by autocorrelation: the first peak after the first zero crossing, if its
+    correlation is at least 0.2 (after 9-step smoothing). Returns (period or None, correlation)."""
+    k = 4  # centred moving average over 9 steps so demographic noise does not hide the cycle
+    xs = [sum(xs[i - k:i + k + 1]) / (2 * k + 1) for i in range(k, len(xs) - k)]
+    n = len(xs)
+    if n < 20:
+        return None, 0.0
+    m = sum(xs) / n
+    d = [x - m for x in xs]
+    var = sum(v * v for v in d)
+    if var == 0:
+        return None, 0.0
+    ac = [sum(d[i] * d[i + lag] for i in range(n - lag)) / var for lag in range(n // 2)]
+    lag = 1
+    while lag < len(ac) and ac[lag] > 0:
+        lag += 1
+    best = None
+    for L in range(lag + 1, len(ac) - 1):
+        if ac[L] >= ac[L - 1] and ac[L] >= ac[L + 1] and (best is None or ac[L] > ac[best]):
+            best = L
+    if best is None or ac[best] < 0.2:
+        return None, round(ac[best], 3) if best else 0.0
+    return best, round(ac[best], 3)
+
+
+def ecosim_stats(sim, burn=100):
+    """Independent ledger checks: every count is a non-negative integer, grass stays within the grid,
+    each step's populations equal the previous plus births minus deaths, grass equals previous minus
+    eaten plus regrown, the last row equals the final census, no live agent has energy <= 0 or sits off
+    the grid. Then coexistence and the prey/predator oscillation period after `burn` steps."""
+    p, s, ev = sim["params"], sim["series"], sim["events"]
+    cells = p["w"] * p["h"]
+    breaks = []
+    for r in s:
+        for k in ("grass", "prey", "pred"):
+            if not isinstance(r[k], int) or r[k] < 0:
+                breaks.append("t %d: %s is %r" % (r["t"], k, r[k]))
+        if r["grass"] > cells:
+            breaks.append("t %d: grass %d exceeds %d cells" % (r["t"], r["grass"], cells))
+    if len(ev) != len(s) - 1:
+        breaks.append("events and series lengths differ")
+    for i, e in enumerate(ev):
+        a, b = s[i], s[i + 1]
+        if any(v < 0 for v in e.values()):
+            breaks.append("t %d: negative event count" % b["t"])
+        if b["prey"] != a["prey"] + e["prey_born"] - e["prey_starved"] - e["prey_eaten"]:
+            breaks.append("t %d: prey ledger off" % b["t"])
+        if b["pred"] != a["pred"] + e["pred_born"] - e["pred_starved"]:
+            breaks.append("t %d: predator ledger off" % b["t"])
+        if b["grass"] != a["grass"] - e["grass_eaten"] + e["grass_grown"]:
+            breaks.append("t %d: grass ledger off" % b["t"])
+        if e["prey_eaten"] > a["prey"] + e["prey_born"]:
+            breaks.append("t %d: more prey eaten than existed" % b["t"])
+    f = sim["final"]
+    if (s[-1]["grass"], s[-1]["prey"], s[-1]["pred"]) != (f["grass"], f["prey"], f["pred"]):
+        breaks.append("last series row differs from the final census")
+    if f["min_energy"] is not None and f["min_energy"] <= 0:
+        breaks.append("a live agent has energy %d" % f["min_energy"])
+    if not f["in_bounds"]:
+        breaks.append("an agent is off the grid")
+    tail = s[burn:] if len(s) > burn + 20 else []
+    prey_p, prey_r = eco_period([r["prey"] for r in tail])
+    pred_p, pred_r = eco_period([r["pred"] for r in tail])
+    coexist = f["prey"] > 0 and f["pred"] > 0 and len(s) == p["steps"] + 1
+    out = {"steps_run": len(s) - 1, "coexist": coexist,
+           "outcome": "coexist" if coexist else ("all dead" if f["prey"] == 0 and f["pred"] == 0 else ("predators extinct" if f["pred"] == 0 else "prey extinct")),
+           "prey_period": prey_p, "prey_ac": prey_r, "pred_period": pred_p, "pred_ac": pred_r,
+           "oscillating": prey_p is not None and pred_p is not None,
+           "peak_prey": max(r["prey"] for r in s), "peak_pred": max(r["pred"] for r in s), "rule_breaks": breaks}
+    if out["oscillating"]:
+        pr = [r["prey"] for r in tail]
+        pd = [r["pred"] for r in tail]
+        mpr, mpd = sum(pr) / len(pr), sum(pd) / len(pd)
+        best, lagbest = None, 0
+        for L in range(0, prey_p):
+            c = sum((pr[i] - mpr) * (pd[i + L] - mpd) for i in range(len(pr) - L))
+            if best is None or c > best:
+                best, lagbest = c, L
+        out["pred_lag"] = lagbest  # steps the predator peak trails the prey peak
+    return out
+
+
+def ecosim_range(n, **kw):
+    breaks, outcomes, periods, lags, shapes = 0, {}, [], [], set()
+    for s in range(1, n + 1):
+        sim = ecosim(s, **kw)
+        st = ecosim_stats(sim)
+        breaks += len(st["rule_breaks"])
+        outcomes[st["outcome"]] = outcomes.get(st["outcome"], 0) + 1
+        if st["oscillating"]:
+            periods.append(st["prey_period"])
+            lags.append(st["pred_lag"])
+        shapes.add(json.dumps(sim["series"]))
+    q = lambda xs, f: sorted(xs)[min(len(xs) - 1, int(f * len(xs)))] if xs else None
+    return {"seeds": n, "rule_breaks": breaks, "distinct": len(shapes), "outcomes": dict(sorted(outcomes.items())),
+            "coexist_rate": round(outcomes.get("coexist", 0) / n, 3), "oscillating": len(periods),
+            "period": {"min": min(periods, default=None), "p50": q(periods, 0.5), "max": max(periods, default=None)},
+            "pred_lag_p50": q(lags, 0.5)}
+
+
+def ecosim_text(sim, every=10):
+    lines = ["t\tgrass\tprey\tpred"]
+    for r in sim["series"]:
+        if r["t"] % every == 0 or r is sim["series"][-1]:
+            lines.append("%d\t%d\t%d\t%d" % (r["t"], r["grass"], r["prey"], r["pred"]))
+    return lines
+
+
 def read_text(path, parser, what):
     try:
         with open(path, encoding="utf-8") as f:
@@ -5082,6 +5278,16 @@ def main(argv=None):
     s.add_argument("--range", type=int, default=0, help="replay checks and variety over seeds 1..N")
     s.add_argument("--out")
 
+    s = sub.add_parser("ecosim", help="predator/prey/grass agent ecosystem on a torus: population series checked by ledger, coexistence and oscillation over seeds")
+    s.add_argument("--seed", default="0")
+    for k, v in ECO_DEFAULTS.items():
+        s.add_argument("--" + k.replace("_", "-"), type=int, default=v, dest=k)
+    s.add_argument("--every", type=int, default=10, help="print every Nth step of the series")
+    s.add_argument("--json", action="store_true", help="params, full series, per-step events and final census")
+    s.add_argument("--stats", action="store_true", help="ledger checks, outcome and oscillation only")
+    s.add_argument("--range", type=int, default=0, help="checks, coexistence rate and period over seeds 1..N")
+    s.add_argument("--out")
+
     s = sub.add_parser("sokoban", help="Sokoban puzzles by reverse play, each proven solvable by a push-optimal BFS; min pushes = difficulty")
     s.add_argument("--seed", default="0")
     s.add_argument("--width", type=int, default=9)
@@ -5310,6 +5516,26 @@ def main(argv=None):
             print(json.dumps(st))
             return 0 if not st["rule_breaks"] else 1
         text = json.dumps(hst) if a.json else "\n".join(history_text(hst))
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+        else:
+            print(text)
+    elif a.cmd == "ecosim":
+        kw = {k: getattr(a, k) for k in ECO_DEFAULTS}
+        if a.w < 3 or a.h < 3 or a.prey < 0 or a.predators < 0 or a.steps < 1 or a.regrow < 1 or a.every < 1 \
+                or min(a.prey_gain, a.pred_gain) < 1 or not (0 <= a.prey_birth <= 100 and 0 <= a.pred_birth <= 100):
+            p.error("ecosim: need --w/--h >= 3, counts >= 0, --steps/--regrow/--every/gains >= 1, births 0..100")
+        if a.range:
+            res = ecosim_range(a.range, **kw)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        sim = ecosim(a.seed, **kw)
+        if a.stats:
+            st = ecosim_stats(sim)
+            print(json.dumps(st))
+            return 0 if not st["rule_breaks"] else 1
+        text = json.dumps(sim) if a.json else "\n".join(ecosim_text(sim, a.every))
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 f.write(text + "\n")

@@ -1,0 +1,1 @@
+I want a little ecosystem for my survival game: rabbits eat grass, foxes eat rabbits, on a grid, and the same seed must replay exactly. Give me the population over time, prove no population ever goes negative or appears from nowhere, and tell me over many seeds how often both species survive and whether the numbers actually cycle.
