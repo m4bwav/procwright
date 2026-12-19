@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.65.0"
+VERSION = "0.66.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -8193,6 +8193,273 @@ def hashi_range(n, w, h, isl, tries):
             "nodes_max": max(nd) if nd else None}
 
 
+# --- star battle: regions grown from a star layout, repaired until the search finds one solution
+
+def star_units(n, reg):
+    """Rows, columns and regions as cell-index lists."""
+    units = [[y * n + x for x in range(n)] for y in range(n)] + [[y * n + x for y in range(n)] for x in range(n)]
+    by = {}
+    for c, r in enumerate(reg):
+        by.setdefault(r, []).append(c)
+    return units + [by[r] for r in sorted(by)]
+
+
+def star_nbrs(n):
+    return [[yy * n + xx for yy in range(y - 1, y + 2) for xx in range(x - 1, x + 2)
+             if (xx, yy) != (x, y) and 0 <= xx < n and 0 <= yy < n] for y in range(n) for x in range(n)]
+
+
+def star_propagate(units, nb, s, st):
+    """Cells -1 unknown, 0 empty, 1 star. Stars blank their 8 neighbours; a unit with s stars blanks the rest,
+    a unit whose unknowns are exactly the stars it still needs fills them. None on contradiction."""
+    st = list(st)
+    changed = True
+    while changed:
+        changed = False
+        for c, v in enumerate(st):
+            if v == 1:
+                for d in nb[c]:
+                    if st[d] == 1:
+                        return None
+                    if st[d] == -1:
+                        st[d] = 0; changed = True
+        for u in units:
+            stars = sum(1 for c in u if st[c] == 1)
+            unk = [c for c in u if st[c] == -1]
+            if stars > s or stars + len(unk) < s:
+                return None
+            if unk and stars == s:
+                for c in unk:
+                    st[c] = 0
+                changed = True
+            elif unk and stars + len(unk) == s:
+                for c in unk:
+                    st[c] = 1
+                changed = True
+    return st
+
+
+def star_count(n, reg, s=1, cap=2, nodes=20000, stats=None):
+    """Star placements of a star battle, up to cap, via search_count. Returns (solutions as star cell lists, complete)."""
+    units, nb = star_units(n, reg), star_nbrs(n)
+    calls = [0]
+
+    def prop(st):
+        calls[0] += 1
+        return star_propagate(units, nb, s, st)
+
+    def branch(st):
+        best = None
+        for u in units:
+            unk = [c for c in u if st[c] == -1]
+            if unk and (best is None or len(unk) < len(best)):
+                best = unk
+        if best is None:
+            return []
+        c = best[0]
+        return [[1 if k == c else v for k, v in enumerate(st)], [0 if k == c else v for k, v in enumerate(st)]]
+
+    sols, done = search_count([-1] * (n * n), prop, branch, cap, nodes)
+    if stats is not None:
+        stats["nodes"] = calls[0]
+        root = star_propagate(units, nb, s, [-1] * (n * n))
+        stats["no_guess"] = root is not None and -1 not in root
+    return [[c for c, v in enumerate(x) if v == 1] for x in sols], done
+
+
+def star_layout(rng, n, s):
+    """s stars per row and column, none touching (diagonals too), by randomised row-by-row backtracking."""
+    nb = star_nbrs(n)
+    import itertools
+    combos = [c for c in itertools.combinations(range(n), s) if all(b - a > 1 for a, b in zip(c, c[1:]))]
+    cols, stars, left = [0] * n, set(), [4000]
+
+    def rec(y):
+        if y == n:
+            return True
+        left[0] -= 1
+        if left[0] < 0:
+            return False
+        order = list(combos)
+        for i in range(len(order) - 1, 0, -1):
+            j = rng.below(i + 1); order[i], order[j] = order[j], order[i]
+        for cb in order:
+            cells = [y * n + x for x in cb]
+            if any(cols[x] >= s for x in cb) or any(d in stars for c in cells for d in nb[c]):
+                continue
+            for x in cb:
+                cols[x] += 1
+            stars.update(cells)
+            if rec(y + 1):
+                return True
+            for x in cb:
+                cols[x] -= 1
+            stars.difference_update(cells)
+        return False
+
+    return sorted(stars) if rec(0) else None
+
+
+def _star_adj(n, c):
+    x, y = c % n, c // n
+    return [yy * n + xx for xx, yy in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)) if 0 <= xx < n and 0 <= yy < n]
+
+
+def _star_connected(n, cells):
+    cells = set(cells)
+    if not cells:
+        return True
+    start = next(iter(cells))
+    seen, todo = {start}, [start]
+    while todo:
+        c = todo.pop()
+        for d in _star_adj(n, c):
+            if d in cells and d not in seen:
+                seen.add(d); todo.append(d)
+    return len(seen) == len(cells)
+
+
+def star_regions(rng, n, s, stars):
+    """n regions holding s stars each: grow one patch per star by random frontier steps, then (s=2) merge
+    touching patches in pairs; None when the pairing fails."""
+    reg = [-1] * (n * n)
+    for i, c in enumerate(stars):
+        reg[c] = i
+    free = n * n - len(stars)
+    while free:
+        r = rng.below(len(stars))
+        front = sorted({d for c, v in enumerate(reg) if v == r for d in _star_adj(n, c) if reg[d] == -1})
+        if not front:
+            if all(reg[d] != -1 for c, v in enumerate(reg) if v == r for d in _star_adj(n, c)):
+                # this patch is boxed in; let any patch take a free cell instead
+                cand = sorted({d for c, v in enumerate(reg) if v != -1 for d in _star_adj(n, c) if reg[d] == -1})
+                d = cand[rng.below(len(cand))]
+                reg[d] = reg[next(e for e in _star_adj(n, d) if reg[e] != -1)]
+                free -= 1
+            continue
+        reg[front[rng.below(len(front))]] = r
+        free -= 1
+    if s == 1:
+        return reg
+    k = len(stars)
+    touch = [sorted({reg[d] for c, v in enumerate(reg) if v == r for d in _star_adj(n, c) if reg[d] != r}) for r in range(k)]
+    mate = [-1] * k
+    for r in sorted(range(k), key=lambda r: (len(touch[r]), rng.below(1000))):
+        if mate[r] != -1:
+            continue
+        opts = [q for q in touch[r] if mate[q] == -1 and q != r]
+        if not opts:
+            return None
+        q = opts[rng.below(len(opts))]
+        mate[r], mate[q] = q, r
+    ids, out = {}, []
+    for v in reg:
+        key = min(v, mate[v])
+        out.append(ids.setdefault(key, len(ids)))
+    return out
+
+
+def star_battle(seed, n=8, s=1, tries=40, repairs=60, nodes=20000):
+    """Star layout -> regions grown around it -> while a second solution exists, move a cell under one of its
+    wrong stars into a neighbouring region (regions stay connected, true stars stay put). Keep the first
+    layout whose regions admit exactly one placement."""
+    rng = Rng(seed, "starbattle")
+    for t in range(tries):
+        stars = star_layout(rng, n, s)
+        if stars is None:
+            continue
+        reg = star_regions(rng, n, s, stars)
+        if reg is None:
+            continue
+        true = set(stars)
+        for rep in range(repairs + 1):
+            st = {}
+            sols, done = star_count(n, reg, s, 2, nodes, st)
+            if done and len(sols) == 1:
+                ids = {}
+                reg = [ids.setdefault(r, len(ids)) for r in reg]
+                return {"seed": str(seed), "n": n, "stars": s, "try": t, "repairs": rep,
+                        "regions": [reg[y * n:(y + 1) * n] for y in range(n)],
+                        "solution": sorted(sols[0]),
+                        "grade": "easy" if st["no_guess"] else "medium" if st["nodes"] <= 2 * n else "hard",
+                        "nodes": st["nodes"]}
+            if not done:
+                break
+            alt = [c for sol in sols for c in sol if c not in true]
+            moves = []
+            for c in alt:
+                r = reg[c]
+                for d in _star_adj(n, c):
+                    if reg[d] != r:
+                        moves.append((c, reg[d]))
+            moved = False
+            while moves and not moved:
+                c, r2 = moves.pop(rng.below(len(moves)))
+                r = reg[c]
+                if _star_connected(n, [e for e, v in enumerate(reg) if v == r and e != c]):
+                    reg[c] = r2
+                    moved = True
+            if not moved:
+                break
+    return None
+
+
+def star_parse(rows):
+    """Rows of region letters (any non-space characters), square, one letter per region."""
+    n = len(rows)
+    if not n or any(len(r) != n for r in rows):
+        raise ValueError("need n rows of n region letters")
+    ids = {}
+    reg = [ids.setdefault(ch, len(ids)) for r in rows for ch in r]
+    if len(ids) != n:
+        raise ValueError("need exactly n regions, found %d" % len(ids))
+    return n, reg
+
+
+def star_stats(puz):
+    """Re-check the stored solution: s per row, column and region, no two touching, connected regions, unique."""
+    n, s = puz["n"], puz["stars"]
+    reg = [r for row in puz["regions"] for r in row]
+    units, nb = star_units(n, reg), star_nbrs(n)
+    br = []
+    if len(units) != 3 * n:
+        br.append("region count")
+    for r in set(reg):
+        if not _star_connected(n, [c for c, v in enumerate(reg) if v == r]):
+            br.append("region %d split" % r)
+    st = [1 if c in set(puz["solution"]) else 0 for c in range(n * n)]
+    if star_propagate(units, nb, s, st) is None:
+        br.append("counts or touching stars")
+    sols, done = star_count(n, reg, s, 2)
+    if not done or len(sols) != 1:
+        br.append("not unique")
+    return {"rule_breaks": br}
+
+
+def star_text(puz, blank=False):
+    n = puz["n"]
+    letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    sol = set(puz["solution"])
+    return "\n".join("".join("*" if not blank and y * n + x in sol else letters[puz["regions"][y][x]]
+                             for x in range(n)) for y in range(n))
+
+
+def star_range(cnt, n, s, tries):
+    made, br, distinct, grades, nd, reps = 0, 0, set(), {}, [], []
+    for sd in range(1, cnt + 1):
+        puz = star_battle(sd, n, s, tries)
+        if puz is None:
+            continue
+        made += 1
+        br += len(star_stats(puz)["rule_breaks"])
+        distinct.add(json.dumps(puz["regions"]))
+        nd.append(puz["nodes"]); reps.append(puz["repairs"])
+        grades[puz["grade"]] = grades.get(puz["grade"], 0) + 1
+    p50 = lambda v: sorted(v)[len(v) // 2] if v else None
+    return {"seeds": cnt, "made": made, "rule_breaks": br, "distinct": len(distinct), "grades": grades,
+            "nodes_p50": p50(nd), "nodes_max": max(nd) if nd else None, "repairs_p50": p50(reps)}
+
+
 # --- racetrack: closed spline circuit from a perturbed convex hull ---------------------------
 
 def _rt_hull(pts):
@@ -10079,6 +10346,17 @@ def main(argv=None):
     s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
     s.add_argument("--out")
 
+    s = sub.add_parser("starbattle", help="star battle puzzles: star layout -> grown regions, repaired until the search finds exactly one placement")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--size", type=int, default=8)
+    s.add_argument("--stars", type=int, default=1, choices=(1, 2))
+    s.add_argument("--tries", type=int, default=40)
+    s.add_argument("--blank", action="store_true", help="text render without stars")
+    s.add_argument("--solve", help="text file of n rows of region letters to count placements of (with --stars)")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
+    s.add_argument("--out")
+
     s = sub.add_parser("hashi", help="hashi (bridges) puzzles: grown island network -> bridge totals, kept when the search finds exactly one bridging")
     s.add_argument("--seed", default="0")
     s.add_argument("--width", type=int, default=9)
@@ -10531,6 +10809,33 @@ def main(argv=None):
             return 2
         puz["rule_breaks"] = slitherlink_stats(puz)["rule_breaks"]
         text = json.dumps(puz) if a.json else slitherlink_text(puz, a.blank)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                print(text, file=f)
+        print(text)
+    elif a.cmd == "starbattle":
+        if a.solve:
+            try:
+                n, reg = star_parse([r.strip() for r in read_text(a.solve, p, "puzzle file").splitlines() if r.strip()])
+            except ValueError as e:
+                p.error("starbattle: bad puzzle file: %s" % e)
+            st = {}
+            sols, done = star_count(n, reg, a.stars, 2, 20000, st)
+            print(json.dumps({"solutions": len(sols), "unique": len(sols) == 1 and done, "search_complete": done,
+                              "nodes": st["nodes"], "solution": sols[0] if sols else None}))
+            return 0 if len(sols) == 1 and done else 1
+        if a.size < 4 * a.stars + (1 if a.stars == 1 else 2):
+            p.error("starbattle: need --size >= 5 for 1 star, >= 10 for 2")
+        if a.range:
+            res = star_range(a.range, a.size, a.stars, a.tries)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        puz = star_battle(a.seed, a.size, a.stars, a.tries)
+        if puz is None:
+            print(json.dumps({"error": "no unique star battle in %d tries; raise --tries" % a.tries}))
+            return 2
+        puz["rule_breaks"] = star_stats(puz)["rule_breaks"]
+        text = json.dumps(puz) if a.json else star_text(puz, a.blank)
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 print(text, file=f)

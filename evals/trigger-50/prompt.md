@@ -1,0 +1,1 @@
+For my puzzle game I need a generator for Star Battle puzzles (place stars so each row, column and outlined region has one, no two stars touching, even diagonally). How do I build the regions so every puzzle has exactly one solution, and verify that across a batch of seeds?

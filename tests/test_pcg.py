@@ -1580,6 +1580,64 @@ class TestPieces(unittest.TestCase):
         self.assertLess(c["tgm3"]["max_drought"], c["tgm1"]["max_drought"])
 
 
+class TestStarBattle(unittest.TestCase):
+    @staticmethod
+    def brute(n, reg, s):
+        """Every placement with s stars per row (non-touching within the row), checked on columns, regions, diagonals."""
+        import itertools
+        rows = [c for c in itertools.combinations(range(n), s) if all(b - a > 1 for a, b in zip(c, c[1:]))]
+        count = 0
+        for pick in itertools.product(rows, repeat=n):
+            cells = [(x, y) for y, cb in enumerate(pick) for x in cb]
+            if any(sum(1 for x, _ in cells if x == k) != s for k in range(n)):
+                continue
+            if any(abs(x1 - x2) <= 1 and y2 - y1 == 1 for x1, y1 in cells for x2, y2 in cells):
+                continue
+            regs = [reg[y * n + x] for x, y in cells]
+            count += all(regs.count(r) == s for r in set(reg))
+        return count
+
+    def test_count_equals_brute_force(self):
+        rng = pcg.Rng(3, "t")
+        for _ in range(10):
+            stars = pcg.star_layout(rng, 6, 1)
+            reg = pcg.star_regions(rng, 6, 1, stars)
+            sols, done = pcg.star_count(6, reg, 1, cap=500)
+            self.assertTrue(done)
+            self.assertEqual(len(sols), self.brute(6, reg, 1))
+            self.assertIn(stars, sols)
+
+    def test_generator_unique_and_deterministic(self):
+        for kw in ({}, {"n": 6}, {"n": 10, "s": 2}):
+            for seed in (1, 2):
+                p1 = pcg.star_battle(seed, **kw)
+                self.assertIsNotNone(p1)
+                self.assertEqual(p1, pcg.star_battle(seed, **kw))
+                self.assertEqual(pcg.star_stats(p1)["rule_breaks"], [])
+
+    def test_golden(self):
+        golden = hashlib.sha256(json.dumps(pcg.star_battle(7), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "21fc9d1241aa6a26")
+
+    def test_checker_catches_bad_solution_and_range(self):
+        p = pcg.star_battle(1)
+        bad = json.loads(json.dumps(p))
+        bad["solution"][0] += 1
+        self.assertTrue(pcg.star_stats(bad)["rule_breaks"])
+        r = pcg.star_range(6, 8, 1, 40)
+        self.assertEqual((r["made"], r["rule_breaks"], r["distinct"]), (6, 0, 6))
+
+    def test_cli_solve(self):
+        import tempfile, subprocess
+        p = pcg.star_battle(4)
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write(pcg.star_text(p, blank=True))
+        r = subprocess.run([sys.executable, pcg.__file__, "starbattle", "--solve", f.name], capture_output=True, text=True)
+        os.unlink(f.name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["solution"], p["solution"])
+
+
 class TestHashi(unittest.TestCase):
     @staticmethod
     def brute(isl, need):
