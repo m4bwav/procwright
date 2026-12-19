@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1188,6 +1188,41 @@ def astar(g, start, goal, costs=None):
     return None, []
 
 
+def dijkstra_map(g, sources, costs=None, flee=None):
+    """Multi-source Dijkstra map (Brogue-style) over a character grid, 4-connected.
+    Returns {(x, y): distance} for every reachable non-wall cell. With flee (e.g. 1.2),
+    distances are multiplied by -flee and relaxed again, giving a safety map whose
+    downhill leads away from the sources without running into dead ends."""
+    costs = costs or {}
+    h, w = len(g), len(g[0])
+
+    def cost(x, y):
+        ch = g[y][x]
+        return None if ch == WALL else costs.get(ch, 1)
+
+    def relax(dist):
+        heap = [(d, c) for c, d in dist.items()]
+        heapq.heapify(heap)
+        while heap:
+            d, c = heapq.heappop(heap)
+            if d > dist.get(c, float("inf")):
+                continue
+            for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
+                if 0 <= n[0] < w and 0 <= n[1] < h:
+                    k = cost(*n)
+                    if k is None:
+                        continue
+                    if d + k < dist.get(n, float("inf")):
+                        dist[n] = d + k
+                        heapq.heappush(heap, (d + k, n))
+        return dist
+
+    dist = relax({tuple(s): 0 for s in sources if cost(*s) is not None})
+    if flee:
+        dist = relax({c: -d * flee for c, d in dist.items()})
+    return dist
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -1324,6 +1359,13 @@ def main(argv=None):
     s.add_argument("--start", help="x,y (default: first floor cell)")
     s.add_argument("--goal", help="x,y (default: last floor cell)")
     s.add_argument("--costs", default="{}", help='JSON glyph costs, e.g. {"~":5,"^":null}')
+
+    s = sub.add_parser("dmap", help="Dijkstra map: distance from sources, farthest cell, flee map")
+    s.add_argument("grid")
+    s.add_argument("--sources", help="x,y;x,y (default: first floor cell)")
+    s.add_argument("--costs", default="{}", help='JSON glyph costs, e.g. {"~":5,"^":null}')
+    s.add_argument("--flee", type=float, help="safety map coefficient, e.g. 1.2")
+    s.add_argument("--out", help="text grid of distances (base-36 digits, capped at z; # wall, ? unreachable)")
 
     s = sub.add_parser("determinism", help="run a pcg.py command twice and compare")
     s.add_argument("rest", nargs=argparse.REMAINDER)
@@ -1493,6 +1535,22 @@ def main(argv=None):
         c, pth = astar(g, st, gl, json.loads(a.costs))
         print(json.dumps({"start": st, "goal": gl, "cost": c, "steps": len(pth) - 1 if pth else None}))
         return 0 if c is not None else 1
+    elif a.cmd == "dmap":
+        g = read_grid(a.grid)
+        floors = [(x, y) for y, r in enumerate(g) for x, ch in enumerate(r) if ch != WALL]
+        src = [tuple(int(v) for v in p_.split(",")) for p_ in a.sources.split(";")] if a.sources else floors[:1]
+        d = dijkstra_map(g, src, json.loads(a.costs), a.flee)
+        far = max(sorted(d), key=lambda c: d[c]) if d else None
+        print(json.dumps({"sources": src, "reachable": len(d), "unreachable": len(floors) - len(d),
+                          "max": round(d[far], 3) if d else None, "farthest": far,
+                          "mean": round(sum(d.values()) / len(d), 3) if d else None}))
+        if a.out:
+            dig = "0123456789abcdefghijklmnopqrstuvwxyz"
+            lo = min(d.values()) if d else 0
+            lines = ["".join(WALL if ch == WALL else ("?" if (x, y) not in d else dig[min(35, int(d[(x, y)] - lo))])
+                             for x, ch in enumerate(r)) for y, r in enumerate(g)]
+            emit_grid(lines, a.out)
+        return 0 if d else 1
     elif a.cmd == "determinism":
         rest = [r for r in a.rest if r != "--"]
         hashes = []

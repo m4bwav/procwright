@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.9.0] · 2026-12-18
+- C-20261218-10 · added `dmap` command to pcg.py: multi-source Dijkstra map (Brogue-style) over a grid file with glyph costs; prints reachable/unreachable counts, max, mean and the farthest cell (exit or boss placement); `--flee 1.2` gives a safety map; `--out` writes base-36 distance digits. No existing seeded output moved. 33 unit tests. because: HANDOFF Next was blocked; Dijkstra maps drive roguelike AI and placement and the hub had only single-pair A*.
+
 ## [0.8.1] · 2026-12-18
 - C-20261218-9 · fixed `loot --mode prd` with a table of 3+ entries: it raised a raw ValueError traceback; the CLI now exits 2 with a clean argparse error. No seeded output moved. 32 unit tests. because: bug found after 0.8.0.
 

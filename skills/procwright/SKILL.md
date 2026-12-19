@@ -49,7 +49,7 @@ Prototype with `PCG` (cave, bsp, walk, maze (perfect maze, one path between any 
 
 ## Step 4: prove it
 
-Run the loop in [kb/evaluation.md](kb/evaluation.md) and report numbers, not adjectives: `PCG determinism <cmd> ...`, `PCG connect grid.txt`, `PCG keylock grid.txt` (keys before doors), `PCG path grid.txt --costs '{"~":5}'` (A* least-cost route), `PCG chunks` (chunk order), `PCG range <gen> --seeds 200 --diversity --heatmap heat.png` (`range rooms` gives graph depth, cycles, dead ends), `PCG sheet <gen> --out sheet.png` (show it to the user). For the user's own generator, write the same three tests in their language: golden seed hashes, an invariant check over N seeds, and a metric histogram.
+Run the loop in [kb/evaluation.md](kb/evaluation.md) and report numbers, not adjectives: `PCG determinism <cmd> ...`, `PCG connect grid.txt`, `PCG keylock grid.txt` (keys before doors), `PCG path grid.txt --costs '{"~":5}'` (A* least-cost route), `PCG dmap grid.txt --sources 3,4` (Dijkstra map: farthest cell for exits, `--flee 1.2` for monster AI), `PCG chunks` (chunk order), `PCG range <gen> --seeds 200 --diversity --heatmap heat.png` (`range rooms` gives graph depth, cycles, dead ends), `PCG sheet <gen> --out sheet.png` (show it to the user). For the user's own generator, write the same three tests in their language: golden seed hashes, an invariant check over N seeds, and a metric histogram.
 
 ## Neighbours
 
