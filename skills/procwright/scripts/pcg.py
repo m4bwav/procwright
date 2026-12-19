@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.9.0"
+VERSION = "0.9.1"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -740,9 +740,14 @@ def markov_names(words, n, order, seed, min_len=3, max_len=12):
 
 
 # ---------------------------------------------------------------- cli
-def read_grid(path):
-    with open(path, encoding="utf-8") as f:
-        return [ln.rstrip("\n") for ln in f if ln.strip()]
+def read_grid(path, parser=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [ln.rstrip("\n") for ln in f if ln.strip()]
+    except (OSError, UnicodeDecodeError) as e:
+        if parser is None:
+            raise
+        parser.error("cannot read grid file %s: %s" % (path, getattr(e, "strerror", None) or e))
 
 
 def emit_grid(g, out):
@@ -1433,7 +1438,7 @@ def main(argv=None):
             names, tries = markov_names(f.read().split(), a.n, a.order, a.seed)
         print(json.dumps({"names": names, "tries": tries, "note": "training words excluded"}))
     elif a.cmd == "connect":
-        g = read_grid(a.grid)
+        g = read_grid(a.grid, p)
         m = grid_metrics(g)
         floors = [(x, y) for y, r in enumerate(g) for x, ch in enumerate(r) if ch != WALL]
         if floors:
@@ -1506,7 +1511,7 @@ def main(argv=None):
     elif a.cmd == "rooms":
         print(json.dumps(room_graph(a.seed, a.width, a.height, a.radius, a.loops)))
     elif a.cmd == "keylock":
-        r = keylock(read_grid(a.grid))
+        r = keylock(read_grid(a.grid, p))
         print(json.dumps(r))
         return 0 if r["solvable"] else 1
     elif a.cmd == "erode":
@@ -1528,7 +1533,7 @@ def main(argv=None):
             st["out"] = a.out
         print(json.dumps(st))
     elif a.cmd == "path":
-        g = read_grid(a.grid)
+        g = read_grid(a.grid, p)
         floors = [(x, y) for y, r in enumerate(g) for x, ch in enumerate(r) if ch != WALL]
         st = tuple(int(v) for v in a.start.split(",")) if a.start else floors[0]
         gl = tuple(int(v) for v in a.goal.split(",")) if a.goal else floors[-1]
@@ -1536,7 +1541,7 @@ def main(argv=None):
         print(json.dumps({"start": st, "goal": gl, "cost": c, "steps": len(pth) - 1 if pth else None}))
         return 0 if c is not None else 1
     elif a.cmd == "dmap":
-        g = read_grid(a.grid)
+        g = read_grid(a.grid, p)
         floors = [(x, y) for y, r in enumerate(g) for x, ch in enumerate(r) if ch != WALL]
         src = [tuple(int(v) for v in p_.split(",")) for p_ in a.sources.split(";")] if a.sources else floors[:1]
         d = dijkstra_map(g, src, json.loads(a.costs), a.flee)
