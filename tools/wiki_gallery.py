@@ -26,6 +26,9 @@ JOBS += [
     ("voronoi", "png", ["voronoi", "--seed", "5", "--out", "{out}"]),
     ("roads", "png", ["roads", "--seed", "1", "--range", "4", "--sheet", "{out}"]),
     ("autotile", "png", ["autotile", "--gen", "cave", "--seed", "1", "--png", "{out}"]),
+    ("life", "png", ["life", "--seed", "2", "--width", "96", "--height", "64", "--steps", "60", "--png", "{out}"]),
+    ("galaxy", "png", ["galaxy", "--seed", "4", "--stars", "4000", "--out", "{out}"]),
+    ("streets", "png", ["streets", "--seed", "1", "--out", "{out}"]),
     ("lsys", "svg", ["lsys", "--axiom", "X", "--rules", '{"X":"F+[[X]-X]-F[-FX]+X","F":"FF"}',
                      "-n", "5", "--angle", "25", "--svg", "{out}"]),
 ]
@@ -177,9 +180,92 @@ def render_minesweeper(out):
     cv.save(out)
 
 
+TEX_INK = {"#": (0x90, 0x40, 0x30), ".": (0xd8, 0xcc, 0xb0), "O": (0x70, 0x70, 0x78), "o": (0xa0, 0xa0, 0xa8),
+           "[": BLUE, "]": BLUE, "/": GOLD, chr(92): GOLD}
+
+
+def render_texsynth(out):
+    """Three built-in exemplars (left) each quilted to 64x32 (right), one row per exemplar."""
+    s, rows = 6, []
+    for i, name in enumerate(["bricks", "pebbles", "weave"]):
+        ex = [list(r) for r in pcg.TEXSYNTH_EXEMPLARS[name]]
+        rows.append((ex, pcg.texsynth(ex, 64, 32, i + 1, "quilt", patch=6, overlap=2)["out"]))
+    exw = max(len(e[0]) for e, _ in rows)
+    cv = Canvas((exw + 2 + 64) * s, 3 * 34 * s)
+    for i, (ex, o) in enumerate(rows):
+        oy = i * 34 * s
+        for grid, ox in ((ex, 0), (o, (exw + 2) * s)):
+            for y, row in enumerate(grid):
+                for x, ch in enumerate(row):
+                    cv.box(ox + x * s, oy + y * s, s, TEX_INK.get(ch, PAPER))
+    cv.save(out)
+
+
+def render_platform(out):
+    """Seeds 1-4 side by side: walls ink, start green, exit gold."""
+    s, lvls = 5, [pcg.platform(sd) for sd in range(1, 5)]
+    w, h = len(lvls[0]["rows"][0]), len(lvls[0]["rows"])
+    cv = Canvas(4 * (w + 2) * s, h * s)
+    for i, lv in enumerate(lvls):
+        ox = i * (w + 2) * s
+        for y, row in enumerate(lv["rows"]):
+            for x, ch in enumerate(row):
+                cv.box(ox + x * s, y * s, s, {"#": INK, "S": GREEN, "E": GOLD}.get(ch, PAPER))
+    cv.save(out)
+
+
+def render_constellation(out):
+    """Seed 1 sky: stars sized and lit by magnitude, figure lines in gold."""
+    sky, k = pcg.constellation(1), 6
+    cv = Canvas(int(sky["w"] * k), int(sky["h"] * k), (0x0c, 0x10, 0x22))
+    pos = {st["id"]: (int(st["x"] * k), int(st["y"] * k)) for st in sky["stars"]}
+    for c in sky["constellations"]:
+        for a, b in c["lines"]:
+            cv.line(*pos[a], *pos[b], (0x9a, 0x80, 0x30))
+    for st in sky["stars"]:
+        r = max(0, int((sky["limit"] + 1 - st["mag"]) / 1.5))
+        lum = max(90, min(255, int(255 - (st["mag"] + 1.5) * 20)))
+        x, y = pos[st["id"]]
+        cv.box(x - r // 2, y - r // 2, r + 1, (lum, lum, min(255, lum + 20)))
+    cv.save(out)
+
+
+FOREST_INK = {"birch": (0xd8, 0xd0, 0x70), "oak": (0x50, 0x90, 0x40), "beech": (0x20, 0x50, 0x30)}
+
+
+def _plot(cv, ser, keys, x0, y0, w, h):
+    top = max(max(p[k] for k in keys) for p in ser) or 1
+    for k, col in keys.items():
+        pts = [(x0 + int(i * (w - 1) / (len(ser) - 1)), y0 + h - 1 - int(p[k] * (h - 1) / top))
+               for i, p in enumerate(ser)]
+        for a, b in zip(pts, pts[1:]):
+            cv.line(*a, *b, col)
+
+
+def render_forest(out):
+    """Seed 1 after 400 years: tree map (birch pale, oak mid, beech dark, brighter = taller),
+    species counts over the years below."""
+    sim, s, ch = pcg.forest(1), 10, 120
+    w, h = sim["params"]["w"], sim["params"]["h"]
+    cv = Canvas(w * s, h * s + ch + 8)
+    for t in sim["final"]:
+        f = 0.5 + 0.5 * min(1, t["h"] / 90)
+        cv.box(t["x"] * s + 1, t["y"] * s + 1, s - 2, tuple(int(v * f) for v in FOREST_INK[t["species"]]))
+    _plot(cv, sim["series"], FOREST_INK, 0, h * s + 8, w * s, ch)
+    cv.save(out)
+
+
+def render_ecosim(out):
+    """Seed 1 wolf-sheep-grass census over 800 steps: grass green, sheep gold, wolves red."""
+    cv = Canvas(800, 260)
+    _plot(cv, pcg.ecosim(1)["series"], {"grass": GREEN, "prey": GOLD, "pred": RED}, 0, 0, 800, 260)
+    cv.save(out)
+
+
 RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, "path": render_path,
            "dmap": render_dmap, "populate": render_populate,
-           "minesweeper": render_minesweeper}
+           "minesweeper": render_minesweeper, "texsynth": render_texsynth, "platform": render_platform,
+           "constellation": render_constellation, "forest": render_forest, "ecosim": render_ecosim}
 
 
 def main():
