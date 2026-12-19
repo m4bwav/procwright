@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.25.0"
+VERSION = "0.26.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1171,6 +1171,110 @@ def herringbone(seed, w, h, n=6, variants=4, edge_open=60):
     return ["".join(r) for r in g]
 
 
+def floorplan(seed, w, h, min_room=3, max_room=9, loops=1, notch=50):
+    """Building floorplan by recursive room subdivision: the footprint is split
+    along its longer side by one-tile walls until every room is at most `max_room`
+    wide and tall (never under `min_room`), a corner room may be cut away for an
+    L-shaped footprint (`notch` percent), a random spanning tree over shared walls
+    puts one door + in each tree wall plus `loops` extra doors, and the front
+    entrance + opens the bottom outer wall. Every room is reachable by construction."""
+    return ["".join(r) for r in _floorplan(seed, w, h, min_room, max_room, loops, notch)[0]]
+
+
+def _floorplan(seed, w, h, min_room=3, max_room=9, loops=1, notch=50):
+    """floorplan() parts: (grid rows as lists, rooms as (x0, y0, x1, y1) inclusive
+    floor rects, doors as (room a, room b, (x, y)); room b is -1 for the entrance)."""
+    rng = Rng(seed, "floorplan")
+    g = [[WALL] * w for _ in range(h)]
+    if w < min_room + 2 or h < min_room + 2:
+        return g, [], []
+    rooms, stack = [], [(1, 1, w - 2, h - 2)]
+    while stack:
+        x0, y0, x1, y1 = stack.pop()
+        rw, rh = x1 - x0 + 1, y1 - y0 + 1
+        can_v, can_h = rw >= 2 * min_room + 1, rh >= 2 * min_room + 1
+        must = rw > max_room or rh > max_room
+        if not (can_v or can_h) or (not must and not rng.chance(1, 3)):
+            rooms.append((x0, y0, x1, y1))
+            continue
+        vert = can_v and (not can_h or rw > rh or (rw == rh and rng.chance(1, 2)))
+        if vert:
+            c = rng.range(x0 + min_room, x1 - min_room)
+            stack += [(x0, y0, c - 1, y1), (c + 1, y0, x1, y1)]
+        else:
+            c = rng.range(y0 + min_room, y1 - min_room)
+            stack += [(x0, y0, x1, c - 1), (x0, c + 1, x1, y1)]
+    rooms.sort(key=lambda r: (r[1], r[0]))
+    def shared(a, b):
+        """door cells in the one-tile wall between rooms a and b (corners excluded)."""
+        (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = a, b
+        if ax1 + 2 == bx0 or bx1 + 2 == ax0:
+            x = ax1 + 1 if ax1 + 2 == bx0 else bx1 + 1
+            return [(x, y) for y in range(max(ay0, by0), min(ay1, by1) + 1)]
+        if ay1 + 2 == by0 or by1 + 2 == ay0:
+            y = ay1 + 1 if ay1 + 2 == by0 else by1 + 1
+            return [(x, y) for x in range(max(ax0, bx0), min(ax1, bx1) + 1)]
+        return []
+    n = len(rooms)
+    adj = {}
+    for i in range(n):
+        for j in range(i + 1, n):
+            cells = shared(rooms[i], rooms[j])
+            if cells:
+                adj[(i, j)] = cells
+    alive = set(range(n))
+    def connected(keep):
+        keep = sorted(keep)
+        seen, todo = {keep[0]}, [keep[0]]
+        while todo:
+            a = todo.pop()
+            for (i, j) in adj:
+                for u, v in ((i, j), (j, i)):
+                    if u == a and v in keep and v not in seen:
+                        seen.add(v)
+                        todo.append(v)
+        return len(seen) == len(keep)
+    if n > 3 and rng.below(100) < notch:
+        corner = [i for i, (x0, y0, x1, y1) in enumerate(rooms)
+                  if (x0 == 1 or x1 == w - 2) and (y0 == 1 or y1 == h - 2) and y1 != h - 2]
+        for i in rng.shuffle(corner):
+            if connected(alive - {i}):
+                alive.discard(i)
+                break
+    for i in alive:
+        x0, y0, x1, y1 = rooms[i]
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                g[y][x] = FLOOR
+    edges = rng.shuffle(sorted(e for e in adj if e[0] in alive and e[1] in alive))
+    parent = {i: i for i in alive}
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    doors, spare = [], []
+    for a, b in edges:
+        ra, rb = find(a), find(b)
+        if ra == rb:
+            spare.append((a, b))
+            continue
+        parent[ra] = rb
+        doors.append((a, b, rng.pick(adj[(a, b)])))
+    for a, b in spare[:loops]:
+        doors.append((a, b, rng.pick(adj[(a, b)])))
+    front = [i for i in sorted(alive) if rooms[i][3] == h - 2]
+    if front:
+        i = rng.pick(front)
+        doors.append((i, -1, (rng.range(rooms[i][0], rooms[i][2]), h - 1)))
+    for _, _, (x, y) in doors:
+        g[y][x] = "+"
+    keep = sorted(alive)
+    ix = {r: k for k, r in enumerate(keep)}
+    ix[-1] = -1
+    return g, [rooms[i] for i in keep], [(ix[a], ix[b], c) for a, b, c in doors]
+
+
 GENERATORS = {
     "cave": lambda s, w, h: cave(s, w, h),
     "bsp": lambda s, w, h: bsp(s, w, h),
@@ -1186,6 +1290,7 @@ GENERATORS = {
     "cyclic": lambda s, w, h: cyclic(s, w, h),
     "mission": lambda s, w, h: mission(s, w, h),
     "herringbone": lambda s, w, h: herringbone(s, w, h),
+    "floorplan": lambda s, w, h: floorplan(s, w, h),
 }
 
 

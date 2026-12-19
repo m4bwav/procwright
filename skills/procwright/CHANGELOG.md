@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.26.0] · 2026-12-19
+- C-20261219-floorplan · added the `floorplan` grid generator (`pcg.floorplan`, `pcg._floorplan` with rooms and doors): building interiors by recursive room subdivision with one-tile walls, rooms 3-9 a side, optional L-shaped footprint by cutting a corner room, spanning-tree doors `+` plus one loop door, front entrance on the bottom wall. Works with `range` and `sheet`; pinned in the golden test. Tests: 12 seeds one region, room size bounds, every room has a door, one entrance. Range 20 seeds 61x33: one region, floor p50 0.69, 20 distinct. Trigger eval trigger-12. No existing output moved. because: chain steering (new generator concept: settlement/building layout).
+
 ## [0.25.0] · 2026-12-19
 - C-20261219-affix · added the `affix` command (`pcg.affixes`, `pcg.affix_item`, `pcg.affix_stats`): item and affix generator with weighted rarity tiers, weighted bases, affix pools with exclusion groups, prefix/suffix caps, `min_rarity` gates and a per-rarity value budget; item k seeded by (seed, k); `--stats` expressive range with rule checks. Example `examples/affixes.json`. Tests: 600 items keep every rule (groups, caps, budget, stat ranges, min_rarity), item-k stability, golden hash, clean CLI error on a bad spec. Trigger eval trigger-11. No existing output moved. because: chain steering (new generator concept: item/affix generator).
 

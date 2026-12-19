@@ -160,6 +160,21 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(h(pcg.dla(3, 40, 20)), h(pcg.dla(3, 40, 20)))
         self.assertNotEqual(h(pcg.dla(3, 40, 20)), h(pcg.dla(4, 40, 20)))
 
+    def test_floorplan_rooms_doors(self):
+        for s in range(1, 13):
+            g, rooms, doors = pcg._floorplan(s, 61, 33)
+            rows = ["".join(r) for r in g]
+            self.assertEqual(pcg.grid_metrics(rows)["regions"], 1, s)
+            for x0, y0, x1, y1 in rooms:
+                self.assertTrue(3 <= x1 - x0 + 1 <= 9 and 3 <= y1 - y0 + 1 <= 9, (s, x0, y0, x1, y1))
+            touched = {d[0] for d in doors} | {d[1] for d in doors}
+            self.assertEqual(touched - {-1}, set(range(len(rooms))), s)
+            self.assertEqual(sum(1 for d in doors if d[1] == -1), 1, s)
+            self.assertGreaterEqual(len(doors), len(rooms), s)
+        self.assertEqual(h(pcg.floorplan(3, 50, 25)), h(pcg.floorplan(3, 50, 25)))
+        self.assertNotEqual(h(pcg.floorplan(3, 50, 25)), h(pcg.floorplan(4, 50, 25)))
+        self.assertEqual(pcg.floorplan(1, 4, 4), ["####"] * 4)
+
     def test_rogue_connected_grid(self):
         for s in range(1, 8):
             g = pcg.rogue(s, 60, 24)
@@ -464,6 +479,7 @@ GOLDEN_48x24 = {  # seeds 1 and 2; a moved hash means a seeded output changed: b
     'lockkey': ['0c500d2290aa26cc', 'fdc13d547774d481'], 'cyclic': ['9f2c0dbc7f60ca2f', '6671ab4e158de165'],
     'mission': ['31c746dfb0ddae66', 'ea985a4b4f39374b'],
     'herringbone': ['532229a27eddc71e', '6b481fbd9b2b7649'],
+    'floorplan': ['4e1c5eff699cf94a', '246f604179be3da5'],
 }
 
 
