@@ -13,7 +13,7 @@ procwright: a cross-agent plugin with one skill, `skills/procwright/`, for proce
 - The kb paraphrases sources with citations; quotes under about ten words.
 - Keep SKILL.md under 200 lines.
 - Evergreen unit: read `skills/procwright/evergreen.json` before editing; log every change in the skill's `CHANGELOG.md`, lessons in `LEARNINGS.md` with Trigger and Hypothesis.
-- A release bumps the version in `.claude-plugin/plugin.json`, `plugin.json`, `VERSION` in pcg.py, `metadata.version` in SKILL.md and the CHANGELOG together, then tags `vX.Y.Z` and publishes a GitHub Release.
+- A release bumps the version in `.claude-plugin/plugin.json`, `plugin.json`, `VERSION` in pcg.py, `metadata.version` in SKILL.md and the CHANGELOG together, then tags `vX.Y.Z` and publishes a GitHub Release. Parallel sessions release too: `git fetch` and re-pick the next free version just before merging (2026-12-19: 0.22.0 was taken by planet.py while herringbone was in review, PR #44 conflicted). A new trigger eval needs both an `evals/evals.json` entry and a root `evals/<id>/` case folder (copy one), or `claude plugin eval --case <id>` finds nothing.
 - Neighbours: mapwright, fractalwright, ludowright, pixelwright, polywright, threewright, sfxwright. Link, never copy.
 - Public repository: no person named other than the author credit and published authors, no machine, no absolute local path, no credential. Plain short sentences, relative markdown links. Never brand the plugin as one agent product's.
 - No AI attribution anywhere.
