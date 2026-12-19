@@ -1,0 +1,1 @@
+I want a round maze for a puzzle page, rings around a centre, plus a hex-grid version for my board game. How do I generate both from a seed and prove each one has exactly one path between any two cells?

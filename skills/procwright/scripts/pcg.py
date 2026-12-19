@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.67.0"
+VERSION = "0.68.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -392,6 +392,241 @@ def prim(seed, w, h):
                      and g[2 * (ny + ey) + 1][2 * (nx + ex) + 1] == WALL)
     return ["".join(r) for r in g]
 
+
+
+# ------------------------------------------------ polymaze: hex, polar and square graph mazes
+def polymaze_grid(shape, w, h):
+    """Cell graph for a maze shape. Returns (cells, nbrs): cells are tuples
+    ("sq"/"hex": (x, y); "polar": (ring, index)), nbrs[i] the neighbour ids.
+    polar: ring 0 is one centre cell, ring 1 has 6 cells and a ring doubles its
+    count whenever cells would grow wider than 1.5 units, so cells stay near square."""
+    nb = []
+    if shape == "polar":
+        cnt = [1, 6]
+        for i in range(2, w):
+            cnt.append(cnt[-1] * 2 if 2 * math.pi * i / cnt[-1] > 1.5 else cnt[-1])
+        cnt = cnt[:w]
+        cells = [(i, j) for i in range(w) for j in range(cnt[i])]
+        idx = {c: k for k, c in enumerate(cells)}
+        for i, j in cells:
+            n = []
+            if cnt[i] > 1:
+                n += [idx[(i, (j + 1) % cnt[i])], idx[(i, (j - 1) % cnt[i])]]
+            if i > 0:
+                n.append(idx[(i - 1, j * cnt[i - 1] // cnt[i])])
+            if i + 1 < w:
+                k = cnt[i + 1] // cnt[i]
+                n += [idx[(i + 1, j * k + t)] for t in range(k)]
+            nb.append(sorted(set(n)))
+        return cells, nb
+    cells = [(x, y) for y in range(h) for x in range(w)]
+    for x, y in cells:
+        if shape == "hex":
+            o = y & 1
+            d = [(1, 0), (o, 1), (o - 1, 1), (-1, 0), (o - 1, -1), (o, -1)]
+        else:
+            d = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+        nb.append([(y + dy) * w + x + dx for dx, dy in d if 0 <= x + dx < w and 0 <= y + dy < h])
+    return cells, nb
+
+
+def polymaze(seed, shape="hex", w=12, h=10, algo="backtrack", braid=0.0):
+    """Maze on a hex, polar (circular) or square cell graph by recursive backtracker
+    (long corridors), Prim (bushy) or Wilson (uniform spanning tree, no bias);
+    braid opens that share of dead ends into loops. Start is cell 0 (the centre
+    for polar), the exit the cell farthest from it, so the solution is the
+    longest shortest path from the start."""
+    rng = Rng(seed, "polymaze", shape, algo)
+    cells, nb = polymaze_grid(shape, w, h)
+    n = len(cells)
+    links = [set() for _ in range(n)]
+
+    def link(a, b):
+        links[a].add(b)
+        links[b].add(a)
+    if algo == "backtrack":
+        seen, stack = {rng.below(n)}, None
+        stack = [next(iter(seen))]
+        while stack:
+            c = stack[-1]
+            opts = [m for m in nb[c] if m not in seen]
+            if not opts:
+                stack.pop()
+                continue
+            m = rng.pick(opts)
+            link(c, m)
+            seen.add(m)
+            stack.append(m)
+    elif algo == "prim":
+        s = rng.below(n)
+        seen, front = {s}, [(s, m) for m in nb[s]]
+        while front:
+            i = rng.below(len(front))
+            front[i], front[-1] = front[-1], front[i]
+            c, m = front.pop()
+            if m in seen:
+                continue
+            link(c, m)
+            seen.add(m)
+            front += [(m, k) for k in nb[m] if k not in seen]
+    elif algo == "wilson":
+        seen = {rng.below(n)}
+        for c in range(n):
+            nxt, cur = {}, c
+            while cur not in seen:
+                nxt[cur] = rng.pick(nb[cur])
+                cur = nxt[cur]
+            cur = c
+            while cur not in seen:
+                seen.add(cur)
+                link(cur, nxt[cur])
+                cur = nxt[cur]
+    else:
+        raise ValueError("algo must be backtrack, prim or wilson")
+    if braid > 0:
+        ends = [c for c in range(n) if len(links[c]) == 1]
+        for i in range(len(ends) - 1, 0, -1):
+            j = rng.below(i + 1)
+            ends[i], ends[j] = ends[j], ends[i]
+        for c in ends:
+            if len(links[c]) == 1 and rng.unit() < braid:
+                opts = [m for m in nb[c] if m not in links[c]]
+                if opts:
+                    dead = [m for m in opts if len(links[m]) == 1]
+                    link(c, rng.pick(dead or opts))
+    start = 0
+    dist = polymaze_bfs(links, start)
+    end = max(range(n), key=lambda k: (dist[k], -k))
+    return {"shape": shape, "algo": algo, "w": w, "h": h, "braid": braid, "cells": [list(c) for c in cells],
+            "links": [sorted(l) for l in links], "start": start, "end": end}
+
+
+def polymaze_bfs(links, start):
+    dist = [-1] * len(links)
+    dist[start], q = 0, [start]
+    for c in q:
+        for m in links[c]:
+            if dist[m] < 0:
+                dist[m] = dist[c] + 1
+                q.append(m)
+    return dist
+
+
+def polymaze_path(m):
+    links, prev = m["links"], {m["start"]: None}
+    q = [m["start"]]
+    for c in q:
+        for k in links[c]:
+            if k not in prev:
+                prev[k] = c
+                q.append(k)
+    if m["end"] not in prev:
+        return []
+    out, c = [], m["end"]
+    while c is not None:
+        out.append(c)
+        c = prev[c]
+    return out[::-1]
+
+
+def polymaze_check(m):
+    """Proofs, not a look: every passage joins grid neighbours, the maze is
+    connected (solvable from any cell), and perfect means exactly one path
+    between any two cells (connected and passages == cells - 1)."""
+    cells, nb = polymaze_grid(m["shape"], m["w"], m["h"])
+    links = m["links"]
+    n = len(cells)
+    legal = all(k in nb[c] and c in links[k] for c in range(n) for k in links[c])
+    edges = sum(len(l) for l in links) // 2
+    dist = polymaze_bfs(links, m["start"])
+    connected = min(dist) >= 0
+    path = polymaze_path(m)
+    dead = sum(1 for l in links if len(l) == 1)
+    return {"cells": n, "passages": edges, "legal": legal, "connected": connected,
+            "solvable": dist[m["end"]] >= 0, "perfect": connected and edges == n - 1,
+            "loops": edges - (n - 1) if connected else None, "solution": len(path),
+            "solution_share": round(len(path) / n, 3), "dead_ends": round(dead / n, 3)}
+
+
+def polymaze_range(seeds, shape, w, h, algo, braid):
+    rows = [polymaze_check(polymaze(s, shape, w, h, algo, braid)) for s in range(1, seeds + 1)]
+    breaks = sum(1 for r in rows if not (r["legal"] and r["connected"] and r["solvable"]
+                                         and (braid > 0 or r["perfect"])))
+
+    def stat(k):
+        v = sorted(r[k] for r in rows)
+        return {"min": v[0], "median": v[len(v) // 2], "max": v[-1]}
+    return {"seeds": seeds, "shape": shape, "algo": algo, "braid": braid, "rule_breaks": breaks,
+            "solution": stat("solution"), "dead_ends": stat("dead_ends")}
+
+
+def polymaze_svg(m, path=False, unit=20.0):
+    """Walls as SVG line/arc segments; path=True draws the solution in red."""
+    shape, cells, links = m["shape"], m["cells"], m["links"]
+    _, nb = polymaze_grid(shape, m["w"], m["h"])
+    seg, centre = [], []
+    if shape == "polar":
+        R = m["w"]
+        cnt = {}
+        for i, j in cells:
+            cnt[i] = cnt.get(i, 0) + 1
+        idx = {(i, j): k for k, (i, j) in enumerate(cells)}
+        c0 = R * unit + unit
+
+        def pt(r, a):
+            return c0 + r * unit * math.cos(a), c0 + r * unit * math.sin(a)
+        for k, (i, j) in enumerate(cells):
+            n = cnt[i]
+            a0, a1 = 2 * math.pi * j / n, 2 * math.pi * (j + 1) / n
+            centre.append(pt(0, 0) if i == 0 else pt(i + 0.5, (a0 + a1) / 2))
+            if i == 0:
+                continue
+            par = idx[(i - 1, j * cnt[i - 1] // n)]
+            if par not in links[k]:
+                (x0, y0), (x1, y1) = pt(i, a0), pt(i, a1)
+                seg.append('<path d="M%.1f %.1fA%.1f %.1f 0 0 1 %.1f %.1f"/>' % (x0, y0, i * unit, i * unit, x1, y1))
+            if idx[(i, (j + 1) % n)] not in links[k]:
+                (x0, y0), (x1, y1) = pt(i, a1), pt(i + 1, a1)
+                seg.append('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>' % (x0, y0, x1, y1))
+        seg.append('<circle cx="%.1f" cy="%.1f" r="%.1f"/>' % (c0, c0, R * unit))
+        size = (2 * c0, 2 * c0)
+    else:
+        hexs = shape == "hex"
+        s3 = math.sqrt(3)
+        for k, (x, y) in enumerate(cells):
+            if hexs:
+                cx, cy = unit * s3 * (x + 0.5 * (y & 1) + 0.5) + unit, unit * (1.5 * y + 1) + unit
+                corner = [(cx + unit * math.cos(math.radians(60 * i - 30)),
+                           cy + unit * math.sin(math.radians(60 * i - 30))) for i in range(7)]
+                o = y & 1
+                d = [(1, 0), (o, 1), (o - 1, 1), (-1, 0), (o - 1, -1), (o, -1)]
+            else:
+                cx, cy = unit * (x + 0.5) + unit, unit * (y + 0.5) + unit
+                h2 = unit / 2
+                corner = [(cx + h2, cy - h2), (cx + h2, cy + h2), (cx - h2, cy + h2), (cx - h2, cy - h2), (cx + h2, cy - h2)]
+                d = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+            centre.append((cx, cy))
+            for i, (dx, dy) in enumerate(d):
+                nx, ny = x + dx, y + dy
+                inside = 0 <= nx < m["w"] and 0 <= ny < m["h"]
+                other = ny * m["w"] + nx
+                if inside and (other < k or other in links[k]):
+                    continue
+                (x0, y0), (x1, y1) = corner[i], corner[i + 1]
+                seg.append('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>' % (x0, y0, x1, y1))
+        size = ((m["w"] + 0.5) * unit * s3 + 2 * unit, (1.5 * m["h"] + 0.5) * unit + 2 * unit) if hexs \
+            else ((m["w"] + 2) * unit, (m["h"] + 2) * unit)
+    extra = ""
+    if path:
+        p = polymaze_path(m)
+        extra = '<polyline fill="none" stroke="#c0392b" stroke-width="%.1f" stroke-linejoin="round" points="%s"/>' % (
+            unit / 4, " ".join("%.1f,%.1f" % centre[c] for c in p))
+    for c, col in ((m["start"], "#2e8b57"), (m["end"], "#2c5aa0")):
+        extra += '<circle cx="%.1f" cy="%.1f" r="%.1f" fill="%s"/>' % (centre[c][0], centre[c][1], unit / 3, col)
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %.0f %.0f" width="%.0f" height="%.0f">'
+            '<rect width="100%%" height="100%%" fill="#f4efe1"/>%s'
+            '<g fill="none" stroke="#2b2b2b" stroke-width="%.1f" stroke-linecap="round">%s</g></svg>'
+            % (size[0], size[1], size[0], size[1], extra, unit / 8, "".join(seg)))
 
 def dla(seed, w, h, share=30):
     """Diffusion-limited aggregation: random walkers wander until they touch the
@@ -10545,6 +10780,18 @@ def main(argv=None):
     s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
     s.add_argument("--out")
 
+    s = sub.add_parser("polymaze", help="mazes on hex, polar (circular) or square cell graphs (backtracker, Prim, Wilson) with perfect/solvable checks and SVG")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--shape", choices=["hex", "polar", "square"], default="hex")
+    s.add_argument("--width", type=int, default=12, help="columns (polar: rings)")
+    s.add_argument("--height", type=int, default=10, help="rows (ignored for polar)")
+    s.add_argument("--algo", choices=["backtrack", "prim", "wilson"], default="backtrack")
+    s.add_argument("--braid", type=float, default=0.0, help="share of dead ends opened into loops (0 = perfect maze)")
+    s.add_argument("--svg", help="write the maze as SVG")
+    s.add_argument("--path", action="store_true", help="draw the solution in the SVG")
+    s.add_argument("--json", action="store_true", help="print the whole maze graph, not just the checks")
+    s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
+
     s = sub.add_parser("minesweeper", help="minesweeper boards a logic solver clears from the first click without guessing (mines repaired off stuck frontiers)")
     s.add_argument("--seed", default="0")
     s.add_argument("--width", type=int, default=16)
@@ -11025,6 +11272,23 @@ def main(argv=None):
             with open(a.out, "w", encoding="utf-8") as f:
                 print(text, file=f)
         print(text)
+    elif a.cmd == "polymaze":
+        if a.width < 2 or (a.shape != "polar" and a.height < 2):
+            p.error("polymaze: need --width (and --height) >= 2")
+        if not 0 <= a.braid <= 1:
+            p.error("polymaze: --braid must be 0..1")
+        if a.range:
+            res = polymaze_range(a.range, a.shape, a.width, a.height, a.algo, a.braid)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        m = polymaze(a.seed, a.shape, a.width, a.height, a.algo, a.braid)
+        out = dict(m) if a.json else {"shape": m["shape"], "algo": m["algo"], "start": m["start"], "end": m["end"]}
+        out.update(polymaze_check(m))
+        if a.svg:
+            with open(a.svg, "w", encoding="utf-8") as f:
+                f.write(polymaze_svg(m, a.path))
+            out["svg"] = a.svg
+        print(json.dumps(out))
     elif a.cmd == "minesweeper":
         click = None
         if a.click:
