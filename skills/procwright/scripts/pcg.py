@@ -356,6 +356,32 @@ def maze(seed, w, h):
     return ["".join(r) for r in g]
 
 
+def dla(seed, w, h, share=30):
+    """Diffusion-limited aggregation: random walkers wander until they touch the
+    cluster, then stick. Branching coral or cave tunnels, one region by construction."""
+    rng = Rng(seed, "dla")
+    g = [[WALL] * w for _ in range(h)]
+    if w < 3 or h < 3:
+        return ["".join(r) for r in g]
+    g[h // 2][w // 2] = FLOOR
+    target = max(1, (w - 2) * (h - 2) * share // 100)
+    dug, budget = 1, w * h * 400
+    while dug < target and budget > 0:
+        x, y = 1 + rng.below(w - 2), 1 + rng.below(h - 2)
+        if g[y][x] == FLOOR:
+            continue
+        while budget > 0:
+            budget -= 1
+            if any(g[y + dy][x + dx] == FLOOR for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                g[y][x] = FLOOR
+                dug += 1
+                break
+            dx, dy = rng.pick([(1, 0), (-1, 0), (0, 1), (0, -1)])
+            x = min(w - 2, max(1, x + dx))
+            y = min(h - 2, max(1, y + dy))
+    return ["".join(r) for r in g]
+
+
 def flood_regions(g):
     h, w = len(g), len(g[0])
     seen, regions = set(), []
@@ -409,6 +435,7 @@ GENERATORS = {
     "bsp": lambda s, w, h: bsp(s, w, h),
     "walk": lambda s, w, h: walk(s, w, h),
     "maze": lambda s, w, h: maze(s, w, h),
+    "dla": lambda s, w, h: dla(s, w, h),
 }
 
 

@@ -55,6 +55,15 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(h(pcg.maze(3, 41, 21)), h(pcg.maze(3, 41, 21)))
         self.assertNotEqual(h(pcg.maze(3, 41, 21)), h(pcg.maze(4, 41, 21)))
 
+    def test_dla_one_region(self):
+        for s in range(1, 6):
+            g = pcg.dla(s, 40, 20)
+            m = pcg.grid_metrics(g)
+            self.assertEqual(m["regions"], 1, s)
+            self.assertGreaterEqual(m["floor_share"], 0.2, s)
+        self.assertEqual(h(pcg.dla(3, 40, 20)), h(pcg.dla(3, 40, 20)))
+        self.assertNotEqual(h(pcg.dla(3, 40, 20)), h(pcg.dla(4, 40, 20)))
+
     def test_deterministic_and_varied(self):
         self.assertEqual(h(pcg.cave(5, 40, 20)), h(pcg.cave(5, 40, 20)))
         self.assertNotEqual(h(pcg.cave(5, 40, 20)), h(pcg.cave(6, 40, 20)))

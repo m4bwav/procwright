@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.6.0] · 2026-12-18
+- C-20261218-6 · added `dla` generator to pcg.py: diffusion-limited aggregation (walkers stick on touching the cluster, 30% floor share), registered in GENERATORS so `range dla` and `sheet dla` work. Test proves one region, floor share >= 0.2, seeded determinism. No existing seeded output moved. 29 unit tests. because: HANDOFF Next was blocked; DLA was a missing classic branching-structure technique.
+
 ## [0.5.0] · 2026-12-18
 - C-20261218-5 · added `maze` generator to pcg.py: perfect maze by iterative recursive backtracker (cells on odd coordinates), registered in GENERATORS so `range maze` and `sheet maze` work. Test proves a spanning tree (one region, edges = cells - 1). No existing seeded output moved. 28 unit tests. because: HANDOFF Next was blocked; mazes were a missing classic level technique.
 
