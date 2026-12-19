@@ -185,6 +185,32 @@ class TestGrids(unittest.TestCase):
         self.assertEqual([r.translate(str.maketrans("SEabcABC", "........")) for r in pcg.lockkey(5, 61, 33)],
                          pcg.sieve(5, 61, 33))
 
+    def test_cyclic_loop_valve_and_lock(self):
+        steps = set()
+        for s in range(1, 21):
+            g = pcg.cyclic(s, 61, 33)
+            m = pcg.grid_metrics(g)
+            self.assertEqual(m["regions"], 1, s)
+            self.assertEqual((m["locks"], m["valves"]), (1, 1), s)
+            r = pcg.keylock(g)
+            self.assertTrue(r["solvable"], s)
+            self.assertEqual(r["keys_used"], ["a"], s)
+            self.assertFalse(pcg.keylock([row.replace("a", pcg.FLOOR) for row in g])["solvable"], s)
+            walled = [row.replace(">", pcg.WALL).replace("<", pcg.WALL) for row in g]
+            self.assertEqual(pcg.grid_metrics(walled)["regions"], 1, s)  # the valve closes a loop
+            steps.add(m["solve_steps"])
+        self.assertGreaterEqual(len(steps), 12)  # expressive range: solve length varies
+        self.assertEqual(h(pcg.cyclic(3, 61, 33)), h(pcg.cyclic(3, 61, 33)))
+        self.assertNotEqual(h(pcg.cyclic(3, 61, 33)), h(pcg.cyclic(4, 61, 33)))
+        self.assertEqual(pcg.cyclic(1, 8, 8), ["#" * 8] * 8)
+        self.assertEqual([r.translate(str.maketrans("SEaA<>", "......")) for r in pcg.cyclic(5, 61, 33)]
+                         [0], pcg.sieve(5, 61, 33)[0])
+
+    def test_keylock_valve_one_way(self):
+        self.assertTrue(pcg.keylock(["#####", "#S>E#", "#####"])["solvable"])
+        self.assertFalse(pcg.keylock(["#####", "#S<E#", "#####"])["solvable"])
+        self.assertFalse(pcg.keylock(["#####", "#E>S#", "#####"])["solvable"])
+
     def test_prim_perfect_maze(self):
         for s in range(1, 8):
             g = pcg.prim(s, 41, 21)

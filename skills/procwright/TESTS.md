@@ -4,6 +4,10 @@ Test runs for [SKILL.md](SKILL.md). Cases live in `evals/evals.json`. A test pas
 
 ## Runs
 
+### T-20261219-2 · 2026-12-19 · claude plugin eval --ablation none · Windows 11 · trigger-7 3/3
+- trigger-7 (tree dungeons, want a loop, locked door with key on the loop, one-way drop back, prove beatable): 3/3 fired; baseline without the skill 0/3.
+- Default ablation runs only the [without] baseline lines last; pass `--ablation none` or read the full output, not `tail`.
+
 ### T-20261219-1 · 2026-12-19 · claude plugin eval (--ablation none) · Windows 11 · 5/5 new cases after one tune
 - New cases for the newer pcg.py commands and the other two "Not for" siblings: trigger-4 (streaky loot, pity, shuffle bag), trigger-5 (seeded maze plus Dijkstra flee map), trigger-6 (hydraulic erosion of fBm), decoy-2 (Mandelbrot poster, fractalwright), decoy-3 (procedural vs handcrafted levels, ludowright).
 - trigger-5, trigger-6, decoy-2, decoy-3: 3/3 each.
