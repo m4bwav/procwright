@@ -144,6 +144,31 @@ class TestGrids(unittest.TestCase):
             self.assertIn("quest:", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
+    def test_creature_sockets_symmetry_budget(self):
+        for sd in range(1, 41):
+            for budget in (4, 8, 14, 30):
+                c = pcg.creature(sd, budget=budget)
+                st = pcg.creature_stats(c)
+                for k in ("open_sockets", "bad_fit", "asymmetric", "over_budget", "clashes"):
+                    self.assertEqual(st[k], 0, (sd, budget, k))
+                self.assertEqual(st["cost"], c["cost"])
+        self.assertEqual(pcg.creature(5), pcg.creature(5))
+        shapes = {pcg.creature_stats(pcg.creature(sd))["shape"] for sd in range(1, 31)}
+        self.assertGreater(len(shapes), 20)
+        lib = json.loads(json.dumps(pcg.CREATURE_PARTS))
+        for n in [n for n, p in lib["parts"].items() if p.get("cap")]:
+            del lib["parts"][n]
+        opens = sum(pcg.creature_stats(pcg.creature(sd, lib, budget=4), lib)["open_sockets"] for sd in range(1, 6))
+        self.assertGreater(opens, 0)  # the check catches a socket left open
+        golden = hashlib.sha256(json.dumps(pcg.creature(7), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "efb5a1791fd0444b")
+        for extra in (["--budget", "1"], ["--parts", "no_such.json"]):
+            r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "creature"] + extra,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, extra)
+            self.assertIn("creature:", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
     def test_galaxy_rules_and_part_equals_whole(self):
         for sd in range(1, 9):
             for arms in (1, 2, 4):

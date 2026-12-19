@@ -18,6 +18,7 @@ Commands (run `pcg.py <cmd> -h`):
   markov    names from a word list (order-n Markov) with a novelty filter
   rhythm    Euclidean (Bjorklund) drum rhythms + scale-constrained Markov melody -> note list
   quest     Doran-Parberry quest grammar: NPC motivation -> strategy -> action tree, with completability checks
+  creature  body-plan part assembly: typed sockets filled or capped, mirrored limbs, part budget
   galaxy    spiral-arm star placement + per-star planetary systems (orbit ratios, frost line, habitable zone)
   loot      weighted loot rolls: independent, shuffle bag or pseudo-random distribution
   connect   connectivity and start-exit path check on a grid file
@@ -41,7 +42,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.29.0"
+VERSION = "0.30.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1848,6 +1849,168 @@ def quest_text(q):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- creature part assembly
+# A body plan grown from a root torso: every part offers typed sockets, every
+# socket gets a part that fits its type or a cap (stump, blank), so nothing is
+# left open. Sockets marked "mirror" grow one subtree for the left side and copy
+# it to the right, so bilateral symmetry holds by construction. Tags in a
+# "clash" pair never meet in one creature; cost never passes the budget.
+CREATURE_PARTS = {
+    "clash": [["avian", "aquatic"], ["avian", "insect"], ["beast", "insect"]],
+    "parts": {
+        "torso_quadruped": {"root": True, "cost": 2, "tags": ["beast"], "sockets": [
+            {"type": "neck"}, {"type": "limb", "mirror": True}, {"type": "limb", "mirror": True},
+            {"type": "back", "mirror": True}, {"type": "tail"}]},
+        "torso_biped": {"root": True, "cost": 2, "sockets": [
+            {"type": "neck"}, {"type": "limb", "mirror": True}, {"type": "limb", "mirror": True}, {"type": "tail"}]},
+        "torso_serpent": {"root": True, "cost": 2, "tags": ["aquatic"], "sockets": [
+            {"type": "neck"}, {"type": "back", "mirror": True}, {"type": "tail"}]},
+        "torso_insect": {"root": True, "cost": 2, "tags": ["insect"], "sockets": [
+            {"type": "neck"}, {"type": "limb", "mirror": True}, {"type": "limb", "mirror": True},
+            {"type": "limb", "mirror": True}, {"type": "back", "mirror": True}]},
+        "head_jaw": {"fits": ["neck"], "cost": 1, "tags": ["beast"], "sockets": [{"type": "crest", "mirror": True}]},
+        "head_beak": {"fits": ["neck"], "cost": 1, "tags": ["avian"], "sockets": [{"type": "crest"}]},
+        "head_tentacled": {"fits": ["neck"], "cost": 2, "tags": ["aquatic"], "sockets": [{"type": "hand", "mirror": True}]},
+        "head_mandible": {"fits": ["neck"], "cost": 1, "tags": ["insect"], "sockets": [{"type": "crest", "mirror": True}]},
+        "leg_hoof": {"fits": ["limb"], "cost": 1, "tags": ["beast"]},
+        "leg_claw": {"fits": ["limb"], "cost": 1},
+        "leg_jointed": {"fits": ["limb"], "cost": 1, "tags": ["insect"]},
+        "arm": {"fits": ["limb"], "cost": 1, "sockets": [{"type": "hand"}]},
+        "wing_feather": {"fits": ["limb", "back"], "cost": 2, "tags": ["avian"]},
+        "wing_membrane": {"fits": ["back"], "cost": 2, "tags": ["insect"]},
+        "fin": {"fits": ["limb", "back"], "cost": 1, "tags": ["aquatic"]},
+        "spine_ridge": {"fits": ["back"], "cost": 1},
+        "tail_spiked": {"fits": ["tail"], "cost": 1, "tags": ["beast"]},
+        "tail_fluke": {"fits": ["tail"], "cost": 1, "tags": ["aquatic"]},
+        "tail_plume": {"fits": ["tail"], "cost": 1, "tags": ["avian"]},
+        "tail_segment": {"fits": ["tail"], "cost": 1, "sockets": [{"type": "tail"}]},
+        "claw_hand": {"fits": ["hand"], "cost": 1},
+        "sucker": {"fits": ["hand"], "cost": 1, "tags": ["aquatic"]},
+        "horn": {"fits": ["crest"], "cost": 1, "tags": ["beast"]},
+        "antenna": {"fits": ["crest"], "cost": 1, "tags": ["insect"]},
+        "crest_feather": {"fits": ["crest"], "cost": 1, "tags": ["avian"]},
+        "stump": {"cap": True, "fits": ["limb", "back", "tail", "hand", "crest"], "cost": 0},
+        "blank_head": {"cap": True, "fits": ["neck"], "cost": 0},
+    }}
+
+
+def _clashes(tags, clash):
+    return [c for c in clash if all(t in tags for t in c)]
+
+
+def creature(seed, lib=None, budget=14, depth=4, cap_chance=15):
+    """Grow one creature: a tree of parts, every socket filled or capped, mirrored pairs equal."""
+    lib = lib or CREATURE_PARTS
+    parts, clash = lib["parts"], lib.get("clash", [])
+    roots = sorted(n for n, p in parts.items() if p.get("root"))
+    if not roots:
+        raise ValueError("part library has no root part")
+    r = Rng(seed, "creature")
+    root = roots[r.below(len(roots))]
+    st = {"cost": parts[root].get("cost", 1), "tags": set(parts[root].get("tags", []))}
+    if st["cost"] > budget:
+        raise ValueError("budget %d is below the root cost" % budget)
+
+    def fill(stype, d, mult):
+        cands = []
+        for n in sorted(parts):
+            p = parts[n]
+            if p.get("root") or p.get("cap") or stype not in p.get("fits", []):
+                continue
+            if d > depth or st["cost"] + p.get("cost", 1) * mult > budget:
+                continue
+            if _clashes(st["tags"] | set(p.get("tags", [])), clash):
+                continue
+            cands.append(n)
+        if not cands or r.below(100) < cap_chance:
+            caps = sorted(n for n, p in parts.items() if p.get("cap") and stype in p.get("fits", []))
+            if not caps:
+                return None  # left open: creature_stats counts it
+            return {"part": caps[0], "kids": []}
+        n = cands[r.weighted([parts[c].get("weight", 10) for c in cands])]
+        st["cost"] += parts[n].get("cost", 1) * mult
+        st["tags"] |= set(parts[n].get("tags", []))
+        return {"part": n, "kids": grow(n, d + 1, mult)}
+
+    def grow(name, d, mult):
+        kids = []
+        for i, so in enumerate(parts[name].get("sockets", [])):
+            if so.get("mirror"):
+                sub = fill(so["type"], d, mult * 2)
+                if sub is not None:
+                    kids.append(dict(sub, socket=i, side="L"))
+                    kids.append(dict(json.loads(json.dumps(sub)), socket=i, side="R"))
+            else:
+                sub = fill(so["type"], d, mult)
+                if sub is not None:
+                    kids.append(dict(sub, socket=i, side="C"))
+        return kids
+
+    tree = {"part": root, "kids": grow(root, 1, 1), "socket": -1, "side": "C"}
+    nodes = []
+
+    def flat(t, parent, side):
+        sd = t["side"] if t["side"] != "C" else side
+        nodes.append({"id": len(nodes), "part": t["part"], "parent": parent, "socket": t["socket"], "side": sd})
+        me = nodes[-1]["id"]
+        for k in t["kids"]:
+            flat(k, me, sd)
+    flat(tree, -1, "C")
+    return {"seed": str(seed), "budget": budget, "cost": st["cost"], "tags": sorted(st["tags"]), "nodes": nodes}
+
+
+def creature_stats(c, lib=None):
+    """Rule checks: every socket filled or capped, parts fit their sockets, mirror pairs equal, budget, tag clashes."""
+    lib = lib or CREATURE_PARTS
+    parts, clash = lib["parts"], lib.get("clash", [])
+    nodes = c["nodes"]
+    kids = collections.defaultdict(list)
+    for n in nodes:
+        if n["parent"] >= 0:
+            kids[n["parent"]].append(n)
+
+    def shape(i):
+        return [nodes[i]["part"], [(k["socket"], shape(k["id"])) for k in kids[i]]]
+    open_ = bad_fit = asym = caps = 0
+    cost = 0
+    tags = set()
+    for n in nodes:
+        p = parts[n["part"]]
+        cost += p.get("cost", 1)
+        tags |= set(p.get("tags", []))
+        caps += bool(p.get("cap"))
+        for i, so in enumerate(p.get("sockets", [])):
+            got = [k for k in kids[n["id"]] if k["socket"] == i]
+            want = 2 if so.get("mirror") else 1
+            if len(got) != want:
+                open_ += 1
+                continue
+            for k in got:
+                if so["type"] not in parts[k["part"]].get("fits", []):
+                    bad_fit += 1
+            if want == 2 and shape(got[0]["id"]) != shape(got[1]["id"]):
+                asym += 1
+    sig = json.dumps(shape(0))
+    return {"parts": len(nodes), "caps": caps, "cost": cost, "open_sockets": open_, "bad_fit": bad_fit,
+            "asymmetric": asym, "over_budget": int(cost > c["budget"]), "clashes": len(_clashes(tags, clash)),
+            "root": nodes[0]["part"], "shape": hashlib.sha256(sig.encode()).hexdigest()[:8]}
+
+
+def creature_text(c):
+    kids = collections.defaultdict(list)
+    for n in c["nodes"]:
+        kids[n["parent"]].append(n)
+    lines = []
+
+    def walk(n, d):
+        side = "" if n["side"] == "C" else " (%s)" % n["side"]
+        lines.append("  " * d + n["part"] + side)
+        for k in kids[n["id"]]:
+            walk(k, d + 1)
+    walk(c["nodes"][0], 0)
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- galaxy / star systems
 # Spiral arms as logarithmic spirals r = r0 * exp(theta * tan(pitch)), stars
 # scattered about each arm with a Gaussian angular spread plus a central bulge.
@@ -2986,6 +3149,14 @@ def main(argv=None):
     s.add_argument("--json", action="store_true", help="print the tree and stats as JSON")
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one quest")
 
+    s = sub.add_parser("creature", help="creature part assembly: body plan tree, typed sockets filled or capped, mirrored limbs, part budget")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--parts", help="part library JSON (default: built-in; see examples/creature_parts.json)")
+    s.add_argument("--budget", type=int, default=14)
+    s.add_argument("--depth", type=int, default=4)
+    s.add_argument("--json", action="store_true", help="print the node list as JSON")
+    s.add_argument("--range", type=int, metavar="N", help="rule checks and variety over seeds 1..N")
+
     s = sub.add_parser("galaxy", help="spiral-arm galaxy, each star with planets: Titius-Bode-like orbits, frost line, habitable zone")
     s.add_argument("--seed", default="0")
     s.add_argument("--stars", type=int, default=300)
@@ -3218,6 +3389,30 @@ def main(argv=None):
                     print(quest_text(q))
         except ValueError as e:
             p.error("quest: %s" % e)
+    elif a.cmd == "creature":
+        try:
+            lib = None
+            if a.parts:
+                try:
+                    with open(a.parts, encoding="utf-8") as f:
+                        lib = json.load(f)
+                except (OSError, json.JSONDecodeError) as e:
+                    raise ValueError("cannot read %s: %s" % (a.parts, e))
+                if not isinstance(lib, dict) or not isinstance(lib.get("parts"), dict):
+                    raise ValueError("part library needs a \"parts\" object")
+            if a.range:
+                rows = [creature_stats(creature(sd, lib, a.budget, a.depth), lib) for sd in range(1, a.range + 1)]
+                med = lambda k: sorted(x[k] for x in rows)[len(rows) // 2]
+                print(json.dumps({"seeds": a.range, "parts_p50": med("parts"), "parts_max": max(x["parts"] for x in rows),
+                                  "cost_max": max(x["cost"] for x in rows), "caps_p50": med("caps"),
+                                  "distinct_shapes": len({x["shape"] for x in rows}),
+                                  "roots": dict(sorted(collections.Counter(x["root"] for x in rows).items())),
+                                  "rule_breaks": sum(x["open_sockets"] + x["bad_fit"] + x["asymmetric"] + x["over_budget"] + x["clashes"] for x in rows)}))
+            else:
+                c = creature(a.seed, lib, a.budget, a.depth)
+                print(json.dumps(c) if a.json else creature_text(c) + "\n" + json.dumps(creature_stats(c, lib)))
+        except (ValueError, KeyError) as e:
+            p.error("creature: %s" % e)
     elif a.cmd == "galaxy":
         try:
             if a.range:
