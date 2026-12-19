@@ -1080,6 +1080,46 @@ class TestAutotile(unittest.TestCase):
         t[y][x] = 0
         self.assertGreater(pcg.autotile_stats(t)["rule_breaks"], 0)
 
+    def test_wang_edge(self):
+        t, st = pcg.wang_edge(["...", ".#.", "..."])
+        self.assertEqual(t[1][1], 0)
+        t, st = pcg.wang_edge([".#.", "###", ".#."], edge=False)
+        self.assertEqual(t[1][1], 15)
+        self.assertEqual(t[0][1], 4)
+        used = set()
+        for gen in ("cave", "ruin", "maze"):
+            for sd in (1, 2, 3):
+                t, st = pcg.wang_edge(pcg.GENERATORS[gen](sd, 48, 24))
+                self.assertEqual(st["rule_breaks"], 0, (gen, sd))
+                used |= {i for r in t for i in r if i >= 0}
+        self.assertEqual(len(used), 16)
+        t[0][0] ^= 2
+        self.assertGreater(pcg.wang_edge_stats(t)["rule_breaks"], 0)
+
+    def test_wang_corner_terrains(self):
+        g = ["~~~..^^", "~~...^^", "~....^#", "~~..^##"]
+        t, st = pcg.wang_corner(g, ["~", ".", "^#"])
+        self.assertEqual((len(t), len(t[0])), (5, 8))
+        self.assertEqual(st["rule_breaks"], 0)
+        self.assertEqual(st["transitions"], {"0-1": 8, "1-2": 6})
+        self.assertEqual(pcg.corner_layer((0, 1, 2, 2), 2), 4 | 8)
+        # every vertex tile agrees with all four neighbours on shared corners
+        for gen in ("cave", "sieve"):
+            for sd in (1, 2):
+                t, st = pcg.wang_corner(pcg.GENERATORS[gen](sd, 40, 20))
+                self.assertEqual(st["rule_breaks"], 0)
+                self.assertLessEqual(st["distinct"], 16)
+        a, b, c, d = t[3][3]
+        t[3][3] = (1 - a, b, c, d)
+        self.assertGreater(pcg.wang_corner_stats(t)["rule_breaks"], 0)
+
+    def test_wang_cli(self):
+        exe = [sys.executable, os.path.join(SK, "scripts", "pcg.py"), "autotile"]
+        for st in ("16", "corner"):
+            r = subprocess.run(exe + ["--gen", "cave", "--set", st, "--range", "3"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout)["rule_breaks"], 0)
+
     def test_golden(self):
         t, _ = pcg.autotile(pcg.GENERATORS["ruin"](7, 48, 24))
         h = hashlib.sha256("\n".join(pcg.autotile_text(t)).encode()).hexdigest()[:16]
