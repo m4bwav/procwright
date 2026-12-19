@@ -6,6 +6,6 @@ State 2026-12-18: 0.9.0 released (`dmap` command: multi-source Dijkstra map, far
 1. Run action-1 on Linux or macOS (needs the LAN Mac or a Linux box; this Windows host cannot) (`claude plugin eval . --no-publish --trust-plugin --allow-tools Bash Write --case "action-*"`) and record it.
 2. First everscout scan of the `procgen` beat and the first harvest that targets procwright; fold findings into kb.
 
-3. Add `dmap` to the wiki (Commands page) at 0.9.0.
+3. `dmap` and `path` print a raw traceback for a missing grid file; give them a clean argparse error (patch release).
 
 Nothing waits on Mark.
