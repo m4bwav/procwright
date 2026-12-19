@@ -470,3 +470,37 @@ class TestPatrol(unittest.TestCase):
         st = json.loads(r.stdout)
         self.assertEqual(len(st["routes"]), st["patrol"]["routes"])
         self.assertIn(",", r.stderr)
+
+    def test_roads_deterministic_and_valid(self):
+        a, ha, sa = pcg.roads(4, 80, 50)
+        b, hb, sb = pcg.roads(4, 80, 50)
+        self.assertEqual(a, b)
+        self.assertEqual(sa, sb)
+        self.assertNotEqual(a, pcg.roads(5, 80, 50)[0])
+        self.assertTrue(set("".join(a)) <= set("~w.=HT"))
+        self.assertEqual(sa["towns"], "".join(a).count("T"))
+
+    def test_roads_range(self):
+        bridges = 0
+        for s in range(1, 13):
+            g, hts, st = pcg.roads(s, 96, 64)
+            self.assertTrue(st["connected"], s)
+            self.assertEqual(st["unlinked"], 0, s)
+            self.assertGreaterEqual(st["towns"], 5, s)
+            self.assertLess(st["grade_mean"], st["straight_grade_mean"], s)
+            bridges += st["bridges"]
+        self.assertGreater(bridges, 0)
+        flat = pcg.roads(2, 96, 64, slope=0)[2]
+        steep = pcg.roads(2, 96, 64, slope=200)[2]
+        self.assertLessEqual(steep["grade_mean"], flat["grade_mean"])
+        cheap = sum(pcg.roads(s, 96, 64, bridge=0.5)[2]["bridges"] for s in range(1, 7))
+        dear = sum(pcg.roads(s, 96, 64, bridge=50)[2]["bridges"] for s in range(1, 7))
+        self.assertLessEqual(dear, cheap)
+
+    def test_roads_cli_range(self):
+        r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "roads", "--range", "4"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = json.loads(r.stdout)
+        self.assertEqual(st["connected_share"], 1.0)
+        self.assertGreater(st["diversity"], 0.2)

@@ -1916,6 +1916,209 @@ def patrol(seed, g, points=3, leash=8, keep=3):
     return routes, stats
 
 
+# ---------------------------------------------------------------- rivers and roads on a heightmap
+ROAD_GLYPHS = {"~": b"\x2a\x4a\x7a", "w": b"\x3c\x78\xc8", "=": b"\xc8\x8c\x3c", "H": b"\xf0\xf0\xf0",
+               "T": b"\xe0\x28\x28"}
+N8 = ((1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
+      (1, 1, 1.4142), (-1, 1, 1.4142), (1, -1, 1.4142), (-1, -1, 1.4142))
+
+
+def _land_shade(v):
+    k = int(70 + 150 * v)
+    return bytes((k * 3 // 4, k, k * 2 // 3))
+
+
+def roads(seed, w=96, h=64, towns=6, sea=0.25, river=0.012, slope=40.0, bridge=6.0, reuse=0.5,
+          carve=0.03, scale=0.03):
+    """Rivers carved by D8 flow accumulation, then towns joined by slope-aware A* roads.
+    fBm heights; the lowest `sea` share of cells is sea (impassable). Every land cell drains to
+    its lowest 8-neighbour (cells taken high to low); cells draining at least river*w*h cells
+    are river and are cut `carve` deeper. Towns are Poisson-disc points on dry land, joined
+    along a Delaunay minimum spanning tree; each road is an 8-connected A* whose step cost is
+    length * (1 + slope * |rise|), with river cells costing `bridge` extra per step (a bridge)
+    and existing road costing `reuse` times as much, so roads merge into a network.
+    Returns (grid rows, heights, stats). Glyphs: ~ sea, w river, . land, = road, H bridge, T town."""
+    rng = Rng(seed, "roads")
+    hts = [[(fbm(perlin, seed, i * scale, j * scale, 5) + 1) * 0.5 for i in range(w)] for j in range(h)]
+    order = sorted(((hts[y][x], y, x) for y in range(h) for x in range(w)), reverse=True)
+    sea_lv = order[min(len(order) - 1, int(len(order) * (1 - sea)))][0] if sea > 0 else -1.0
+    wet = [[hts[y][x] <= sea_lv for x in range(w)] for y in range(h)]
+    # priority flood (Barnes et al. 2014) from sea and map edge: every land cell drains to the
+    # cell that reached it, so pits fill and every river runs to the sea or off the map
+    acc = [[1] * w for _ in range(h)]
+    down, seen, pops = {}, set(), []
+    heap = []
+    for y in range(h):
+        for x in range(w):
+            if wet[y][x] or x in (0, w - 1) or y in (0, h - 1):
+                heap.append((hts[y][x], y, x))
+                seen.add((x, y))
+    heapq.heapify(heap)
+    while heap:
+        v, y, x = heapq.heappop(heap)
+        pops.append((x, y))
+        for dx, dy, _ in N8:
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen:
+                seen.add((nx, ny))
+                down[(nx, ny)] = (x, y)
+                heapq.heappush(heap, (max(hts[ny][nx], v), ny, nx))
+    for c in reversed(pops):
+        if c in down and not wet[c[1]][c[0]]:
+            d = down[c]
+            acc[d[1]][d[0]] += acc[c[1]][c[0]]
+    thr = max(2, int(river * w * h))
+    riv = [[not wet[y][x] and acc[y][x] >= thr for x in range(w)] for y in range(h)]
+    for y in range(h):
+        for x in range(w):
+            if riv[y][x]:
+                hts[y][x] -= carve
+    g = [["~" if wet[y][x] else "w" if riv[y][x] else "." for x in range(w)] for y in range(h)]
+    r = max(4.0, math.sqrt(w * h / max(towns, 1)) * 0.6)
+    cand = [(int(px), int(py)) for px, py in poisson(seed_int(seed, "towns"), w, h, r)]
+    land, best_land = {}, 0
+    for y in range(h):
+        for x in range(w):
+            if g[y][x] != "~" and (x, y) not in land:
+                k, stack = len(land), [(x, y)]
+                land[(x, y)] = (x, y)
+                comp = [(x, y)]
+                while stack:
+                    c = stack.pop()
+                    for dx, dy, _ in N8:
+                        n = (c[0] + dx, c[1] + dy)
+                        if 0 <= n[0] < w and 0 <= n[1] < h and n not in land and g[n[1]][n[0]] != "~":
+                            land[n] = (x, y)
+                            comp.append(n)
+                            stack.append(n)
+                if len(comp) > best_land:
+                    best_land, main_land = len(comp), (x, y)
+    cand = [c for c in cand if g[c[1]][c[0]] == "." and 1 <= c[0] < w - 1 and 1 <= c[1] < h - 1
+            and land[c] == main_land]
+    rng.shuffle(cand)
+    pts = sorted(cand[:towns], key=lambda c: (c[1], c[0]))
+    edges = []
+    if len(pts) >= 3:
+        edges = delaunay([(float(x), float(y)) for x, y in pts])
+    elif len(pts) == 2:
+        edges = [(0, 1)]
+    edges.sort(key=lambda e: (math.dist(pts[e[0]], pts[e[1]]), e))
+    parent = list(range(len(pts)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    road, unlinked = set(), 0
+    fmin = min(reuse, 1.0)
+    for i, j in edges:
+        if find(i) == find(j):
+            continue
+        a, b = pts[i], pts[j]
+
+        def est(c):
+            dx, dy = abs(c[0] - b[0]), abs(c[1] - b[1])
+            return (max(dx, dy) + 0.4142 * min(dx, dy)) * fmin
+
+        best, prev, heap = {a: 0.0}, {}, [(est(a), 0.0, a)]
+        found = False
+        while heap:
+            _, gc, c = heapq.heappop(heap)
+            if c == b:
+                found = True
+                break
+            if gc > best[c]:
+                continue
+            for dx, dy, ln in N8:
+                n = (c[0] + dx, c[1] + dy)
+                if not (0 <= n[0] < w and 0 <= n[1] < h) or g[n[1]][n[0]] == "~":
+                    continue
+                if dx and dy and g[c[1]][n[0]] in "~w" and g[n[1]][c[0]] in "~w":
+                    continue  # no slipping diagonally through a river or coast
+                k = ln * (1 + slope * abs(hts[n[1]][n[0]] - hts[c[1]][c[0]]))
+                if g[n[1]][n[0]] == "w":
+                    k += bridge * ln
+                if n in road:
+                    k *= reuse
+                ng = gc + k
+                if ng < best.get(n, float("inf")):
+                    best[n], prev[n] = ng, c
+                    heapq.heappush(heap, (ng + est(n), ng, n))
+        if not found:
+            unlinked += 1
+            continue
+        parent[find(i)] = find(j)
+        c = b
+        while c != a:
+            road.add(c)
+            c = prev[c]
+        road.add(a)
+    bridges, grades = 0, []
+    for x, y in sorted(road):
+        if g[y][x] == "w":
+            g[y][x] = "H"
+        elif g[y][x] == ".":
+            g[y][x] = "="
+    for x, y in sorted(road):
+        for dx, dy, ln in N8[:4] + N8[4:6]:
+            n = (x + dx, y + dy)
+            if n in road and dx >= 0 and (dy > 0 or dx > 0):
+                grades.append(abs(hts[n[1]][n[0]] - hts[y][x]) / ln)
+    seen = set()
+    for x, y in sorted(road):
+        if g[y][x] == "H" and (x, y) not in seen:
+            bridges += 1
+            stack = [(x, y)]
+            seen.add((x, y))
+            while stack:
+                c = stack.pop()
+                for dx, dy, _ in N8:
+                    n = (c[0] + dx, c[1] + dy)
+                    if n in road and n not in seen and g[n[1]][n[0]] == "H":
+                        seen.add(n)
+                        stack.append(n)
+    for x, y in pts:
+        g[y][x] = "T"
+    straight = []
+    for i, j in edges:
+        (x0, y0), (x1, y1) = pts[i], pts[j]
+        n = max(abs(x1 - x0), abs(y1 - y0))
+        for s in range(n):
+            ax, ay = x0 + (x1 - x0) * s // n, y0 + (y1 - y0) * s // n
+            bx, by = x0 + (x1 - x0) * (s + 1) // n, y0 + (y1 - y0) * (s + 1) // n
+            straight.append(abs(hts[by][bx] - hts[ay][ax]) / math.hypot(bx - ax, by - ay))
+    comps = len({find(i) for i in range(len(pts))})
+    sg = sorted(grades)
+    stats = {"towns": len(pts), "components": comps, "connected": comps <= 1, "unlinked": unlinked,
+             "road_cells": len(road), "bridges": bridges,
+             "river_cells": sum(r.count(True) for r in riv), "sea_share": round(sum(r.count(True) for r in wet) / (w * h), 3),
+             "grade_mean": round(sum(sg) / len(sg), 5) if sg else None,
+             "grade_p95": round(sg[int(len(sg) * 0.95)], 5) if sg else None,
+             "straight_grade_mean": round(sum(straight) / len(straight), 5) if straight else None}
+    return ["".join(row) for row in g], hts, stats
+
+
+def roads_png(path, maps, cols, scale=4, gap=2):
+    """maps: list of (grid, heights) pairs from roads(); land shaded by height."""
+    gh, gw = len(maps[0][0]), len(maps[0][0][0])
+    rows_n = (len(maps) + cols - 1) // cols
+    W, H = cols * (gw * scale + gap) + gap, rows_n * (gh * scale + gap) + gap
+    img = [bytearray(b"\x60\x60\x60" * W) for _ in range(H)]
+    for k, (g, hts) in enumerate(maps):
+        lo = min(min(r) for r in hts)
+        span = (max(max(r) for r in hts) - lo) or 1.0
+        ox, oy = gap + (k % cols) * (gw * scale + gap), gap + (k // cols) * (gh * scale + gap)
+        for y, row in enumerate(g):
+            for x, ch in enumerate(row):
+                col = ROAD_GLYPHS.get(ch) or _land_shade((hts[y][x] - lo) / span)
+                for yy in range(scale):
+                    line = img[oy + y * scale + yy]
+                    line[(ox + x * scale) * 3:(ox + x * scale + scale) * 3] = col * scale
+    write_png(path, W, H, img, rgb=True)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -2077,6 +2280,20 @@ def main(argv=None):
     s.add_argument("--leash", type=int, default=8, help="patrol waypoints within this many steps of the post")
     s.add_argument("--out")
 
+    s = sub.add_parser("roads", help="rivers by flow accumulation, towns joined by slope-aware A* roads with bridges")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=96)
+    s.add_argument("--height", type=int, default=64)
+    s.add_argument("--towns", type=int, default=6)
+    s.add_argument("--sea", type=float, default=0.25, help="share of cells under sea level")
+    s.add_argument("--river", type=float, default=0.012, help="drainage share of the map that makes a river cell")
+    s.add_argument("--slope", type=float, default=40.0, help="cost per unit rise (0 = slope-blind)")
+    s.add_argument("--bridge", type=float, default=6.0, help="extra cost per river cell crossed")
+    s.add_argument("--reuse", type=float, default=0.5, help="cost factor on cells already road")
+    s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one map")
+    s.add_argument("--sheet", help="contact sheet PNG of the seeds (with --range) or the one map")
+    s.add_argument("--out", help="grid text file")
+
     s = sub.add_parser("determinism", help="run a pcg.py command twice and compare")
     s.add_argument("rest", nargs=argparse.REMAINDER)
 
@@ -2228,6 +2445,30 @@ def main(argv=None):
         if a.thermal:
             res["thermal_moved"] = round(th, 4)
         print(json.dumps(res))
+    elif a.cmd == "roads":
+        kw = dict(towns=a.towns, sea=a.sea, river=a.river, slope=a.slope, bridge=a.bridge, reuse=a.reuse)
+        if a.range:
+            runs = [roads(sd, a.width, a.height, **kw) for sd in range(1, a.range + 1)]
+            st = [r[2] for r in runs]
+            gm = sorted(x["grade_mean"] or 0 for x in st)
+            res = {"seeds": a.range, "connected_share": round(sum(x["connected"] for x in st) / len(st), 3),
+                   "towns_min": min(x["towns"] for x in st), "bridges_total": sum(x["bridges"] for x in st),
+                   "road_cells_min": min(x["road_cells"] for x in st), "road_cells_max": max(x["road_cells"] for x in st),
+                   "grade_mean_p50": gm[len(gm) // 2],
+                   "flatter_than_straight_share": round(sum((x["grade_mean"] or 0) < (x["straight_grade_mean"] or 0)
+                                                            for x in st) / len(st), 3),
+                   "diversity": round(diversity([r[0] for r in runs]), 4)}
+            if a.sheet:
+                roads_png(a.sheet, [(r[0], r[1]) for r in runs], min(4, len(runs)))
+                res["sheet"] = a.sheet
+            print(json.dumps(res))
+            return 0
+        g, hts, st = roads(a.seed, a.width, a.height, **kw)
+        emit_grid(g, a.out)
+        if a.sheet:
+            roads_png(a.sheet, [(g, hts)], 1)
+            st["sheet"] = a.sheet
+        print(json.dumps(st), file=sys.stderr if not a.out else sys.stdout)
     elif a.cmd == "voronoi":
         g, sites, st = voronoi(a.seed, a.width, a.height, a.sites, a.relax)
         if a.out:
