@@ -20,4 +20,6 @@ Which `PCG` command to prototype with. Grid generators print `#`/`.` rows (plus 
 
 Non-grid commands: `rooms` (Poisson rooms, Delaunay, MST plus loops; `range rooms` gives depth, cycles, dead ends), `wfc` (tiled WFC), `noise` with perlin, value, worley or simplex, `erode` (add `--thermal N` for talus slopes), `voronoi` (`--relax 2` for Lloyd-even regions), `poisson`, `lsys`, `grammar`, `markov`, `loot` (weighted drops: `--mode bag` for exact proportions, `--mode prd` for bounded droughts).
 
+Placement on any grid: `populate grid.txt` or `populate --gen NAME` puts checkpoints `P` at even Dijkstra depths from S, treasure `$` weighted by depth and dead ends, and enemies `m` weighted by (depth/max)^`--ramp` outside a `--safe` radius, with a gap between items; only `.` is overwritten. `populate --gen NAME --range 20` reports pacing (far-third share, enemy depth p50, min enemy depth).
+
 Checks for lock-and-key grids: `keylock` (BFS over cell and keys held; honours valves), `range` adds `locks`, `solve_steps` and `valves`.

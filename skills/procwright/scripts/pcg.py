@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.16.0"
+VERSION = "0.18.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1748,6 +1748,72 @@ def dijkstra_map(g, sources, costs=None, flee=None):
     return dist
 
 
+def populate(seed, g, enemies=8, treasure=4, spawns=2, ramp=1.5, safe=0.15, gap=2):
+    """Place enemies (m), treasure ($) and spawn/checkpoint points (P) on any level grid,
+    paced by Dijkstra depth from the start S (existing S glyph, else the first floor cell).
+    Only plain floor '.' is overwritten. Checkpoints sit at even depth fractions; enemy weight
+    grows as (depth/max)**ramp and none sit inside the safe radius; treasure prefers dead ends
+    and depth. Items keep a Chebyshev gap. Returns (grid, stats)."""
+    rng = Rng(seed, "populate")
+    g = [list(r) for r in g]
+    h, w = len(g), len(g[0])
+    starts = [(x, y) for y in range(h) for x in range(w) if g[y][x] == "S"]
+    floors = [(x, y) for y in range(h) for x in range(w) if g[y][x] != WALL]
+    if not floors:
+        return ["".join(r) for r in g], {"error": "no floor"}
+    s0 = starts[0] if starts else floors[0]
+    dist = dijkstra_map(["".join(r) for r in g], [s0])
+    dmax = max(dist.values()) or 1
+    free = sorted(c for c in dist if g[c[1]][c[0]] == FLOOR and c != s0)
+    taken = [s0]
+
+    def clear(c):
+        return all(max(abs(c[0] - t[0]), abs(c[1] - t[1])) > gap for t in taken)
+
+    def put(c, ch):
+        g[c[1]][c[0]] = ch
+        taken.append(c)
+
+    placed = {"P": [], "m": [], "$": []}
+    for i in range(1, spawns + 1):
+        want = dmax * i / (spawns + 1)
+        cands = [c for c in free if clear(c)]
+        if cands:
+            c = min(cands, key=lambda c: (abs(dist[c] - want), c))
+            put(c, "P")
+            placed["P"].append(c)
+
+    def deg(c):
+        return sum(1 for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))
+                   if 0 <= n[0] < w and 0 <= n[1] < h and g[n[1]][n[0]] != WALL)
+
+    def draw(n, ch, weight):
+        for _ in range(n):
+            cands = [c for c in free if g[c[1]][c[0]] == FLOOR and clear(c)]
+            ws = [weight(c) for c in cands]
+            tot = sum(ws)
+            if tot <= 0:
+                break
+            r = rng.below(1 << 30) / float(1 << 30) * tot
+            for c, wt in zip(cands, ws):
+                r -= wt
+                if r < 0 and wt > 0:
+                    break
+            put(c, ch)
+            placed[ch].append(c)
+
+    draw(treasure, "$", lambda c: (dist[c] / dmax) * (4 if deg(c) == 1 else 1))
+    draw(enemies, "m", lambda c: 0 if dist[c] < safe * dmax else (dist[c] / dmax) ** ramp)
+    md = sorted(dist[c] / dmax for c in placed["m"])
+    thirds = [sum(1 for v in md if min(2, int(v * 3)) == k) for k in range(3)]
+    stats = {"start": s0, "max_depth": dmax, "spawns": len(placed["P"]), "enemies": len(md),
+             "treasure": len(placed["$"]), "enemy_thirds": thirds,
+             "enemy_depth_p50": round(md[len(md) // 2], 3) if md else None,
+             "min_enemy_depth": round(md[0], 3) if md else None,
+             "treasure_dead_ends": sum(1 for c in placed["$"] if deg(c) == 1)}
+    return ["".join(r) for r in g], stats
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -1891,6 +1957,20 @@ def main(argv=None):
     s.add_argument("--costs", default="{}", help='JSON glyph costs, e.g. {"~":5,"^":null}')
     s.add_argument("--flee", type=float, help="safety map coefficient, e.g. 1.2")
     s.add_argument("--out", help="text grid of distances (base-36 digits, capped at z; # wall, ? unreachable)")
+
+    s = sub.add_parser("populate", help="place enemies, treasure and checkpoints by Dijkstra depth from S")
+    s.add_argument("grid", nargs="?", help="grid file (or use --gen)")
+    s.add_argument("--gen", choices=list(GENERATORS), help="generate the level instead of reading a file")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=60)
+    s.add_argument("--height", type=int, default=30)
+    s.add_argument("--enemies", type=int, default=8)
+    s.add_argument("--treasure", type=int, default=4)
+    s.add_argument("--spawns", type=int, default=2, help="checkpoints P at even depth fractions")
+    s.add_argument("--ramp", type=float, default=1.5, help="enemy weight exponent on depth (0 = flat)")
+    s.add_argument("--safe", type=float, default=0.15, help="no enemies within this depth fraction of S")
+    s.add_argument("--range", type=int, metavar="N", help="with --gen: stats over seeds 1..N instead of one grid")
+    s.add_argument("--out")
 
     s = sub.add_parser("determinism", help="run a pcg.py command twice and compare")
     s.add_argument("rest", nargs=argparse.REMAINDER)
@@ -2073,6 +2153,33 @@ def main(argv=None):
                              for x, ch in enumerate(r)) for y, r in enumerate(g)]
             emit_grid(lines, a.out)
         return 0 if d else 1
+    elif a.cmd == "populate":
+        if not a.grid and not a.gen:
+            p.error("populate: give a grid file or --gen")
+        kw = dict(enemies=a.enemies, treasure=a.treasure, spawns=a.spawns, ramp=a.ramp, safe=a.safe)
+        if a.range:
+            if not a.gen:
+                p.error("populate: --range needs --gen")
+            rows = [populate(sd, GENERATORS[a.gen](sd, a.width, a.height), **kw)[1] for sd in range(1, a.range + 1)]
+            far = sorted(r["enemy_thirds"][2] / max(1, r["enemies"]) for r in rows)
+            dep = sorted(r["enemy_depth_p50"] or 0 for r in rows)
+            print(json.dumps({"seeds": a.range, "enemies_placed_min": min(r["enemies"] for r in rows),
+                              "treasure_placed_min": min(r["treasure"] for r in rows),
+                              "far_third_share_p50": round(far[len(far) // 2], 3),
+                              "enemy_depth_p50": round(dep[len(dep) // 2], 3),
+                              "min_enemy_depth": min(r["min_enemy_depth"] or 0 for r in rows),
+                              "treasure_dead_end_share": round(sum(r["treasure_dead_ends"] for r in rows) /
+                                                               max(1, sum(r["treasure"] for r in rows)), 3)}))
+            return 0
+        g = GENERATORS[a.gen](a.seed, a.width, a.height) if a.gen else read_grid(a.grid, p)
+        out, st = populate(a.seed, g, **kw)
+        print(json.dumps(st))
+        if a.out:
+            emit_grid(out, a.out)
+        else:
+            for line in out:
+                sys.stderr.write(line + chr(10))
+        return 0 if "error" not in st else 1
     elif a.cmd == "determinism":
         rest = [r for r in a.rest if r != "--"]
         hashes = []
