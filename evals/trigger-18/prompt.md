@@ -1,0 +1,1 @@
+My cave generator outputs a # and . text grid. I need each wall cell mapped to one of the 47 blob autotiles from its 8 neighbours, and a list of which tiles my maps actually use across a bunch of seeds so my artist knows what to draw.
