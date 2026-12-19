@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.42.0"
+VERSION = "0.43.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2962,6 +2962,157 @@ def autotile_png(path, tiles, scale=3):
     write_png(path, w * k, h * k, img, rgb=True)
 
 
+# Wang-16 sets (cr31 "Wang tiles"): the edge set keys a solid cell on its four
+# edge neighbours (N=1 E=2 S=4 W=8); the corner set (marching squares, dual grid)
+# puts one tile on every grid vertex keyed by the four cells that meet there
+# (NW=1 NE=2 SE=4 SW=8). The terrain form gives each corner a class id, so one
+# vertex tile can mix up to four terrains; layer k's 16-index is the mask of
+# corners whose class >= k (the stacked-transition way to draw it).
+WANG_EDGE = ((0, -1, 1), (1, 0, 2), (0, 1, 4), (-1, 0, 8))
+
+
+def wang_edge(g, solid=WALL, edge=True):
+    """Wang-16 edge tile per solid cell (-1 elsewhere). Returns (tiles, stats)."""
+    h, w = len(g), max((len(r) for r in g), default=0)
+
+    def on(x, y):
+        if 0 <= y < h and 0 <= x < w:
+            return x < len(g[y]) and g[y][x] in solid
+        return edge
+    tiles = [[sum(b for dx, dy, b in WANG_EDGE if on(x + dx, y + dy)) if on(x, y) else -1
+              for x in range(w)] for y in range(h)]
+    return tiles, wang_edge_stats(tiles, edge)
+
+
+def wang_edge_stats(tiles, edge=True):
+    """Every edge bit must equal the neighbour's solidity, and each pair of solid
+    neighbours must agree on their shared edge (A's E bit and B's W bit both set)."""
+    h, w = len(tiles), len(tiles[0]) if tiles else 0
+    hist, bad = {}, 0
+
+    def on(x, y):
+        return tiles[y][x] >= 0 if 0 <= y < h and 0 <= x < w else edge
+    for y in range(h):
+        for x in range(w):
+            i = tiles[y][x]
+            if i < 0:
+                continue
+            hist[i] = hist.get(i, 0) + 1
+            for dx, dy, b in WANG_EDGE:
+                if bool(i & b) != on(x + dx, y + dy):
+                    bad += 1
+            for dx, dy, b, ob in ((1, 0, 2, 8), (0, 1, 4, 1)):
+                if 0 <= x + dx < w and 0 <= y + dy < h and tiles[y + dy][x + dx] >= 0:
+                    if bool(i & b) != bool(tiles[y + dy][x + dx] & ob):
+                        bad += 1
+    return {"set": "edge16", "cells": w * h, "solid": sum(hist.values()), "distinct": len(hist), "of": 16,
+            "missing": [i for i in range(16) if i not in hist],
+            "hist": {str(k): hist[k] for k in sorted(hist)}, "rule_breaks": bad}
+
+
+def wang_corner(g, terrains=None, solid=WALL, edge=None):
+    """Corner (dual-grid) tiles: an (h+1) x (w+1) grid of 4-tuples (NW, NE, SE, SW) of
+    terrain class ids. `terrains` lists glyph groups low to high ("~", ".", "#"); a cell
+    whose glyph is in no group is class 0. Without terrains: class 1 = `solid`, 0 = rest.
+    Off-grid cells take class `edge` (default: the nearest on-grid cell, clamped)."""
+    h, w = len(g), max((len(r) for r in g), default=0)
+    groups = list(terrains) if terrains else ["", solid]
+    cls = {}
+    for k, grp in enumerate(groups):
+        for ch in grp:
+            cls[ch] = k
+
+    def c(x, y):
+        if not (0 <= y < h and 0 <= x < w):
+            if edge is not None:
+                return edge
+            x, y = min(max(x, 0), w - 1), min(max(y, 0), h - 1)
+        return cls.get(g[y][x], 0) if x < len(g[y]) else 0
+    cells = [[c(x, y) for x in range(-1, w + 1)] for y in range(-1, h + 1)]
+    tiles = [[(cells[vy][vx], cells[vy][vx + 1], cells[vy + 1][vx + 1], cells[vy + 1][vx])
+              for vx in range(w + 1)] for vy in range(h + 1)]
+    return tiles, wang_corner_stats(tiles, len(groups), cells)
+
+
+def corner_layer(t, k):
+    """Layer k's 16-index of a corner tile: NW=1 NE=2 SE=4 SW=8 where class >= k."""
+    return sum(b for v, b in zip(t, (1, 2, 4, 8)) if v >= k)
+
+
+def wang_corner_stats(tiles, n=2, cells=None):
+    """Neighbouring vertex tiles must share corners: right neighbour's NW/SW equal this
+    NE/SE, lower neighbour's NW/NE equal this SW/SE. With `cells` (the padded class grid)
+    each corner is also checked against the cell it covers."""
+    h, w = len(tiles), len(tiles[0]) if tiles else 0
+    hist, pairs, bad = {}, {}, 0
+    for y in range(h):
+        for x in range(w):
+            t = tiles[y][x]
+            hist[t] = hist.get(t, 0) + 1
+            kinds = sorted(set(t))
+            if len(kinds) > 1:
+                key = "-".join(map(str, kinds))
+                pairs[key] = pairs.get(key, 0) + 1
+            if x + 1 < w:
+                r = tiles[y][x + 1]
+                bad += (r[0] != t[1]) + (r[3] != t[2])
+            if y + 1 < h:
+                d = tiles[y + 1][x]
+                bad += (d[0] != t[3]) + (d[1] != t[2])
+            if cells is not None:
+                bad += (t != (cells[y][x], cells[y][x + 1], cells[y + 1][x + 1], cells[y + 1][x]))
+    full = n ** 4
+    layers = {str(k): len({corner_layer(t, k) for t in hist}) for k in range(1, n)}
+    return {"set": "corner", "terrains": n, "vertices": w * h, "distinct": len(hist), "of": full,
+            "transitions": {k: pairs[k] for k in sorted(pairs)}, "layer_distinct": layers,
+            "rule_breaks": bad}
+
+
+def wang_text(tiles, corner=False):
+    if corner:
+        return [" ".join("".join(map(str, t)) for t in r) for r in tiles]
+    return [" ".join("%2d" % i if i >= 0 else " ." for i in r) for r in tiles]
+
+
+TERRAIN_RGB = (b"\x2a\x5c\xa8", b"\x6c\xa8\x4a", b"\x8a\x7a\x5a", b"\xe8\xe8\xf0", b"\x20\x22\x2a", b"\xc8\xb0\x60")
+
+
+def wang_png(path, tiles, corner=False, scale=4):
+    """Edge set: each cell as 3x3 subcells, centre plus an arm per set edge bit.
+    Corner set: each vertex tile as 2x2 quadrants coloured by corner class, laid on the
+    dual grid, so a seam anywhere would show as a colour step mid-cell."""
+    h, w = len(tiles), len(tiles[0])
+    if corner:
+        k = 2 * scale
+        img = [bytearray(w * k * 3) for _ in range(h * k)]
+        for y in range(h):
+            for x in range(w):
+                for q, (sx, sy) in enumerate(((0, 0), (1, 0), (1, 1), (0, 1))):
+                    col = TERRAIN_RGB[tiles[y][x][q] % len(TERRAIN_RGB)]
+                    for yy in range(scale):
+                        line = img[y * k + sy * scale + yy]
+                        p = (x * k + sx * scale) * 3
+                        line[p:p + 3 * scale] = col * scale
+        write_png(path, w * k, h * k, img, rgb=True)
+        return
+    k = 3 * scale
+    img = [bytearray(b"\xe8\xe0\xcc" * (w * k)) for _ in range(h * k)]
+    sub = {(1, 1): None, (1, 0): 1, (2, 1): 2, (1, 2): 4, (0, 1): 8}
+    for y in range(h):
+        for x in range(w):
+            i = tiles[y][x]
+            if i < 0:
+                continue
+            for (sx, sy), b in sub.items():
+                if b is not None and not i & b:
+                    continue
+                for yy in range(scale):
+                    line = img[y * k + sy * scale + yy]
+                    p = (x * k + sx * scale) * 3
+                    line[p:p + 3 * scale] = b"\x20\x22\x2a" * scale
+    write_png(path, w * k, h * k, img, rgb=True)
+
+
 # ---------------------------------------------------------------- life
 # Life-like and Generations cellular automata from a rule string. "B3/S23" (Life),
 # "S23/B3", "23/3" (S/B), Generations "B2/S/C3" or "/2/3" (S/B/C, Brian's Brain).
@@ -5821,6 +5972,9 @@ def main(argv=None):
     s.add_argument("--out", help="write the tile-index grid as text")
     s.add_argument("--png", help="render the tiles 9x per cell")
     s.add_argument("--range", type=int, default=0, help="with --gen: union tile coverage over seeds 1..N")
+    s.add_argument("--set", choices=["47", "16", "corner"], default="47",
+                   help="47 blob, 16 Wang edge set, corner Wang/marching-squares on the dual grid")
+    s.add_argument("--terrain", help="corner set with several terrains: glyph groups low to high, comma-separated, e.g. '~,.,^#'")
 
     s = sub.add_parser("connect", help="connectivity / path check on a grid file")
     s.add_argument("grid")
@@ -6330,6 +6484,36 @@ def main(argv=None):
         if a.range and not a.gen:
             p.error("autotile --range needs --gen")
         edge = a.edge == "solid"
+        if a.terrain and a.set != "corner":
+            a.set = "corner"
+        if a.set != "47":
+            corner = a.set == "corner"
+            terr = a.terrain.split(",") if a.terrain else None
+
+            def run(g):
+                if corner:
+                    return wang_corner(g, terr, a.solid, None if a.edge == "solid" else 0)
+                return wang_edge(g, a.solid, edge)
+            if a.range:
+                used, bad, per = set(), 0, []
+                for sd in range(1, a.range + 1):
+                    t, st = run(GENERATORS[a.gen](sd, a.width, a.height))
+                    used |= {x for r in t for x in r if x != -1}
+                    bad += st["rule_breaks"]
+                    per.append(st["distinct"])
+                per.sort()
+                print(json.dumps({"gen": a.gen, "set": a.set, "seeds": a.range, "distinct_union": len(used),
+                                  "of": st["of"], "distinct_p50": per[len(per) // 2], "distinct_min": per[0],
+                                  "rule_breaks": bad}))
+                return 0 if bad == 0 else 1
+            g = GENERATORS[a.gen](a.seed, a.width, a.height) if a.gen else read_grid(a.grid, p)
+            tiles, st = run(g)
+            if a.out:
+                emit_grid(wang_text(tiles, corner), a.out)
+            if a.png and tiles:
+                wang_png(a.png, tiles, corner)
+            print(json.dumps(st))
+            return 0 if st["rule_breaks"] == 0 else 1
         if a.range:
             used, bad, per = set(), 0, []
             for sd in range(1, a.range + 1):

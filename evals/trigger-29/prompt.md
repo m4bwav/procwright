@@ -1,0 +1,1 @@
+My tile map has water, grass and mountain cells and the borders between them look blocky. I want transition tiles so water blends into grass and grass into rock, and some way to prove every tile lines up with its neighbours.
