@@ -230,6 +230,45 @@ class TestGrids(unittest.TestCase):
         small = pcg.mission(2, 22, 15)  # graph shrinks to fit: still solvable
         self.assertTrue(pcg.keylock(small)["solvable"])
 
+    def test_mission_valves_and_secrets(self):
+        self.assertEqual(pcg.mission(3, 61, 33, valves=0, secrets=0), pcg.mission(3, 61, 33))
+        mg = pcg.mission_graph(7, 5, 2, 2, valves=1)
+        self.assertEqual(mg["rules"], ["lock", "lock", "loop", "loop", "valve"])
+        self.assertEqual(pcg.mission_graph(7, 5, 2, 2)["edges"], mg["edges"])  # own stream
+        nv = ns = shorter = 0
+        for s in range(1, 21):
+            g, gr = pcg.mission_plan(s, 61, 33, valves=2, secrets=2)
+            self.assertEqual((g, gr), pcg.mission_plan(s, 61, 33, valves=2, secrets=2))
+            r = pcg.keylock(g)
+            self.assertTrue(r["solvable"], s)
+            self.assertTrue(pcg.keylock(g, secrets=False)["solvable"], s)  # secrets optional
+            self.assertLessEqual(r["steps"], pcg.keylock(g, secrets=False)["steps"], s)
+            shorter += r["steps"] < pcg.keylock(g, secrets=False)["steps"]
+            for k in "ab":  # secrets never bypass a lock
+                self.assertFalse(pcg.keylock([row.replace(k, pcg.FLOOR) for row in g])["solvable"], (s, k))
+            for a, b, kind in gr["edges"]:
+                (ax, ay), (bx, by) = gr["pos"][str(a)], gr["pos"][str(b)]
+                if kind == ">":
+                    nv += 1
+                    self.assertEqual(ay, by)
+                    self.assertIn("<" if ax > bx else ">", "".join(g))
+                ns += kind == "%"
+            self.assertEqual(sum(r.count("%") for r in g), sum(k == "%" for _, _, k in gr["edges"]))
+            self.assertEqual(gr["rules"].count("valve"), sum(k == ">" for _, _, k in gr["edges"]))
+        self.assertGreaterEqual(nv, 20)
+        self.assertGreaterEqual(ns, 10)  # needs 4-adjacent rooms 3+ steps apart
+        self.assertGreaterEqual(shorter, 5)
+        out = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "mission", "--seed", "4",
+                              "--width", "61", "--height", "33", "--valves", "1", "--secrets", "1", "--json"],
+                             capture_output=True, text=True, check=True).stdout
+        d = json.loads(out)
+        self.assertTrue(d["keylock"]["solvable"])
+        self.assertIn("valve", d["graph"]["rules"])
+
+    def test_version_matches_plugin(self):
+        with open(os.path.join(SK, "..", "..", "plugin.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["version"], pcg.VERSION)
+
     def test_keylock_valve_one_way(self):
         self.assertTrue(pcg.keylock(["#####", "#S>E#", "#####"])["solvable"])
         self.assertFalse(pcg.keylock(["#####", "#S<E#", "#####"])["solvable"])

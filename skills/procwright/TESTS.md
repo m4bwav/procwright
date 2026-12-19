@@ -4,6 +4,10 @@ Test runs for [SKILL.md](SKILL.md). Cases live in `evals/evals.json`. A test pas
 
 ## Runs
 
+### T-20261219-3 · 2026-12-19 · claude plugin eval --ablation none · Windows 11 · trigger-9 3/3
+- trigger-9 (seeded heightmap rivers flowing downhill, slope-avoiding village roads with bridges, connected over many seeds): 3/3 fired (runs hit the 3-turn cap after the Skill call, as designed).
+- evals/trigger-8 had never been made as a case folder (only in evals.json); added with trigger-9. The CLI reads evals/<case>/, not skills/procwright/evals/evals.json.
+
 ### T-20261219-2 · 2026-12-19 · claude plugin eval --ablation none · Windows 11 · trigger-7 3/3
 - trigger-7 (tree dungeons, want a loop, locked door with key on the loop, one-way drop back, prove beatable): 3/3 fired; baseline without the skill 0/3.
 - Default ablation runs only the [without] baseline lines last; pass `--ablation none` or read the full output, not `tail`.

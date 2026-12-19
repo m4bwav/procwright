@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.21.0] · 2026-12-19
+- C-20261219-mission-rules · `mission` gains mission rules `--valves N` (rule `valve`: a loop's side path gets a one-way `>`/`<` on a horizontal corridor, from the deeper room back toward S, a Dormans valve) and `--secrets N` (hidden shortcuts `%` between rooms on 4-adjacent cells that share a lock region and sit 3+ graph steps apart, so they never bypass a door), plus `--length/--locks/--loops` and `--json` (graph nodes, edges `[a, b, kind]`, rules, cell positions, grid, keylock). New `pcg.mission_plan` returns (grid, graph); `keylock(g, secrets=False)` treats `%` as wall; `grid_metrics` reports `secrets` and `solve_steps_no_secrets`. Own RNG streams, so default mission output is unchanged (golden kept). 20 seeds 61x33 valves 2 secrets 2: 39 valves, 12 secrets, all solvable with and without secrets, every key still a true gate, 9 seeds where a secret shortens the solve (by 2-14 steps). pcg.py VERSION fixed (said 0.19.0 in 0.20.0). Trigger eval trigger-9 (rivers and roads) 3/3; evals/trigger-8 and trigger-9 case folders added (trigger-8 was only in evals.json). because: owner steering (HANDOFF Next item 3: valves and hidden shortcuts as mission rules, mission graph JSON dump; roads trigger eval).
+
 ## [0.20.0] · 2026-12-19
 - C-20261219-roads · added `pcg.roads` and the `roads` command: priority-flood drainage rivers carved into an fBm heightmap, towns by Poisson disc on the largest landmass, Delaunay MST roads by slope-cost A* with bridges over rivers and road reuse; `--range N` stats and `--sheet` PNG. Existing outputs unchanged (golden kept). Tests: determinism, glyph set, 12-seed range (connected, flatter than straight lines, some bridges), slope and bridge knobs, CLI. because: owner steering (river/road carving; planet.py already does rivers on a sphere, so roads plus stdlib grid rivers).
 
