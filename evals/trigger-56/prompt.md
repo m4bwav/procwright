@@ -1,0 +1,1 @@
+I need a bunch of retro 8-bit sound effects for my platformer (coin pickup, jump, laser, explosion) generated from code with a seed, so each enemy can get its own variant and the same seed always gives the same WAV. How do I generate them?
