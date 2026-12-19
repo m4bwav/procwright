@@ -136,6 +136,17 @@ class TestGrids(unittest.TestCase):
         self.assertNotEqual(h(pcg.rogue(3, 60, 24)), h(pcg.rogue(4, 60, 24)))
         self.assertEqual(pcg.rogue(1, 8, 8), ["#" * 8] * 8)
 
+    def test_prim_perfect_maze(self):
+        for s in range(1, 8):
+            g = pcg.prim(s, 41, 21)
+            m = pcg.grid_metrics(g)
+            self.assertEqual(m["regions"], 1, s)
+            floor = sum(r.count(pcg.FLOOR) for r in g)
+            self.assertEqual(floor, 2 * 20 * 10 - 1, s)  # spanning tree: cells + (cells - 1) links
+        self.assertEqual(h(pcg.prim(3, 41, 21)), h(pcg.prim(3, 41, 21)))
+        self.assertNotEqual(h(pcg.prim(3, 41, 21)), h(pcg.maze(3, 41, 21)))
+        self.assertEqual(pcg.prim(1, 2, 2), ["##"] * 2)
+
     def test_spacecol_one_tree(self):
         for s in range(1, 6):
             g = pcg.spacecol(s, 40, 20)

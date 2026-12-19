@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.11.0] · 2026-12-18
+- C-20261218-14 · added `prim` generator to pcg.py: perfect maze by randomized Prim (open a random frontier wall each step). Same spanning-tree guarantee as `maze`, bushier texture: many short dead ends, shorter start-exit paths (range prim: span_path p50 94 on 41x21-class maps). Registered in GENERATORS so `range prim` and `sheet prim` work. Test proves one region and exact spanning-tree floor count over 7 seeds, determinism, difference from `maze`, all-wall output for a too-small map. No existing seeded output moved. 37 unit tests. because: HANDOFF Next was blocked or taken by sibling sessions; maze texture choice (backtracker vs Prim) is a standard design lever the hub lacked.
+
 ## [0.10.0] · 2026-12-18
 - C-20261218-13 · added `rogue` generator to pcg.py: classic Rogue (1980) layout, a 3x3 grid of cells with one random room each, joined by a random spanning tree (Prim over cells) plus one extra loop link, L-shaped corridors between room centres. Registered in GENERATORS so `range rogue` and `sheet rogue` work. Test proves one region over 7 seeds, floor share >= 0.1, seeded determinism, all-wall output for a too-small map. No existing seeded output moved. 36 unit tests. because: HANDOFF Next was blocked; the grid-of-rooms layout is the oldest roguelike dungeon technique and was missing from the hub.
 
