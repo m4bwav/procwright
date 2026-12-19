@@ -4,6 +4,7 @@ Load only the file the job needs. Sources: [../RESEARCH.md](../RESEARCH.md) and 
 
 | File | Load when |
 |---|---|
+| [generators.md](generators.md) | picking a pcg.py command and its options, what each generator makes |
 | [determinism.md](determinism.md) | any seed, replay, chunk, save-game or cross-platform question; reviewing code that turns a seed into output |
 | [noise-and-terrain.md](noise-and-terrain.md) | heightmaps, textures, biomes, erosion |
 | [planetary-terrain.md](planetary-terrain.md) | whole planets, alien worlds, physical rules (1/g relief, crater laws, plates vs lid), planet.py |
