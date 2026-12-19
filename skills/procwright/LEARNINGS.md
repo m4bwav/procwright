@@ -43,3 +43,8 @@ Procedural lessons for [SKILL.md](SKILL.md), carried in from the owner's generat
 - Trigger: galaxy 0.29.0, `galaxy --range 20` reported 587 rule breaks.
 - Rule: when a stats pass re-checks a rule from the emitted output, round first and decide (kind, flag) on the rounded value; rounding after the decision makes the re-check disagree at small magnitudes.
 - Evidence: orbits rounded to 3 decimals for M dwarfs; switched to 4 significant figures decided on the printed value, rule_breaks 0 over 20 seeds.
+
+### L-008 · 2026-12-19 · `release-only-after-merge-confirmed`
+- Trigger: 0.43.0 hand-over; `gh pr merge` run seconds after a force-push answered "Pull Request is not mergeable" (mergeable UNKNOWN), and the chained `gh release create` still tagged the old main SHA.
+- Rule: merge, then read `git rev-parse origin/main` after a fetch and check its subject is "Merge pull request #N" before `gh release create --target`; never chain the release in the same command as the merge. If the merge says not mergeable right after a push, wait until `gh pr view N --json mergeable` is MERGEABLE.
+- Evidence: release v0.43.0 first pointed at 59061b3 (0.42.0 merge); deleted with `gh release delete v0.43.0 --cleanup-tag`, re-created at 27bd4005 after the merge went through.
