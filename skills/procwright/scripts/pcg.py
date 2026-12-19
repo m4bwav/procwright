@@ -18,6 +18,7 @@ Commands (run `pcg.py <cmd> -h`):
   markov    names from a word list (order-n Markov) with a novelty filter
   rhythm    Euclidean (Bjorklund) drum rhythms + scale-constrained Markov melody -> note list
   quest     Doran-Parberry quest grammar: NPC motivation -> strategy -> action tree, with completability checks
+  galaxy    spiral-arm star placement + per-star planetary systems (orbit ratios, frost line, habitable zone)
   loot      weighted loot rolls: independent, shuffle bag or pseudo-random distribution
   connect   connectivity and start-exit path check on a grid file
   range     expressive range: metrics over many seeds -> CSV + histograms
@@ -40,7 +41,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.28.0"
+VERSION = "0.29.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1847,6 +1848,139 @@ def quest_text(q):
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- galaxy / star systems
+# Spiral arms as logarithmic spirals r = r0 * exp(theta * tan(pitch)), stars
+# scattered about each arm with a Gaussian angular spread plus a central bulge.
+# Each star's planetary system is seeded by (seed, "system", id) alone, so a
+# system generated on its own equals the same system inside its galaxy.
+# Orbits: first at 0.1-0.3 AU * sqrt(L), each next one a ratio 1.4-2.0 out
+# (Titius-Bode-like geometric spacing, as in Accrete/StarGen rules of thumb);
+# frost line 2.7 AU * sqrt(L) (Hayashi snow line scaled by luminosity);
+# habitable zone 0.95-1.37 AU * sqrt(L) (Kasting et al. 1993 conservative).
+STAR_CLASSES = [  # class, weight (per mille, main-sequence census), mass range (solar)
+    ("M", 760, 0.08, 0.45), ("K", 121, 0.45, 0.8), ("G", 76, 0.8, 1.04),
+    ("F", 30, 1.04, 1.4), ("A", 6, 1.4, 2.1), ("B", 1, 2.1, 16.0)]
+GALAXY_PITCH = 0.22  # tan(pitch) ~ 12.4 deg, a Milky-Way-like arm pitch
+
+
+def _gauss(r):
+    u = max(r.unit(), 1e-12)
+    return math.sqrt(-2.0 * math.log(u)) * math.cos(2 * math.pi * r.unit())
+
+
+def _arm_theta(r_ly, r0):
+    return math.log(r_ly / r0) / GALAXY_PITCH
+
+
+def star_system(seed, star_id, mass):
+    """Planets of one star: orbits in AU, type by frost line, habitable flag."""
+    r = Rng(seed, "system", star_id)
+    lum = mass ** 4 if mass < 2.0 else 1.4 * mass ** 3.5
+    sq = math.sqrt(lum)
+    sig = lambda v: float("%.4g" % v)  # decide on the printed value so stats re-check exactly
+    frost, hz = sig(2.7 * sq), (sig(0.95 * sq), sig(1.37 * sq))
+    a = (0.1 + 0.2 * r.unit()) * sq
+    outer = 40.0 * mass
+    planets = []
+    while a < outer and len(planets) < 12:
+        ap = sig(a)
+        if r.below(100) < 85:  # some slots stay empty
+            if ap < frost:
+                kind = "hot rocky" if ap < hz[0] * 0.5 else "rocky"
+            elif ap < frost * 3.0:
+                kind = "gas giant" if r.below(100) < 70 else "ice giant"
+            else:
+                kind = "ice giant" if r.below(100) < 60 else "dwarf"
+            planets.append({"a": ap, "kind": kind,
+                            "habitable": kind == "rocky" and hz[0] <= ap <= hz[1]})
+        a *= 1.4 + 0.6 * r.unit()
+    return {"id": star_id, "mass": round(mass, 3), "luminosity": sig(lum),
+            "frost_line": frost, "hz": list(hz), "planets": planets}
+
+
+def galaxy(seed, stars=300, arms=2, radius=50000.0, bulge=0.15, systems=True):
+    """Stars on logarithmic spiral arms plus a bulge; each with a planetary system."""
+    if not 1 <= arms <= 6:
+        raise ValueError("arms must be 1-6")
+    if not 1 <= stars <= 100000:
+        raise ValueError("stars must be 1-100000")
+    r = Rng(seed, "galaxy")
+    r0 = radius * 0.05
+    out = []
+    for i in range(stars):
+        if r.unit() < bulge:
+            rr = abs(_gauss(r)) * r0 * 1.5
+            th = 2 * math.pi * r.unit()
+            arm = -1
+        else:
+            arm = r.below(arms)
+            rr = r0 + (radius - r0) * math.sqrt(r.unit())
+            th = 2 * math.pi * arm / arms + _arm_theta(rr, r0) + _gauss(r) * 0.18
+        ci = r.weighted([c[1] for c in STAR_CLASSES])
+        cls, _, lo, hi = STAR_CLASSES[ci]
+        mass = lo + (hi - lo) * r.unit()
+        s = {"id": i, "x": round(rr * math.cos(th), 1), "y": round(rr * math.sin(th), 1),
+             "arm": arm, "class": cls, "mass": round(mass, 3)}
+        if systems:
+            s["system"] = star_system(seed, i, s["mass"])
+        out.append(s)
+    return {"seed": str(seed), "arms": arms, "radius": radius, "stars": out}
+
+
+def galaxy_stats(g):
+    """Rule checks: arm adherence, orbit spacing, frost-line ordering, habitable zone."""
+    arms, r0 = g["arms"], g["radius"] * 0.05
+    sector = 2 * math.pi / arms
+    on_arm = disc = 0
+    bad_ratio = bad_order = bad_kind = bad_hab = planets = habitable = 0
+    for s in g["stars"]:
+        rr = math.hypot(s["x"], s["y"])
+        if s["arm"] >= 0 and rr > r0:
+            disc += 1
+            res = (math.atan2(s["y"], s["x"]) - _arm_theta(rr, r0)) % sector
+            if min(res, sector - res) < sector / 8:  # a uniform disc scores 0.25
+                on_arm += 1
+        sy = s.get("system")
+        if not sy:
+            continue
+        prev = None
+        for p in sy["planets"]:
+            planets += 1
+            habitable += p["habitable"]
+            if prev is not None:
+                ratio = p["a"] / prev
+                if ratio < 1.39 or ratio > 2.01 ** 6:  # empty slots may skip steps
+                    bad_ratio += 1
+                if p["a"] <= prev:
+                    bad_order += 1
+            prev = p["a"]
+            rocky = p["kind"] in ("rocky", "hot rocky")
+            if rocky != (p["a"] < sy["frost_line"]):
+                bad_kind += 1
+            if p["habitable"] != (p["kind"] == "rocky" and sy["hz"][0] <= p["a"] <= sy["hz"][1]):
+                bad_hab += 1
+    cls = collections.Counter(s["class"] for s in g["stars"])
+    return {"stars": len(g["stars"]), "arm_fraction": round(on_arm / disc, 3) if disc else 0.0,
+            "planets": planets, "habitable": habitable, "bad_ratio": bad_ratio, "bad_order": bad_order,
+            "bad_kind": bad_kind, "bad_habitable": bad_hab, "classes": dict(sorted(cls.items()))}
+
+
+def galaxy_png(path, g, size=512):
+    """Top-down star map: brightness by class, bulge and arms visible."""
+    tint = {"M": (255, 140, 100), "K": (255, 190, 130), "G": (255, 240, 200),
+            "F": (240, 240, 255), "A": (200, 215, 255), "B": (160, 180, 255)}
+    px = [[0, 0, 0] * size for _ in range(size)]
+    half, rad = size / 2.0, g["radius"] * 1.05
+    for s in g["stars"]:
+        x = int(half + s["x"] / rad * half)
+        y = int(half + s["y"] / rad * half)
+        if 0 <= x < size and 0 <= y < size:
+            c = tint[s["class"]]
+            for k in range(3):
+                px[y][3 * x + k] = c[k]
+    write_png(path, size, size, px, rgb=True)
+
+
 # ---------------------------------------------------------------- grammar / markov
 def expand(grammar, symbol, rng, depth=0):
     if depth > 40:
@@ -2852,6 +2986,15 @@ def main(argv=None):
     s.add_argument("--json", action="store_true", help="print the tree and stats as JSON")
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one quest")
 
+    s = sub.add_parser("galaxy", help="spiral-arm galaxy, each star with planets: Titius-Bode-like orbits, frost line, habitable zone")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--stars", type=int, default=300)
+    s.add_argument("--arms", type=int, default=2)
+    s.add_argument("--system", type=int, metavar="ID", help="print one star's system only (same as inside the galaxy)")
+    s.add_argument("--out", help="write a top-down star map PNG")
+    s.add_argument("--json", action="store_true", help="print the whole galaxy as JSON")
+    s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one galaxy")
+
     s = sub.add_parser("affix", help="items with rarity tiers and affixes: exclusion groups, weighted rolls, value budget")
     s.add_argument("file", help="JSON {rarities: {name: {weight, affixes: [lo, hi], budget}}, bases: {name: {weight, value}}, affixes: [{name, kind, group, weight, cost, min, max, stat, min_rarity}]}")
     s.add_argument("--seed", default="0")
@@ -3075,6 +3218,31 @@ def main(argv=None):
                     print(quest_text(q))
         except ValueError as e:
             p.error("quest: %s" % e)
+    elif a.cmd == "galaxy":
+        try:
+            if a.range:
+                rows = [galaxy_stats(galaxy(sd, a.stars, a.arms)) for sd in range(1, a.range + 1)]
+                med = lambda k: sorted(x[k] for x in rows)[len(rows) // 2]
+                print(json.dumps({"seeds": a.range, "arm_fraction_p50": med("arm_fraction"),
+                                  "arm_fraction_min": min(x["arm_fraction"] for x in rows),
+                                  "planets_p50": med("planets"), "habitable_p50": med("habitable"),
+                                  "rule_breaks": sum(x["bad_ratio"] + x["bad_order"] + x["bad_kind"] + x["bad_habitable"] for x in rows)}))
+            elif a.system is not None:
+                g = galaxy(a.seed, a.stars, a.arms, systems=False)
+                if not 0 <= a.system < len(g["stars"]):
+                    raise ValueError("--system must be 0-%d" % (len(g["stars"]) - 1))
+                st = g["stars"][a.system]
+                print(json.dumps(dict(st, system=star_system(a.seed, a.system, st["mass"]))))
+            else:
+                g = galaxy(a.seed, a.stars, a.arms)
+                if a.out:
+                    galaxy_png(a.out, g)
+                if a.json:
+                    print(json.dumps(g))
+                else:
+                    print(json.dumps(galaxy_stats(g)))
+        except ValueError as e:
+            p.error("galaxy: %s" % e)
     elif a.cmd == "affix":
         spec = read_json(a.file, p, "affix spec")
         try:
