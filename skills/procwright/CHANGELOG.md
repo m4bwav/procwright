@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.42.0] · 2026-12-19
+- C-20261219-ltl · `life`: Larger than Life rules (Golly `R5,C0,M1,S34..58,B34..45,NM`, names bosco, majority, waffle, globe; Moore counts by summed-area table), hex (`B2/S34H`) and von Neumann (`V`) neighbourhoods, LtL von Neumann/hex ranges, Golly RLE read (`--grid x.rle`, header rule used unless `--rule`) and write (`--rle`). `life_check` recounts by offsets on a padded copy for the new neighbourhoods. Existing rules and outputs unchanged (old 3x3 stepper still used for Moore range 1). Reason: HANDOFF life follow-ups.
+- T-20261219-ltl · test_life_ltl_hex_and_rle: range-1 LtL equals the 3x3 stepper (dead border and torus), rule_breaks 0 for four new rule kinds, RLE round trip for Life/hex/LtL/Generations, Golly glider RLE parse. Eval trigger-28 covers the 'random names' phrase.
+
 ## [0.41.0] · 2026-12-19
 - C-20261219-dialogue · `dialogue` command: NPC conversation graph per seed (role word pools, greet -> hub -> topic branches from a topic set with prerequisites: name, rumor, trade, persuade, quest, secret, threaten; choices carry `if` conditions ("flag"/"!flag") and `set` flags, every return to the hub sets done_<topic> so the state graph is a DAG). `dialogue_stats` walks the (node, flags) state graph: missing gotos, a tested flag nothing sets, unreachable nodes, never-enabled choices, flags never set on a reachable path, stuck states, loops; reports path count, endings, longest path. `--check my.json` runs the same checks on a hand-written graph; `--range` over seeds. Reason: Mark's continue prompt named branching dialogue as the next new concept.
 - T-20261219-dialogue · trigger-27 eval 3/3 with skill, 0/3 without. SKILL.md description: added NPC dialogue graphs, shortened two phrases to stay at 1018 chars.

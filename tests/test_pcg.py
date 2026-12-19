@@ -647,6 +647,44 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(h(pcg.life_text(pcg.life(7, 40, 20)[0])), h(pcg.life_text(pcg.life(7, 40, 20)[0])))
         self.assertEqual(h(pcg.life_text(pcg.life(7, 40, 20, "B2/S/C3", steps=20)[0])), "30c53c8d7a9044c6")
 
+    def test_life_ltl_hex_and_rle(self):
+        # range-1 LtL is plain Life: the summed-area stepper must match the 3x3 stepper
+        ltl = pcg.life_rule("R1,C0,M0,S2..3,B3,NM")
+        self.assertEqual(ltl[:3], pcg.life_rule("life"))
+        for wrap in (False, True):
+            g = pcg.life_soup(3, 23, 17)
+            for _ in range(5):
+                n = pcg.life_step(g, pcg.life_rule("life"), wrap)
+                self.assertEqual(pcg.life_step(g, ltl, wrap), n)
+                g = n
+        self.assertEqual(pcg.rule_text(pcg.life_rule("bosco")), "R5,C0,M1,S34..58,B34..45,NM")
+        self.assertEqual(pcg.rule_text(pcg.life_rule("B2/S34H")), "B2/S34H")
+        self.assertEqual(len(pcg.life_offsets("hex", 1)), 6)
+        self.assertEqual(len(pcg.life_offsets("vonneumann", 2)), 12)
+        self.assertEqual(len(pcg.life_offsets("hex", 2)), 18)
+        for bad in ("B7/S2H", "B5/SV", "R0,C0,S1,B1", "R1,C0,M0,S2..12,B3,NM", "R2,C0,M0,S2,B3,NQ"):
+            with self.assertRaises(ValueError):
+                pcg.life_rule(bad)
+        for rule in ("bosco", "B2/S34H", "R2,C3,M0,S2..5,B3..4,NN", "B2/S/C4V"):
+            r = pcg.life_rule(rule)
+            g = pcg.life_soup(9, 30, 22, 40)
+            for _ in range(4):
+                n = pcg.life_step(g, r, True)
+                self.assertEqual(pcg.life_check(g, n, r, True), 0, rule)
+                self.assertEqual(pcg.life_check(g, n, r, False) > 0 or n == pcg.life_step(g, r, False), True)
+                self.assertEqual(pcg.life_check(g, pcg.life_step(g, r, False), r, False), 0, rule)
+                g = n
+            # RLE round trip, Generations states included
+            back, rr = pcg.life_rle_parse(pcg.life_rle(g, r))
+            self.assertEqual((back, pcg.life_rule(rr)), (g, r))
+        glider = pcg.life_rle_parse(["#C glider", "x = 3, y = 3, rule = B3/S23", "bob$2bo$3o!"])
+        self.assertEqual(glider, (pcg.life_parse([".#.", "..#", "###"]), "B3/S23"))
+        self.assertEqual(pcg.life_rle_parse(["x = 2, y = 4", "o3$bo!"])[0], [[1, 0], [0, 0], [0, 0], [0, 1]])
+        with self.assertRaises(ValueError):
+            pcg.life_rle_parse(["bo$!"])
+        self.assertEqual(h(pcg.life_text(pcg.life(7, 40, 30, "majority", fill=50, steps=10, wrap=True)[0])),
+                         h(pcg.life_text(pcg.life(7, 40, 30, "majority", fill=50, steps=10, wrap=True)[0])))
+
     def test_version_matches_plugin(self):
         with open(os.path.join(SK, "..", "..", "plugin.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["version"], pcg.VERSION)
