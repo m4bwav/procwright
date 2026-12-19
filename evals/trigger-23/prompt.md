@@ -1,0 +1,1 @@
+My fantasy game has four cultures and I want each to have its own made-up language: a sound inventory, syllable rules and a spelling, then a word list plus town and character names that sound consistent. Prove every name follows its language's rules and that the languages really differ from each other across seeds.
