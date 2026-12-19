@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.40.0"
+VERSION = "0.41.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -4051,6 +4051,256 @@ def ecosim_text(sim, every=10):
     return lines
 
 
+# ---------------------------------------------------------------- dialogue
+
+DLG_ROLES = {
+    "innkeeper": {"name": ["Marta", "Old Bren", "Hollis", "Wenna"], "place": ["the Gilded Goose", "the Broken Oar", "the Last Lamp"],
+                  "rumor": ["wolves on the north road", "lights in the old mill", "a stranger paying in old coin"],
+                  "ware": ["a hot meal", "a room for the night", "a skin of cider"]},
+    "guard": {"name": ["Sergeant Kell", "Ivo", "Corporal Dane", "Tamsin"], "place": ["the east gate", "the bridge post", "the watchtower"],
+              "rumor": ["smugglers under the docks", "a deserter in the hills", "a missing patrol"],
+              "ware": ["a travel pass", "a map of the patrol routes", "a spare lantern"]},
+    "smuggler": {"name": ["Quill", "Sable", "Fen", "the Ferryman"], "place": ["the dockside", "the cellar", "the reed beds"],
+                 "rumor": ["a customs ship due at dawn", "a vault left unguarded", "a buyer for stolen relics"],
+                 "ware": ["unmarked salt", "a forged seal", "a crate of southern wine"]},
+    "hermit": {"name": ["Brother Ash", "Old Mother Rook", "Ennick", "the Watcher"], "place": ["the cave", "the stone circle", "the hollow oak"],
+               "rumor": ["a star that fell last winter", "the barrow that sings", "a spring that heals"],
+               "ware": ["a sprig of moonwort", "a bone charm", "a jar of honey"]},
+}
+
+# topic -> (hub flags required: list of "flag" / "!flag", flags it can set)
+DLG_TOPICS = ["name", "rumor", "trade", "persuade", "quest", "secret", "threaten"]
+DLG_NEEDS = {"quest": ["rumor"], "secret": ["rumor", "persuade"], "threaten": []}
+
+
+def dialogue(seed, role=None, topics=4):
+    """An NPC conversation graph: greet -> hub -> topic branches -> ends. Choices carry conditions
+    ("flag" or "!flag") and set flags; every topic's way back to the hub sets done_<topic>, so the hub
+    loop shrinks and every path ends. Returns {role, npc, start, flags, nodes}."""
+    if role is not None and role not in DLG_ROLES:
+        raise ValueError("unknown role %r (choose from %s)" % (role, ", ".join(sorted(DLG_ROLES))))
+    if not 1 <= topics <= len(DLG_TOPICS):
+        raise ValueError("topics must be 1-%d" % len(DLG_TOPICS))
+    r = Rng(seed, "dialogue")
+    role = role or r.pick(sorted(DLG_ROLES))
+    pool = DLG_ROLES[role]
+    npc, place, rumor, ware = r.pick(pool["name"]), r.pick(pool["place"]), r.pick(pool["rumor"]), r.pick(pool["ware"])
+    order = r.shuffle(DLG_TOPICS)
+    chosen = []
+    for t in order:
+        if len(chosen) >= topics:
+            break
+        need = [n for n in DLG_NEEDS.get(t, []) if n not in chosen]
+        if len(chosen) + len(need) + 1 > topics:
+            continue
+        for n in need + [t]:
+            if n not in chosen:
+                chosen.append(n)
+    chosen.sort(key=DLG_TOPICS.index)
+    nodes = {}
+
+    def node(nid, text, choices):
+        nodes[nid] = {"speaker": npc, "text": text, "choices": choices}
+
+    def ch(text, goto=None, end=None, cond=(), sets=()):
+        c = {"text": text}
+        if cond:
+            c["if"] = list(cond)
+        if sets:
+            c["set"] = list(sets)
+        if end:
+            c["end"] = end
+        else:
+            c["goto"] = goto
+        return c
+
+    rude = r.chance(1, 2)
+    greet = [ch("Good day to you.", "hub"), ch("I'm in a hurry.", "hub", sets=["curt"])]
+    if rude:
+        greet.append(ch("Out of my way.", "hub", sets=["angered"]))
+    greet.append(ch("[Leave]", end="left"))
+    node("greet", r.pick(["Welcome to %s." % place, "You there. What brings you to %s?" % place,
+                          "Another traveller at %s. Speak." % place]), greet)
+    labels = {"name": "Who are you?", "rumor": "Heard any news?", "trade": "What have you got?",
+              "persuade": "I could use a friend here.", "quest": "Tell me more about %s." % rumor,
+              "secret": "What aren't you telling me?", "threaten": "Talk, or else."}
+    gates = {"name": [], "rumor": [], "trade": ["!angered"], "persuade": ["!angered"], "quest": ["knows_rumor"],
+             "secret": ["knows_rumor", "trusted"], "threaten": []}
+    hub = []
+    for t in chosen:
+        hub.append(ch(labels[t], t + "_1", cond=gates[t] + ["!done_" + t]))
+    hub.append(ch("Farewell.", end="farewell"))
+    node("hub", r.pick(["Anything else?", "What else do you want?", "Well?"]), hub)
+    back = lambda t, text="[Back]", sets=(): ch(text, "hub", sets=list(sets) + ["done_" + t])
+    for t in chosen:
+        if t == "name":
+            node("name_1", "%s. I keep %s." % (npc, place), [back(t, "A pleasure.", ["met"]), back(t, "Never heard of you.")])
+        elif t == "rumor":
+            n = 1 + r.below(3)
+            for i in range(1, n + 1):
+                last = i == n
+                text = "Word is, %s." % rumor if i == 1 else r.pick(["And that's not the half of it.", "Folk won't go near it after dark.", "Mind you keep that to yourself."])
+                node("rumor_%d" % i, text, [back(t, "Interesting.", ["knows_rumor"]) if last else ch("Go on.", "rumor_%d" % (i + 1)),
+                                            back(t, "Spare me the gossip.")])
+        elif t == "trade":
+            node("trade_1", "I can offer %s." % ware, [ch("I'll take it.", "trade_2", sets=["bought"]), back(t, "Not today.")])
+            node("trade_2", "A fair deal. Pleasure doing business.", [back(t, "Likewise.")])
+        elif t == "persuade":
+            node("persuade_1", "Friends are earned, stranger.", [
+                back(t, "Then let me earn it.", ["trusted"]),
+                ch("You'd be wise to help me.", end="hostile", sets=["angered"]),
+                back(t, "Fair enough.")])
+        elif t == "quest":
+            node("quest_1", "If you mean %s, someone ought to look into it. I'd pay." % rumor, [
+                ch("I'll do it.", end="quest", sets=["quest_accepted"]),
+                ch("How much?", "quest_2", cond=["met"] if "name" in chosen else ()),
+                back(t, "Not my problem.")])
+            node("quest_2", "More than you'd think. Well?", [ch("Deal.", end="quest", sets=["quest_accepted"]), back(t, "Still no.")])
+        elif t == "secret":
+            node("secret_1", "Since you've been straight with me: %s is no accident." % rumor, [
+                back(t, "I'll keep it quiet.", ["knows_secret"])])
+        elif t == "threaten":
+            node("threaten_1", r.pick(["You'll regret that.", "Guards! Guards!", "Try it."]), [
+                ch("[Attack]", end="fight", sets=["angered"]), ch("[Back off]", end="hostile", sets=["angered"])])
+    flags = sorted({f for nd in nodes.values() for c in nd["choices"] for f in c.get("set", [])})
+    for nd in nodes.values():  # "!f" on a flag this graph never sets is always true: drop it
+        for c in nd["choices"]:
+            if "if" in c:
+                c["if"] = [f for f in c["if"] if not (f.startswith("!") and f[1:] not in flags)]
+                if not c["if"]:
+                    del c["if"]
+    return {"role": role, "npc": npc, "topics": chosen, "start": "greet", "flags": flags, "nodes": nodes}
+
+
+def _dlg_ok(cond, fl):
+    for c in cond:
+        if c.startswith("!"):
+            if c[1:] in fl:
+                return False
+        elif c not in fl:
+            return False
+    return True
+
+
+def dialogue_stats(d, cap=200000):
+    """Independent checks by walking the (node, flags) state graph from the start: every node reachable,
+    every choice enabled somewhere, no condition names a flag nothing sets, every set flag actually set on
+    a taken path, no stuck state (no enabled choice), no loop (so every path ends), all gotos exist."""
+    nodes, breaks = d["nodes"], []
+    if d["start"] not in nodes:
+        return {"rule_breaks": ["start %r missing" % d["start"]]}
+    set_any = {f for nd in nodes.values() for c in nd["choices"] for f in c.get("set", [])}
+    for nid, nd in nodes.items():
+        for i, c in enumerate(nd["choices"]):
+            if "end" not in c and c.get("goto") not in nodes:
+                breaks.append("%s choice %d goes to missing node %r" % (nid, i, c.get("goto")))
+            for f in c.get("if", []):
+                if f.lstrip("!") not in set_any:
+                    breaks.append("%s choice %d tests flag %r that nothing sets" % (nid, i, f.lstrip("!")))
+    if breaks:
+        return {"rule_breaks": breaks}
+    start = (d["start"], frozenset())
+    succ, seen, stack = {}, {start}, [start]
+    used, set_taken, stuck = set(), set(), []
+    while stack:
+        s = stack.pop()
+        nid, fl = s
+        out = []
+        for i, c in enumerate(nodes[nid]["choices"]):
+            if not _dlg_ok(c.get("if", []), fl):
+                continue
+            used.add((nid, i))
+            set_taken.update(c.get("set", []))
+            if "end" in c:
+                out.append(("END", c["end"], i))
+                continue
+            t = (c["goto"], fl | frozenset(c.get("set", [])))
+            out.append(("GO", t, i))
+            if t not in seen:
+                if len(seen) >= cap:
+                    return {"rule_breaks": ["state graph over %d states" % cap]}
+                seen.add(t)
+                stack.append(t)
+        if not out:
+            stuck.append(s)
+        succ[s] = out
+    reached = {s[0] for s in seen}
+    for nid in nodes:
+        if nid not in reached:
+            breaks.append("node %s unreachable" % nid)
+    for nid, nd in nodes.items():
+        for i in range(len(nd["choices"])):
+            if nid in reached and (nid, i) not in used:
+                breaks.append("%s choice %d never enabled" % (nid, i))
+    for f in sorted(set_any - set_taken):
+        breaks.append("flag %s never set on a reachable path" % f)
+    for nid, fl in stuck:
+        breaks.append("stuck at %s with flags %s" % (nid, ",".join(sorted(fl)) or "-"))
+    # loop check (iterative DFS colouring) and path count by memo over the DAG
+    colour, paths, endings, longest, loop = {}, {}, {}, {}, None
+    for root in [start]:
+        it = [(root, 0)]
+        colour[root] = 1
+        while it and loop is None:
+            s, k = it[-1]
+            if k < len(succ[s]):
+                it[-1] = (s, k + 1)
+                kind, t, _ = succ[s][k]
+                if kind == "GO":
+                    if colour.get(t) == 1:
+                        loop = t
+                    elif t not in colour:
+                        colour[t] = 1
+                        it.append((t, 0))
+                continue
+            colour[s] = 2
+            p, e, L = 0, set(), 0
+            for kind, t, _ in succ[s]:
+                if kind == "END":
+                    p, L = p + 1, max(L, 1)
+                    e.add(t)
+                else:
+                    p += paths[t]
+                    e |= endings[t]
+                    L = max(L, longest[t] + 1)
+            paths[s], endings[s], longest[s] = p, e, L
+            it.pop()
+    if loop is not None:
+        breaks.append("loop through %s: a path can go on forever" % loop[0])
+        return {"rule_breaks": breaks, "states": len(seen)}
+    return {"rule_breaks": breaks, "nodes": len(nodes), "choices": sum(len(n["choices"]) for n in nodes.values()),
+            "flags": len(set_any), "states": len(seen), "paths": paths[start], "endings": sorted(endings[start]),
+            "longest": longest[start]}
+
+
+def dialogue_range(n, role=None, topics=4):
+    breaks, shapes, paths, ends, longest = 0, set(), [], {}, []
+    for s in range(1, n + 1):
+        d = dialogue(s, role, topics)
+        st = dialogue_stats(d)
+        breaks += len(st["rule_breaks"])
+        shapes.add(json.dumps(d, sort_keys=True))
+        if "paths" in st:
+            paths.append(st["paths"])
+            longest.append(st["longest"])
+            for e in st["endings"]:
+                ends[e] = ends.get(e, 0) + 1
+    q = lambda xs, f: sorted(xs)[min(len(xs) - 1, int(f * len(xs)))] if xs else None
+    return {"seeds": n, "rule_breaks": breaks, "distinct": len(shapes),
+            "paths": {"min": min(paths, default=None), "p50": q(paths, 0.5), "max": max(paths, default=None)},
+            "longest_p50": q(longest, 0.5), "ending_seeds": dict(sorted(ends.items()))}
+
+
+def dialogue_text(d):
+    lines = ["%s (%s), topics: %s" % (d["npc"], d["role"], ", ".join(d["topics"]))]
+    for nid, nd in d["nodes"].items():
+        lines.append("[%s] %s: \"%s\"" % (nid, nd["speaker"], nd["text"]))
+        for i, c in enumerate(nd["choices"], 1):
+            extra = (" if " + " ".join(c["if"]) if c.get("if") else "") + (" set " + " ".join(c["set"]) if c.get("set") else "")
+            lines.append("  %d. \"%s\" -> %s%s" % (i, c["text"], c.get("goto") or "END:" + c["end"], extra))
+    return lines
+
+
 def read_text(path, parser, what):
     try:
         with open(path, encoding="utf-8") as f:
@@ -5278,6 +5528,16 @@ def main(argv=None):
     s.add_argument("--range", type=int, default=0, help="replay checks and variety over seeds 1..N")
     s.add_argument("--out")
 
+    s = sub.add_parser("dialogue", help="branching NPC conversation graph with flag conditions, checked by a state-graph walk: every node reachable, every path ends, no unset flag tested")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--role", choices=sorted(DLG_ROLES))
+    s.add_argument("--topics", type=int, default=4, help="topics on the hub, 1-%d (prerequisites included)" % len(DLG_TOPICS))
+    s.add_argument("--check", help="check your own dialogue JSON ({start, nodes: {id: {text, choices: [{text, if, set, goto|end}]}}})")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--stats", action="store_true", help="state-graph checks, path count, endings")
+    s.add_argument("--range", type=int, default=0, help="checks, path counts and endings over seeds 1..N")
+    s.add_argument("--out")
+
     s = sub.add_parser("ecosim", help="predator/prey/grass agent ecosystem on a torus: population series checked by ledger, coexistence and oscillation over seeds")
     s.add_argument("--seed", default="0")
     for k, v in ECO_DEFAULTS.items():
@@ -5516,6 +5776,34 @@ def main(argv=None):
             print(json.dumps(st))
             return 0 if not st["rule_breaks"] else 1
         text = json.dumps(hst) if a.json else "\n".join(history_text(hst))
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+        else:
+            print(text)
+    elif a.cmd == "dialogue":
+        if not 1 <= a.topics <= len(DLG_TOPICS):
+            p.error("dialogue: --topics must be 1-%d" % len(DLG_TOPICS))
+        if a.range:
+            res = dialogue_range(a.range, a.role, a.topics)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        if a.check:
+            d = read_json(a.check, p, "dialogue JSON")
+            if not isinstance(d, dict) or not isinstance(d.get("nodes"), dict) or "start" not in d:
+                p.error("dialogue --check: need a JSON object with start and nodes")
+            try:
+                st = dialogue_stats(d)
+            except (KeyError, TypeError, AttributeError) as e:
+                p.error("dialogue --check: malformed node or choice (%s: %s)" % (type(e).__name__, e))
+            print(json.dumps(st))
+            return 0 if not st["rule_breaks"] else 1
+        d = dialogue(a.seed, a.role, a.topics)
+        if a.stats:
+            st = dialogue_stats(d)
+            print(json.dumps(st))
+            return 0 if not st["rule_breaks"] else 1
+        text = json.dumps(d) if a.json else "\n".join(dialogue_text(d))
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 f.write(text + "\n")

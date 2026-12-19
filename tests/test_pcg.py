@@ -544,6 +544,36 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(r["rule_breaks"], 0)
         self.assertEqual(r["distinct"], 10)
 
+    def test_dialogue_graph_checks(self):
+        d = pcg.dialogue(1)
+        self.assertEqual(d, pcg.dialogue(1))
+        self.assertEqual(hashlib.sha256(json.dumps(d).encode()).hexdigest()[:16], "925c856c2f435045")
+        st = pcg.dialogue_stats(d)
+        self.assertEqual(st["rule_breaks"], [])
+        self.assertIn("farewell", st["endings"])
+        # an unreachable node, a test on a flag nothing sets, a loop, a stuck node and a dead flag are all caught
+        bad = json.loads(json.dumps(d))
+        bad["nodes"]["orphan"] = {"speaker": "x", "text": "?", "choices": [{"text": "bye", "end": "farewell"}]}
+        self.assertTrue(any("unreachable" in b for b in pcg.dialogue_stats(bad)["rule_breaks"]))
+        bad = json.loads(json.dumps(d))
+        bad["nodes"]["hub"]["choices"][0]["if"] = ["has_key"]
+        self.assertTrue(any("nothing sets" in b for b in pcg.dialogue_stats(bad)["rule_breaks"]))
+        loop = {"start": "a", "nodes": {"a": {"choices": [{"text": "x", "goto": "b"}, {"text": "q", "end": "done"}]},
+                                       "b": {"choices": [{"text": "y", "goto": "a"}]}}}
+        self.assertTrue(any("loop" in b for b in pcg.dialogue_stats(loop)["rule_breaks"]))
+        stuck = {"start": "a", "nodes": {"a": {"choices": [{"text": "x", "goto": "b", "set": ["k"]}]},
+                                        "b": {"choices": [{"text": "y", "end": "done", "if": ["!k"]}]}}}
+        br = pcg.dialogue_stats(stuck)["rule_breaks"]
+        self.assertTrue(any("stuck" in b for b in br) and any("never enabled" in b for b in br))
+        dead = {"start": "a", "nodes": {"a": {"choices": [{"text": "x", "end": "done"}]},
+                                       "b": {"choices": [{"text": "y", "end": "done", "set": ["k"]}]}}}
+        self.assertTrue(any("flag k never set" in b for b in pcg.dialogue_stats(dead)["rule_breaks"]))
+        for t in (1, 4, 7):
+            r = pcg.dialogue_range(20, topics=t)
+            self.assertEqual(r["rule_breaks"], 0)
+            self.assertGreaterEqual(r["distinct"], 19)
+        self.assertEqual(pcg.dialogue(5, role="guard")["role"], "guard")
+
     def test_ecosim_ledger_and_range(self):
         x = pcg.ecosim(1)
         self.assertEqual(x, pcg.ecosim(1))
