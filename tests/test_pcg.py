@@ -126,6 +126,16 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(h(pcg.dla(3, 40, 20)), h(pcg.dla(3, 40, 20)))
         self.assertNotEqual(h(pcg.dla(3, 40, 20)), h(pcg.dla(4, 40, 20)))
 
+    def test_rogue_connected_grid(self):
+        for s in range(1, 8):
+            g = pcg.rogue(s, 60, 24)
+            m = pcg.grid_metrics(g)
+            self.assertEqual(m["regions"], 1, s)
+            self.assertGreaterEqual(m["floor_share"], 0.1, s)
+        self.assertEqual(h(pcg.rogue(3, 60, 24)), h(pcg.rogue(3, 60, 24)))
+        self.assertNotEqual(h(pcg.rogue(3, 60, 24)), h(pcg.rogue(4, 60, 24)))
+        self.assertEqual(pcg.rogue(1, 8, 8), ["#" * 8] * 8)
+
     def test_spacecol_one_tree(self):
         for s in range(1, 6):
             g = pcg.spacecol(s, 40, 20)

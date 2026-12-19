@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.9.2"
+VERSION = "0.10.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -478,6 +478,57 @@ def grid_metrics(g):
     return m
 
 
+def rogue(seed, w, h, cols=3, rows=3, loops=1):
+    """Classic Rogue (1980) layout: split the map into a cols x rows grid, one room
+    per cell, join neighbouring cells by a random spanning tree plus `loops` extra
+    links, L-shaped corridors between room centres. One region by construction."""
+    rng = Rng(seed, "rogue")
+    g = [[WALL] * w for _ in range(h)]
+    cw, ch = (w - 1) // cols, (h - 1) // rows
+    if cw < 4 or ch < 4:
+        return ["".join(r) for r in g]
+    centres = {}
+    for cy in range(rows):
+        for cx in range(cols):
+            rw, rh = rng.range(2, cw - 2), rng.range(2, ch - 2)
+            x0 = 1 + cx * cw + rng.below(cw - rw - 1 + 1)
+            y0 = 1 + cy * ch + rng.below(ch - rh - 1 + 1)
+            for y in range(y0, min(y0 + rh, h - 1)):
+                for x in range(x0, min(x0 + rw, w - 1)):
+                    g[y][x] = FLOOR
+            centres[(cx, cy)] = (x0 + rw // 2, y0 + rh // 2)
+    links, seen = [], {(rng.below(cols), rng.below(rows))}
+    frontier = []
+    def push(c):
+        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            n = (c[0] + dx, c[1] + dy)
+            if 0 <= n[0] < cols and 0 <= n[1] < rows:
+                frontier.append((c, n))
+    for c in seen:
+        push(c)
+    while frontier:
+        a, b = frontier.pop(rng.below(len(frontier)))
+        if b in seen:
+            continue
+        seen.add(b)
+        links.append((a, b))
+        push(b)
+    spare = [((x, y), (x + dx, y + dy)) for y in range(rows) for x in range(cols)
+             for dx, dy in ((1, 0), (0, 1)) if x + dx < cols and y + dy < rows]
+    spare = [e for e in spare if e not in links and (e[1], e[0]) not in links]
+    for e in rng.shuffle(spare)[:loops]:
+        links.append(e)
+    for a, b in links:
+        (x1, y1), (x2, y2) = centres[a], centres[b]
+        if rng.chance(1, 2):
+            xs, ys = [(x, y1) for x in range(min(x1, x2), max(x1, x2) + 1)], [(x2, y) for y in range(min(y1, y2), max(y1, y2) + 1)]
+        else:
+            xs, ys = [(x1, y) for y in range(min(y1, y2), max(y1, y2) + 1)], [(x, y2) for x in range(min(x1, x2), max(x1, x2) + 1)]
+        for x, y in xs + ys:
+            g[y][x] = FLOOR
+    return ["".join(r) for r in g]
+
+
 GENERATORS = {
     "cave": lambda s, w, h: cave(s, w, h),
     "bsp": lambda s, w, h: bsp(s, w, h),
@@ -485,6 +536,7 @@ GENERATORS = {
     "maze": lambda s, w, h: maze(s, w, h),
     "dla": lambda s, w, h: dla(s, w, h),
     "spacecol": lambda s, w, h: spacecol(s, w, h),
+    "rogue": lambda s, w, h: rogue(s, w, h),
 }
 
 

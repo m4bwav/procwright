@@ -32,7 +32,7 @@ Ask at most three questions together only if the request leaves them open: what 
 | names, descriptions, quests, loot text | Tracery, Markov, tagged tables | [kb/text-and-tables.md](kb/text-and-tables.md) |
 | is it good, is it samey, does it replay | the evaluation loop | [kb/evaluation.md](kb/evaluation.md) |
 
-Prototype with `PCG` (cave, bsp, walk, maze (perfect maze, one path between any two cells; works with `range` and `sheet`), dla (branching aggregation tunnels), spacecol (space-colonization tree: roots, veins, rivers), rooms, wfc, noise with perlin, value, worley or simplex, erode (add `--thermal N` for talus slopes), voronoi (`--relax 2` for Lloyd-even regions), poisson, lsys, grammar, markov, loot (weighted drops: `--mode bag` for exact proportions, `--mode prd` for bounded droughts)), then port to the user's language with the same algorithm. Library picks and licences: [kb/libraries.md](kb/libraries.md).
+Prototype with `PCG` (cave, bsp, walk, maze (perfect maze, one path between any two cells; works with `range` and `sheet`), dla (branching aggregation tunnels), spacecol (space-colonization tree: roots, veins, rivers), rogue (classic 3x3 grid of rooms with corridors and one loop), rooms, wfc, noise with perlin, value, worley or simplex, erode (add `--thermal N` for talus slopes), voronoi (`--relax 2` for Lloyd-even regions), poisson, lsys, grammar, markov, loot (weighted drops: `--mode bag` for exact proportions, `--mode prd` for bounded droughts)), then port to the user's language with the same algorithm. Library picks and licences: [kb/libraries.md](kb/libraries.md).
 
 ## Step 3: rules that agents get wrong
 
