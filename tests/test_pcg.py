@@ -988,6 +988,8 @@ class TestRegionsAndPaths(unittest.TestCase):
         self.assertEqual(r["edges"], r["rooms"] - 1 + r["cycles"])
 
 
+GOLDEN_MELODY = "7229d9de5480bcb2"  # pcg.melody(7, pcg.chords(7))
+
 GOLDEN_48x24 = {  # seeds 1 and 2; a moved hash means a seeded output changed: bump the minor version and say so
     'cave': ['7033f9006ae7d213', 'bd63f0f14937b3e7'], 'bsp': ['b4077de96f9e3742', 'efc2b774bc4cc12f'],
     'walk': ['e5eff9eef1a65f02', '1cac276652b8f998'], 'maze': ['44d3a79dd661cb94', 'dbd87727a5773b9e'],
@@ -2052,6 +2054,34 @@ class TestPolymaze(unittest.TestCase):
 
 
 class TestAudioRender(unittest.TestCase):
+    def test_melody_over_chords(self):
+        import tempfile
+        for minor in (False, True):
+            for cad in ("authentic", "deceptive", "half"):
+                for sd in range(1, 16):
+                    pr = pcg.chords(sd, key="D", minor=minor, cadence=cad)
+                    m = pcg.melody(sd, pr)
+                    st = pcg.melody_stats(m, pr)
+                    self.assertEqual((st["strong_off_chord"], st["out_of_scale"]), (0, 0))
+                    self.assertTrue(st["ends_on_root"])
+                    self.assertLessEqual(st["max_leap"], 7)
+                    self.assertEqual(m["notes"][-1]["dur"], 16)
+                    self.assertEqual(sum(n["dur"] for n in m["notes"]), 16 * len(pr["chords"]))
+        pr = pcg.chords(4)
+        self.assertEqual(pcg.melody(4, pr), pcg.melody(4, pcg.chords(4)))
+        self.assertEqual(len({tuple(n["midi"] for n in pcg.melody(sd, pr)["notes"]) for sd in range(1, 21)}), 20)
+        golden = hashlib.sha256(json.dumps(pcg.melody(7, pcg.chords(7)), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, GOLDEN_MELODY)
+        with self.assertRaises(ValueError):
+            pcg.melody(1, pr, low=60, high=65)
+        d = tempfile.mkdtemp()
+        a, b = os.path.join(d, "a.wav"), os.path.join(d, "b.wav")
+        info = pcg.render_song_wav(pr, pcg.melody(4, pr), a, bpm=120)
+        pcg.render_song_wav(pcg.chords(4), pcg.melody(4, pcg.chords(4)), b, bpm=120)
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            self.assertEqual(fa.read(), fb.read())
+        self.assertAlmostEqual(info["seconds"], 8 * 2.0 + 0.6, places=2)
+
     def test_wav_render_rhythm_and_chords(self):
         import tempfile, wave
         d = tempfile.mkdtemp()

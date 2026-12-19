@@ -555,6 +555,18 @@ def render_chords(out):
     text_card("\n".join(rows), out, "pcg.py chords --seed 1  (%s, %s cadence)" % (d["key"], d["cadence"]))
 
 
+def render_melody(out):
+    d = json.loads(_cliu("melody", "--seed", "1"))
+    rows, bar = [], -1
+    for n in d["notes"]:
+        b = n["step"] // 16
+        if b != bar:
+            rows.append("%-4s " % n["chord"])
+            bar = b
+        rows[-1] += (n["note"] if n["strong"] else n["note"].lower()) + " "
+    rows += ["", "UPPER = chord tone on beats 1 and 3; peak at %(peak_pos)s, max leap %(max_leap)d" % d["stats"]]
+    text_card(chr(10).join(rows), out, "pcg.py melody --seed 1  (%s)" % d["key"])
+
 def render_voxcave(out):
     """voxcave.py (not pcg.py): seed 1 CA cave, 8 Z slices, stray pockets tunnelled in."""
     vox = os.path.join(os.path.dirname(PCG), "voxcave.py")
@@ -570,6 +582,7 @@ SVG_RENDERS = {
     "cocktail": card("cocktail", "--seed", "1"),
     "rhythm": render_rhythm,
     "chords": render_chords,
+    "melody": render_melody,
     "crossword": render_crossword,
     "grammar": card("grammar", os.path.join(EX, "tale.json"), "--seed", "1", "-n", "8"),
     "markov": render_markov,
@@ -589,6 +602,9 @@ AUDIO = [
     ("rhythm-seed2-dorian", ["rhythm", "--seed", "2", "--scale", "dorian", "--bars", "4", "--wav", "{out}"]),
     ("chords-seed1", ["chords", "--seed", "1", "--wav", "{out}"]),
     ("chords-seed3-minor", ["chords", "--seed", "3", "--minor", "--key", "A", "--wav", "{out}"]),
+    ("melody-seed1", ["melody", "--seed", "1", "--wav", "{out}"]),
+    ("melody-seed1-song", ["melody", "--seed", "1", "--song", "{out}"]),
+    ("melody-seed3-minor-song", ["melody", "--seed", "3", "--minor", "--key", "A", "--bpm", "90", "--song", "{out}"]),
 ]
 
 
@@ -606,6 +622,8 @@ def render_audio(outdir, only):
         if ok and shutil.which("ffmpeg"):
             ok = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", wav, "-b:a", "96k",
                                  os.path.join(outdir, stem + ".mp3")]).returncode == 0
+            if ok:
+                os.remove(wav)   # the wiki commits MP3s only
         bad += not ok
         print(("ok  " if ok else "FAIL") + " audio/" + stem + ("" if ok else " " + r.stderr[-300:]))
     return bad

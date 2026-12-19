@@ -1,0 +1,1 @@
+For my game's title screen I want a short procedural tune: a melody that fits a chord progression, with drums and bass, rendered to one WAV file, and the same seed should always give the same song. How do I generate that?
