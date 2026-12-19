@@ -144,6 +144,28 @@ class TestGrids(unittest.TestCase):
             self.assertIn("quest:", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
+    def test_galaxy_rules_and_part_equals_whole(self):
+        for sd in range(1, 9):
+            for arms in (1, 2, 4):
+                g = pcg.galaxy(sd, 200, arms)
+                st = pcg.galaxy_stats(g)
+                for k in ("bad_ratio", "bad_order", "bad_kind", "bad_habitable"):
+                    self.assertEqual(st[k], 0, (sd, arms, k))
+                self.assertGreater(st["arm_fraction"], 0.5)  # a uniform disc scores 0.25
+                s = g["stars"][sd * 7]
+                self.assertEqual(pcg.star_system(sd, s["id"], s["mass"]), s["system"])
+        self.assertEqual(pcg.galaxy(5, 50), pcg.galaxy(5, 50))
+        sun = pcg.star_system(1, 0, 1.0)
+        self.assertEqual((sun["frost_line"], sun["hz"]), (2.7, [0.95, 1.37]))
+        golden = hashlib.sha256(json.dumps(pcg.galaxy(7, 60, 3), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "fac4bb4dff628aeb")
+        for extra in (["--arms", "9"], ["--system", "999", "--stars", "5"]):
+            r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "galaxy"] + extra,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, extra)
+            self.assertIn("galaxy:", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
     def test_rhythm_bad_args_are_clean_errors(self):
         for extra in (["--scale", "nope"], ["--voices", "kick:9"], ["--low", "60", "--high", "61"]):
             r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "rhythm", "--steps", "8"] + extra,
