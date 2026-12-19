@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [Unreleased]
+- C-20261219-21 · five new trigger evals (trigger-4..6, decoy-2, decoy-3) covering loot, dmap/maze, erode and the fractalwright and ludowright boundaries; description now names loot tables (shuffle bag, pity) and 'streaky loot drops'. because: trigger-4 failed 0/3, the description never said loot (T-20261219-1).
+
 ## [0.13.1] · 2026-12-18
 - C-20261218-sealevel · planet.py `check`: on ocean worlds mountain height is measured above sea level, not above the median (the seabed). because: the independent held-out run (seed 7) failed superearth at 7.77 km against a 5.70 km cap; measured from sea level it is 3.83 km.
 
