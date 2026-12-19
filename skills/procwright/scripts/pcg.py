@@ -37,7 +37,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -716,6 +716,30 @@ def room_graph(seed, w, h, radius, loops=0.15):
             "edges": sorted(mst + extra), "cycles": len(extra)}
 
 
+def room_metrics(g):
+    """Graph metrics for a room_graph result: size, loops, depth (diameter in hops), dead ends."""
+    n = len(g["rooms"])
+    adj = [[] for _ in range(n)]
+    for a, b in g["edges"]:
+        adj[a].append(b)
+        adj[b].append(a)
+
+    def far(src):
+        dist = {src: 0}
+        q = [src]
+        for u in q:
+            for v in adj[u]:
+                if v not in dist:
+                    dist[v] = dist[u] + 1
+                    q.append(v)
+        return max(dist.values())
+
+    return {"rooms": n, "edges": len(g["edges"]), "cycles": g["cycles"],
+            "depth": max((far(i) for i in range(n)), default=0),
+            "dead_ends": sum(1 for x in adj if len(x) == 1),
+            "mean_degree": round(2 * len(g["edges"]) / n, 3) if n else 0}
+
+
 # ---------------------------------------------------------------- key and lock
 def keylock(g):
     """BFS over (cell, keys held). Grid: # wall, S start, E exit, a-z key, A-Z door opened by its
@@ -1057,7 +1081,7 @@ def main(argv=None):
     s.add_argument("--goal", help="x,y (default: farthest floor cell)")
 
     s = sub.add_parser("range", help="expressive range over seeds")
-    s.add_argument("generator", choices=list(GENERATORS))
+    s.add_argument("generator", choices=list(GENERATORS) + ["rooms"])
     s.add_argument("--seeds", type=int, default=100)
     s.add_argument("--width", type=int, default=60)
     s.add_argument("--height", type=int, default=30)
@@ -1066,6 +1090,8 @@ def main(argv=None):
     s.add_argument("--heatmap", help="2D histogram PNG of --x against --y")
     s.add_argument("--x", default="floor_share")
     s.add_argument("--y", default="span_path")
+    s.add_argument("--radius", type=float, default=14, help="rooms only: Poisson radius")
+    s.add_argument("--loops", type=float, default=0.15, help="rooms only: share of non-tree edges")
 
     s = sub.add_parser("sheet", help="contact sheet PNG over seeds")
     s.add_argument("generator", choices=list(GENERATORS))
@@ -1183,6 +1209,29 @@ def main(argv=None):
             m["connected"] = m["regions"] == 1
         print(json.dumps(m))
         return 0 if m.get("path") is not None else 1
+    elif a.cmd == "range" and a.generator == "rooms":
+        if a.diversity:
+            p.error("--diversity needs a grid generator")
+        graphs = [room_graph(sd, a.width, a.height, a.radius, a.loops) for sd in range(1, a.seeds + 1)]
+        rows = [dict(room_metrics(g), seed=sd) for sd, g in enumerate(graphs, 1)]
+        keys = ["seed", "rooms", "edges", "cycles", "depth", "dead_ends", "mean_degree"]
+        if a.csv:
+            with open(a.csv, "w", encoding="utf-8", newline="\n") as f:
+                f.write(",".join(keys) + "\n")
+                for r in rows:
+                    f.write(",".join(str(r[k]) for k in keys) + "\n")
+        summary = {}
+        for k in keys[1:]:
+            vals = sorted(r[k] for r in rows)
+            q = lambda f: vals[min(len(vals) - 1, int(f * len(vals)))]
+            summary[k] = {"p05": q(0.05), "p50": q(0.5), "p95": q(0.95), "min": vals[0], "max": vals[-1]}
+        summary["distinct_outputs"] = len({hashlib.sha256(json.dumps(g, sort_keys=True).encode()).hexdigest()
+                                           for g in graphs})
+        if a.heatmap:
+            x = "rooms" if a.x == "floor_share" else a.x
+            y = "depth" if a.y == "span_path" else a.y
+            summary["heatmap"] = heat_png(a.heatmap, rows, x, y)
+        print(json.dumps(summary))
     elif a.cmd == "range":
         rows = []
         for sd in range(1, a.seeds + 1):

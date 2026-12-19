@@ -3,7 +3,7 @@ name: procwright
 description: "Procedural generation for games and art, with the checks that prove it works: seeded RNG and coordinate hashing that replay on every platform, noise (Perlin, value, fBm, ridged, domain warp), Poisson-disc scatter, cellular-automata caves, BSP and drunkard-walk dungeons, wave function collapse, L-systems, Tracery grammars and Markov names, plus determinism tests, connectivity and solvability checks, expressive range over many seeds and seed contact sheets, all from one standard-library Python CLI. Use on 'procedurally generate', 'procgen', 'make a level/dungeon/cave generator', 'noise terrain', 'wave function collapse', 'L-system tree', 'random name generator', 'why does my seed give different output', 'is my generator samey', 'check my generator'. Also 'refresh procwright'. Not for world, region or campaign maps with cities, rivers or kingdoms, or D&D and tabletop maps (mapwright), fractal art (fractalwright), or whether a game should use procgen at all (ludowright)."
 license: MIT
 metadata:
-  version: "0.2.0"
+  version: "0.4.0"
 ---
 
 # procwright
@@ -49,7 +49,7 @@ Prototype with `PCG` (cave, bsp, walk, rooms, wfc, noise with perlin, value, wor
 
 ## Step 4: prove it
 
-Run the loop in [kb/evaluation.md](kb/evaluation.md) and report numbers, not adjectives: `PCG determinism <cmd> ...`, `PCG connect grid.txt`, `PCG keylock grid.txt` (keys before doors), `PCG path grid.txt --costs '{"~":5}'` (A* least-cost route), `PCG chunks` (chunk order), `PCG range <gen> --seeds 200 --diversity --heatmap heat.png`, `PCG sheet <gen> --out sheet.png` (show it to the user). For the user's own generator, write the same three tests in their language: golden seed hashes, an invariant check over N seeds, and a metric histogram.
+Run the loop in [kb/evaluation.md](kb/evaluation.md) and report numbers, not adjectives: `PCG determinism <cmd> ...`, `PCG connect grid.txt`, `PCG keylock grid.txt` (keys before doors), `PCG path grid.txt --costs '{"~":5}'` (A* least-cost route), `PCG chunks` (chunk order), `PCG range <gen> --seeds 200 --diversity --heatmap heat.png` (`range rooms` gives graph depth, cycles, dead ends), `PCG sheet <gen> --out sheet.png` (show it to the user). For the user's own generator, write the same three tests in their language: golden seed hashes, an invariant check over N seeds, and a metric histogram.
 
 ## Neighbours
 

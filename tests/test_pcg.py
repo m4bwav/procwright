@@ -160,3 +160,11 @@ class TestRegionsAndPaths(unittest.TestCase):
         self.assertEqual(len(p) - 1, 6)
         self.assertEqual(pcg.astar(g, (0, 0), (4, 0))[0], 4)
         self.assertIsNone(pcg.astar(["S#G"], (0, 0), (2, 0))[0])
+
+    def test_room_metrics(self):
+        g = {"rooms": [(0, 0)] * 4, "edges": [(0, 1), (1, 2), (2, 3), (0, 2)], "cycles": 1}
+        m = pcg.room_metrics(g)
+        self.assertEqual((m["depth"], m["dead_ends"], m["edges"]), (2, 1, 4))
+        r = pcg.room_metrics(pcg.room_graph("7", 100, 60, 14))
+        self.assertEqual(r, pcg.room_metrics(pcg.room_graph("7", 100, 60, 14)))
+        self.assertEqual(r["edges"], r["rooms"] - 1 + r["cycles"])

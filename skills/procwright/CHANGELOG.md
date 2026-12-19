@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.4.0] · 2026-12-18
+- C-20261218-4 · added `range rooms` to pcg.py: per seed rooms, edges, cycles, depth (graph diameter in hops), dead ends and mean degree, with `--radius`, `--loops`, CSV and heatmap (defaults x=rooms, y=depth). New `room_metrics` function. No existing seeded output moved. 27 unit tests. because: HANDOFF "Next" item 2.
+
 ## [0.3.0] · 2026-12-18
 - C-20261218-3 · added to pcg.py: `voronoi` (nearest-site regions, `--relax` Lloyd steps, area CV stat, PNG), `path` (A* with per-glyph costs, null blocks), `erode --thermal N --talus T` (mass-conserving thermal erosion after the droplets). No existing seeded output moved; the thermal field appears only with its flag. README now lists the 0.2.0 and 0.3.0 commands. 26 unit tests. because: HANDOFF "Next" item 2 and the README gap.
 
