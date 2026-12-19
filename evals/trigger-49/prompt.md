@@ -1,0 +1,1 @@
+I'm making a daily logic puzzle app and want to auto-generate Hashiwokakero (bridges) puzzles: islands with numbers, connect them with single or double bridges, no crossings, all connected. How do I generate them so each one has exactly one solution, and check that over many seeds?

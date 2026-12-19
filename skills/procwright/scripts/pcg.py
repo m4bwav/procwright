@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.64.0"
+VERSION = "0.65.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -7984,6 +7984,215 @@ def slitherlink_range(n, w, h, fill, tries):
             "grades": grades, "nodes_p50": p50(nd), "nodes_max": max(nd) if nd else None}
 
 
+# ---------------------------------------------------------------- hashi (bridges)
+
+def hashi_edges(isl):
+    """Visible island pairs: each island to the nearest island right of it and below it. Returns (edges as index
+    pairs, crossing pairs of edge ids). A horizontal and a vertical edge cross when their open spans meet."""
+    pos = {p: i for i, p in enumerate(isl)}
+    edges = []
+    for i, (x, y) in enumerate(isl):
+        for dx, dy in ((1, 0), (0, 1)):
+            nx, ny = x + dx, y + dy
+            while (nx, ny) not in pos and nx <= max(p[0] for p in isl) and ny <= max(p[1] for p in isl):
+                nx, ny = nx + dx, ny + dy
+            if (nx, ny) in pos:
+                edges.append((i, pos[(nx, ny)]))
+    cross = []
+    for a, (i, j) in enumerate(edges):
+        (x1, y1), (x2, y2) = isl[i], isl[j]
+        if y1 != y2:
+            continue
+        for b, (k, l) in enumerate(edges):
+            (u1, v1), (u2, v2) = isl[k], isl[l]
+            if u1 == u2 and x1 < u1 < x2 and v1 < y1 < v2:
+                cross.append((a, b))
+    return edges, cross
+
+
+def hashi_propagate(isl, need, edges, cross, s):
+    """State: [lo, hi] per edge (0-2 bridges). Island sums, no crossing, and connectivity of the hi>0 graph. None
+    on contradiction."""
+    s = [list(r) for r in s]
+    inc = [[] for _ in isl]
+    for e, (i, j) in enumerate(edges):
+        inc[i].append(e); inc[j].append(e)
+    changed = True
+    while changed:
+        changed = False
+        for a, b in cross:
+            for p, q in ((a, b), (b, a)):
+                if s[p][0] > 0 and s[q][1] > 0:
+                    s[q][1] = 0
+                    changed = True
+        for i, es in enumerate(inc):
+            lo, hi = sum(s[e][0] for e in es), sum(s[e][1] for e in es)
+            if lo > need[i] or hi < need[i]:
+                return None
+            for e in es:
+                nl = max(s[e][0], need[i] - (hi - s[e][1]))
+                nh = min(s[e][1], need[i] - (lo - s[e][0]))
+                if nl > nh:
+                    return None
+                if (nl, nh) != tuple(s[e]):
+                    s[e] = [nl, nh]
+                    changed = True
+    seen, todo = {0}, [0]
+    while todo:
+        i = todo.pop()
+        for e in inc[i]:
+            if s[e][1] > 0:
+                j = edges[e][0] + edges[e][1] - i
+                if j not in seen:
+                    seen.add(j); todo.append(j)
+    if len(seen) < len(isl):
+        return None
+    return s
+
+
+def hashi_count(isl, need, cap=2, nodes=20000, stats=None):
+    """Bridge fillings of a hashi, up to cap, via search_count. Returns (solutions as bridge counts per edge, complete)."""
+    edges, cross = hashi_edges(isl)
+    calls = [0]
+
+    def prop(s):
+        calls[0] += 1
+        return hashi_propagate(isl, need, edges, cross, s)
+
+    def branch(s):
+        for e, (lo, hi) in enumerate(s):
+            if lo < hi:
+                return [[r if k != e else [v, v] for k, r in enumerate(s)] for v in range(hi, lo - 1, -1)]
+        return []
+
+    sols, done = search_count([[0, 2] for _ in edges], prop, branch, cap, nodes)
+    if stats is not None:
+        stats["nodes"] = calls[0]
+        root = hashi_propagate(isl, need, edges, cross, [[0, 2] for _ in edges])
+        stats["no_guess"] = root is not None and all(lo == hi for lo, hi in root)
+    return [[lo for lo, _ in x] for x in sols], done
+
+
+def hashi_grow(rng, w, h, n):
+    """Spanning network: from one island, repeatedly pick an island and a direction, walk 2+ cells over empty
+    water (no bridge, no island beside the landing) and land a new island joined by 1 or 2 bridges."""
+    isl = [(rng.below(w), rng.below(h))]
+    br = {}
+    used = set()  # cells under a bridge
+    stall = 0
+    while len(isl) < n and stall < 60 * n:
+        stall += 1
+        i = rng.below(len(isl))
+        dx, dy = ((1, 0), (-1, 0), (0, 1), (0, -1))[rng.below(4)]
+        d = 2 + rng.below(max(1, max(w, h) // 2))
+        x, y = isl[i]
+        path = [(x + dx * k, y + dy * k) for k in range(1, d)]
+        nx, ny = x + dx * d, y + dy * d
+        if not (0 <= nx < w and 0 <= ny < h) or (nx, ny) in used:
+            continue
+        if any(c in used or c in isl for c in path):
+            continue
+        if any((nx + a, ny + b) in isl for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1), (0, 0))):
+            continue
+        isl.append((nx, ny))
+        used.update(path)
+        br[(i, len(isl) - 1)] = 1 + rng.below(2)
+    return isl, br
+
+
+def hashi(seed, w=9, h=9, n=14, tries=30, nodes=20000):
+    """Grow a bridge network, give each island its bridge total, keep the first try whose clues admit exactly
+    one solution (all clues stay; uniqueness comes from the layout)."""
+    rng = Rng(seed, "hashi")
+    for t in range(tries):
+        isl, br = hashi_grow(rng, w, h, n)
+        if len(isl) < max(2, n * 3 // 4):
+            continue
+        order = sorted(range(len(isl)), key=lambda i: (isl[i][1], isl[i][0]))
+        rank = {old: new for new, old in enumerate(order)}
+        pts = [isl[i] for i in order]
+        bridges = {tuple(sorted((rank[a], rank[b]))): k for (a, b), k in br.items()}
+        need = [0] * len(pts)
+        for (a, b), k in bridges.items():
+            need[a] += k; need[b] += k
+        st = {}
+        sols, done = hashi_count(pts, need, 2, nodes, st)
+        if not done or len(sols) != 1:
+            continue
+        edges, _ = hashi_edges(pts)
+        return {"seed": str(seed), "width": w, "height": h, "try": t,
+                "islands": [[x, y, need[i]] for i, (x, y) in enumerate(pts)],
+                "bridges": [[edges[e][0], edges[e][1], k] for e, k in enumerate(sols[0]) if k],
+                "grade": "easy" if st["no_guess"] else "medium" if st["nodes"] <= 2 * len(pts) else "hard",
+                "nodes": st["nodes"]}
+    return None
+
+
+def hashi_parse(rows):
+    h, w = len(rows), len(rows[0]) if rows else 0
+    if not h or any(len(r) != w for r in rows) or any(ch not in "12345678." for r in rows for ch in r):
+        raise ValueError("rows must be equal length, chars 1-8 or .")
+    isl = [(x, y) for y, r in enumerate(rows) for x, ch in enumerate(r) if ch != "."]
+    if not isl:
+        raise ValueError("no islands")
+    return w, h, isl, [int(rows[y][x]) for x, y in isl]
+
+
+def hashi_stats(puz):
+    """Re-check the stored bridges: island sums, visible pairs only, no crossing, connected, and uniqueness."""
+    pts = [(x, y) for x, y, _ in puz["islands"]]
+    need = [k for _, _, k in puz["islands"]]
+    edges, cross = hashi_edges(pts)
+    eid = {e: k for k, e in enumerate(edges)}
+    v = [0] * len(edges)
+    br = []
+    for a, b, k in puz["bridges"]:
+        if (a, b) not in eid or not 1 <= k <= 2:
+            br.append("bad bridge %d-%d" % (a, b))
+        else:
+            v[eid[(a, b)]] = k
+    if not br:
+        if hashi_propagate(pts, need, edges, cross, [[k, k] for k in v]) is None:
+            br.append("sums, crossing or connectivity")
+        sols, done = hashi_count(pts, need, 2)
+        if not done or len(sols) != 1:
+            br.append("not unique")
+    return {"rule_breaks": br}
+
+
+def hashi_text(puz, blank=False):
+    w, h = puz["width"], puz["height"]
+    g = [["." for _ in range(w)] for _ in range(h)]
+    for x, y, k in puz["islands"]:
+        g[y][x] = str(k)
+    if not blank:
+        for a, b, k in puz["bridges"]:
+            (x1, y1, _), (x2, y2, _) = puz["islands"][a], puz["islands"][b]
+            ch = ("-" if k == 1 else "=") if y1 == y2 else ("|" if k == 1 else "H")
+            for x in range(x1, x2 + 1):
+                for y in range(y1, y2 + 1):
+                    if g[y][x] == ".":
+                        g[y][x] = ch
+    return "\n".join("".join(r) for r in g)
+
+
+def hashi_range(n, w, h, isl, tries):
+    made, br, distinct, sizes, grades, nd = 0, 0, set(), [], {}, []
+    for sd in range(1, n + 1):
+        puz = hashi(sd, w, h, isl, tries)
+        if puz is None:
+            continue
+        made += 1
+        br += len(hashi_stats(puz)["rule_breaks"])
+        distinct.add(json.dumps(puz["islands"]))
+        sizes.append(len(puz["islands"])); nd.append(puz["nodes"])
+        grades[puz["grade"]] = grades.get(puz["grade"], 0) + 1
+    p50 = lambda v: sorted(v)[len(v) // 2] if v else None
+    return {"seeds": n, "made": made, "rule_breaks": br, "distinct": len(distinct), "islands_p50": p50(sizes),
+            "islands_min": min(sizes) if sizes else None, "grades": grades, "nodes_p50": p50(nd),
+            "nodes_max": max(nd) if nd else None}
+
+
 # --- racetrack: closed spline circuit from a perturbed convex hull ---------------------------
 
 def _rt_hull(pts):
@@ -9870,6 +10079,17 @@ def main(argv=None):
     s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
     s.add_argument("--out")
 
+    s = sub.add_parser("hashi", help="hashi (bridges) puzzles: grown island network -> bridge totals, kept when the search finds exactly one bridging")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=9)
+    s.add_argument("--height", type=int, default=9)
+    s.add_argument("--islands", type=int, default=14)
+    s.add_argument("--tries", type=int, default=30)
+    s.add_argument("--blank", action="store_true", help="text render without bridges")
+    s.add_argument("--solve", help="text file of rows (island totals 1-8 or .) to count bridgings of")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
+    s.add_argument("--out")
     s = sub.add_parser("life", help="Life-like and Generations cellular automata from a rule string (B3/S23, B2/S/C3), period detection")
     s.add_argument("--rule", help="B/S rule (default B3/S23), S/B like 23/3, Generations B2/S/C3 or /2/3, a trailing H (hex) or V (von Neumann), Larger than Life R5,C0,M1,S34..58,B34..45,NM, or a name: " + ", ".join(list(LIFE_RULES) + list(LTL_RULES)))
     s.add_argument("--seed", default="0")
@@ -10311,6 +10531,35 @@ def main(argv=None):
             return 2
         puz["rule_breaks"] = slitherlink_stats(puz)["rule_breaks"]
         text = json.dumps(puz) if a.json else slitherlink_text(puz, a.blank)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                print(text, file=f)
+        print(text)
+    elif a.cmd == "hashi":
+        if a.solve:
+            try:
+                w, h, pts, need = hashi_parse([r.strip() for r in read_text(a.solve, p, "puzzle file").splitlines() if r.strip()])
+            except ValueError as e:
+                p.error("hashi: bad puzzle file: %s" % e)
+            st = {}
+            sols, done = hashi_count(pts, need, 2, 20000, st)
+            edges, _ = hashi_edges(pts)
+            print(json.dumps({"solutions": len(sols), "unique": len(sols) == 1 and done, "search_complete": done,
+                              "nodes": st["nodes"],
+                              "bridges": [[edges[e][0], edges[e][1], k] for e, k in enumerate(sols[0]) if k] if sols else None}))
+            return 0 if len(sols) == 1 and done else 1
+        if a.width < 3 or a.height < 3 or a.islands < 2:
+            p.error("hashi: need a grid at least 3x3 and --islands >= 2")
+        if a.range:
+            res = hashi_range(a.range, a.width, a.height, a.islands, a.tries)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        puz = hashi(a.seed, a.width, a.height, a.islands, a.tries)
+        if puz is None:
+            print(json.dumps({"error": "no unique hashi in %d tries; raise --tries or lower --islands" % a.tries}))
+            return 2
+        puz["rule_breaks"] = hashi_stats(puz)["rule_breaks"]
+        text = json.dumps(puz) if a.json else hashi_text(puz, a.blank)
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 print(text, file=f)

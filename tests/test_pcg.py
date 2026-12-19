@@ -1580,6 +1580,79 @@ class TestPieces(unittest.TestCase):
         self.assertLess(c["tgm3"]["max_drought"], c["tgm1"]["max_drought"])
 
 
+class TestHashi(unittest.TestCase):
+    @staticmethod
+    def brute(isl, need):
+        """Every 0/1/2 assignment to the visible pairs that meets the sums, crosses nothing and is connected."""
+        import itertools
+        edges, cross = pcg.hashi_edges(isl)
+        count = 0
+        for v in itertools.product((0, 1, 2), repeat=len(edges)):
+            if any(v[a] and v[b] for a, b in cross):
+                continue
+            sums = [0] * len(isl)
+            for (i, j), k in zip(edges, v):
+                sums[i] += k; sums[j] += k
+            if sums != need:
+                continue
+            seen, todo = {0}, [0]
+            while todo:
+                i = todo.pop()
+                for (a, b), k in zip(edges, v):
+                    if k and i in (a, b) and a + b - i not in seen:
+                        seen.add(a + b - i); todo.append(a + b - i)
+            count += len(seen) == len(isl)
+        return count
+
+    def test_count_equals_brute_force(self):
+        rng = pcg.Rng(5, "t")
+        for _ in range(12):
+            isl, br = pcg.hashi_grow(rng, 6, 6, 6)
+            need = [0] * len(isl)
+            for (a, b), k in br.items():
+                need[a] += k; need[b] += k
+            edges, _ = pcg.hashi_edges(isl)
+            if len(edges) > 11:
+                continue
+            sols, done = pcg.hashi_count(isl, need, cap=500)
+            self.assertTrue(done)
+            self.assertEqual(len(sols), self.brute(isl, need), (isl, need))
+        # a plus shape: the crossing pair may not both carry bridges
+        isl = [(1, 0), (0, 1), (2, 1), (1, 2)]
+        self.assertEqual(len(pcg.hashi_edges(isl)[1]), 1)
+
+    def test_generator_unique_and_deterministic(self):
+        for kw in ({}, {"w": 13, "h": 13, "n": 30}):
+            for seed in (1, 2, 3):
+                p1 = pcg.hashi(seed, **kw)
+                self.assertIsNotNone(p1)
+                self.assertEqual(p1, pcg.hashi(seed, **kw))
+                self.assertEqual(pcg.hashi_stats(p1)["rule_breaks"], [])
+                self.assertIn(p1["grade"], ("easy", "medium", "hard"))
+
+    def test_golden(self):
+        golden = hashlib.sha256(json.dumps(pcg.hashi(7), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "c1a26ed26345916e")
+
+    def test_checker_catches_bad_sum_and_range(self):
+        p = pcg.hashi(1)
+        bad = json.loads(json.dumps(p))
+        bad["islands"][0][2] += 1
+        self.assertTrue(pcg.hashi_stats(bad)["rule_breaks"])
+        r = pcg.hashi_range(6, 9, 9, 14, 30)
+        self.assertEqual((r["made"], r["rule_breaks"], r["distinct"]), (6, 0, 6))
+
+    def test_cli_solve(self):
+        import tempfile, subprocess
+        p = pcg.hashi(4)
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
+            f.write(pcg.hashi_text(p, blank=True))
+        r = subprocess.run([sys.executable, pcg.__file__, "hashi", "--solve", f.name], capture_output=True, text=True)
+        os.unlink(f.name)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["bridges"], p["bridges"])
+
+
 class TestSlitherlink(unittest.TestCase):
     @staticmethod
     def brute(w, h, clues):
