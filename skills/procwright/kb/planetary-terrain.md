@@ -1,5 +1,7 @@
 # Planetary terrain: whole worlds that obey physics
 
+Harvest ids: hesiod (https://github.com/ottolink-dev/Hesiod), top100 (https://www.redblobgames.com/maps/terrain-from-noise/).
+
 Load for: a whole planet or moon, alien worlds (airless, lava, super-Earth, ice moon, dead world), planet maps for a space game, "scientifically accurate terrain". Tool: `scripts/planet.py` (needs numpy, scipy, Pillow; the one procwright script that is not standard library). Harvested 2026-12-18 from the terrain harvest (100 sources plus Hesiod); sources at the end.
 
 ## Work on the sphere, not the plane
