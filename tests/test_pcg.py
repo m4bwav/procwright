@@ -447,6 +447,27 @@ class TestGrids(unittest.TestCase):
         self.assertTrue(d["keylock"]["solvable"])
         self.assertIn("valve", d["graph"]["rules"])
 
+    def test_conlang_phonotactics_and_distinct(self):
+        x = pcg.conlang(1)
+        self.assertEqual(x, pcg.conlang(1))
+        digest = hashlib.sha256(json.dumps(x, ensure_ascii=False).encode()).hexdigest()[:16]
+        self.assertEqual(digest, "10ad81ea7cdb67ee")
+        self.assertEqual(pcg.conlang_stats(x)["rule_breaks"], [])
+        self.assertEqual(len(x["places"]), 8)
+        self.assertEqual(len(x["people"]), 8)
+        lang = x["lang"]
+        # a phoneme outside the inventory, a banned pair and a geminate are all rejected
+        self.assertFalse(pcg.conlang_valid(lang, ["a", "q", "a"]))
+        a, b = next(p for p in lang["bans"] if p[0] != "V")
+        self.assertFalse(pcg.conlang_valid(lang, ["a", a, b, "a"]))
+        self.assertFalse(pcg.conlang_valid(lang, ["k", "a", "t", "t", "a"]))
+        bad = dict(x, lexicon=x["lexicon"] + [{"ph": ["a", "q"], "text": "aq", "gloss": "x"}])
+        self.assertTrue(pcg.conlang_stats(bad)["rule_breaks"])
+        r = pcg.conlang_range(20)
+        self.assertEqual(r["rule_breaks"], 0)
+        self.assertEqual(r["distinct"], 20)
+        self.assertLess(r["cross_pass_p50"], 0.2)
+
     def test_history_chronicle_replays(self):
         x = pcg.history(1)
         self.assertEqual(x, pcg.history(1))

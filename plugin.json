@@ -1,6 +1,6 @@
 {
   "name": "procwright",
-  "version": "0.36.0",
+  "version": "0.37.0",
   "description": "Procedural generation with the proof: seeded generators that replay on every platform, noise and terrain, Poisson-disc scatter, caves, BSP and walk dungeons, wave function collapse, L-systems, Tracery grammars and Markov names, checked by determinism tests, connectivity and solvability checks, expressive range over many seeds and seed contact sheets. Standard-library Python CLI plus a technique knowledge base with the gotchas agents get wrong. Evergreen.",
   "author": { "name": "Mark Rogers" },
   "license": "MIT",

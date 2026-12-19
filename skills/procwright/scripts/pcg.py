@@ -43,7 +43,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.36.0"
+VERSION = "0.37.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -3247,6 +3247,240 @@ def sokoban_range(n, w=9, h=8, boxes=3, pulls=300, tries=20, limit=200000):
             "pushes": {"min": pushes[0] if pushes else None, "p50": q(0.5), "p90": q(0.9), "max": pushes[-1] if pushes else None}}
 
 
+# ---------------------------------------------------------------- conlang
+CL_STOPS = ["p", "t", "k", "b", "d", "g", "q", "ʔ"]
+CL_FRIC = ["f", "s", "ʃ", "x", "h", "v", "z", "θ"]
+CL_NASAL = ["m", "n", "ŋ"]
+CL_LIQ = ["l", "r", "w", "j"]
+CL_VOWELS = ["a", "e", "i", "o", "u", "ə", "aː", "iː", "uː"]
+CL_ORDER = CL_STOPS + CL_FRIC + CL_NASAL + CL_LIQ + CL_VOWELS
+CL_SPELL = {"ʔ": ["'"], "ʃ": ["sh", "sch", "š"], "x": ["kh", "x", "ch"], "θ": ["th", "þ"], "ŋ": ["ng", "ñ"],
+            "j": ["y", "j"], "ə": ["ë", "y"], "aː": ["aa", "á"], "iː": ["ii", "í"], "uː": ["uu", "ú"]}
+CL_GLOSS = ["water", "river", "stone", "hill", "mountain", "sea", "sun", "moon", "fire", "tree", "forest", "town",
+            "fort", "king", "mother", "father", "child", "bird", "wolf", "horse", "red", "black", "white", "great",
+            "old", "new", "north", "south", "gold", "iron", "star", "sky", "wind", "road", "field", "lake", "island",
+            "bridge", "death", "home"]
+CL_PLACE_HEAD = ["town", "fort", "river", "hill", "lake", "field", "island", "bridge"]
+CL_PLACE_MOD = ["stone", "black", "white", "red", "old", "new", "north", "south", "gold", "iron", "wolf", "bird",
+                "horse", "star", "sun", "moon", "great", "king", "sea", "wind", "tree"]
+
+
+def _cl_take(rng, pool, k):
+    pool = list(pool)
+    out = []
+    for _ in range(min(k, len(pool))):
+        out.append(pool.pop(rng.below(len(pool))))
+    return sorted(out, key=CL_ORDER.index)
+
+
+def conlang_lang(seed):
+    """A language: phoneme inventory, syllable structure, phonotactic bans and a spelling."""
+    rng = Rng(seed, "conlang")
+    stops = _cl_take(rng, CL_STOPS, rng.range(3, 6))
+    fric = _cl_take(rng, CL_FRIC, rng.range(1, 4))
+    nasal = _cl_take(rng, CL_NASAL, rng.range(1, 3))
+    liq = _cl_take(rng, CL_LIQ, rng.range(1, 4))
+    vowels = sorted(set(["a", "i", "u"] + _cl_take(rng, ["e", "o"] + CL_VOWELS[5:], rng.range(0, 4))), key=CL_ORDER.index)
+    cons = stops + fric + nasal + liq
+    onset_req = rng.chance(1, 3)
+    lr = [c for c in liq if c in ("l", "r")]
+    cluster = bool(lr) and rng.chance(2, 5)
+    coda = rng.pick(["", "N", "N", "C", "C"])
+    if coda == "N":
+        coda_set = nasal[:]
+    elif coda == "C":
+        coda_set = _cl_take(rng, [c for c in cons if c not in ("ʔ", "h", "w", "j")], rng.range(2, 5))
+    else:
+        coda_set = []
+    bans = []
+    if coda_set:
+        for _ in range(rng.range(2, 4)):
+            pr = [rng.pick(coda_set), rng.pick(cons)]
+            if pr not in bans:
+                bans.append(pr)
+    if rng.chance(1, 2):
+        bans.append(["V", "V"])  # no hiatus: two vowels never meet
+    spell = {}
+    for ph in cons + vowels:
+        opts = CL_SPELL.get(ph, [ph])
+        g = rng.pick(opts)
+        if g in spell.values():
+            g = next((o for o in opts if o not in spell.values()), ph + "'")
+        spell[ph] = g
+    pattern = ("C" if onset_req else "(C)") + ("(L)" if cluster else "") + "V" + {"": "", "N": "(N)", "C": "(C)"}[coda]
+    lo = rng.range(1, 2)
+    return {"seed": str(seed), "consonants": cons, "vowels": vowels, "liquids": lr,
+            "onset_required": onset_req, "cluster": cluster, "coda_set": coda_set, "bans": bans,
+            "spell": spell, "pattern": pattern, "syllables": [lo, lo + rng.range(1, 2)]}
+
+
+def conlang_valid(lang, ph):
+    """Does phoneme list `ph` obey lang's inventory, bans and syllable structure? (independent parse, not the generator)"""
+    cons, vow = set(lang["consonants"]), set(lang["vowels"])
+    if not ph or any(p not in cons and p not in vow for p in ph):
+        return False
+    for a, b in zip(ph, ph[1:]):
+        if a == b and a in cons:
+            return False
+        for x, y in lang["bans"]:
+            if (x == a or (x == "V" and a in vow)) and (y == b or (y == "V" and b in vow)):
+                return False
+    liq, codas, n = set(lang["liquids"]), set(lang["coda_set"]), len(ph)
+    obstr = cons - set(CL_NASAL) - set(CL_LIQ)
+    reach = {(0, 0)}
+    frontier = [(0, 0)]
+    while frontier:
+        i, s = frontier.pop()
+        onsets = [] if lang["onset_required"] else [0]
+        if i < n and ph[i] in cons:
+            onsets.append(1)
+            if lang["cluster"] and i + 1 < n and ph[i] in obstr and ph[i + 1] in liq:
+                onsets.append(2)
+        for o in onsets:
+            j = i + o
+            if j < n and ph[j] in vow:
+                for k in ([j + 1, j + 2] if j + 1 < n and ph[j + 1] in codas else [j + 1]):
+                    if (k, s + 1) not in reach:
+                        reach.add((k, s + 1))
+                        frontier.append((k, s + 1))
+    lo, hi = lang["syllables"]
+    return any((n, s) in reach for s in range(lo, hi + 1))
+
+
+def conlang_spell(lang, ph):
+    return "".join(lang["spell"].get(p, "?") for p in ph)
+
+
+def _cl_syl(rng, lang):
+    cons = lang["consonants"]
+    obstr = [c for c in cons if c not in CL_NASAL and c not in CL_LIQ]
+    out = []
+    if lang["onset_required"] or rng.chance(3, 4):
+        c = rng.pick(cons)
+        out.append(c)
+        if lang["cluster"] and c in obstr and rng.chance(1, 4):
+            out.append(rng.pick(lang["liquids"]))
+    out.append(rng.pick(lang["vowels"]))
+    if lang["coda_set"] and rng.chance(1, 3):
+        out.append(rng.pick(lang["coda_set"]))
+    return out
+
+
+def conlang_word(rng, lang, syl=None):
+    lo, hi = lang["syllables"]
+    for _ in range(500):
+        ph = []
+        for _ in range(syl or rng.range(lo, hi)):
+            ph += _cl_syl(rng, lang)
+        if conlang_valid(dict(lang, syllables=[1, 9]) if syl else lang, ph):
+            return ph
+    raise ValueError("conlang: no valid word in 500 tries")
+
+
+def _cl_name_lang(lang, kind):
+    lo, hi = lang["syllables"]
+    return dict(lang, syllables=[lo, hi * 2] if kind == "places" else [lo, hi + 1])
+
+
+def conlang(seed, words=40, places=8, people=8):
+    """Language + lexicon + place names (compounds of two lexicon roots) + person names, all obeying the phonotactics."""
+    lang = conlang_lang(seed)
+    rng = Rng(seed, "conlang-lex")
+    glosses = CL_GLOSS[:words] + ["w%d" % i for i in range(len(CL_GLOSS), words)]
+    lex, used = {}, set()
+    for g in glosses:
+        while True:
+            ph = conlang_word(rng, lang)
+            if tuple(ph) not in used:
+                used.add(tuple(ph))
+                lex[g] = ph
+                break
+
+    def entry(ph, gl, cap=False):
+        t = conlang_spell(lang, ph)
+        return {"ph": ph, "text": t[:1].upper() + t[1:] if cap else t, "gloss": gl}
+
+    mods = [m for m in CL_PLACE_MOD if m in lex] or list(lex)
+    heads = [h for h in CL_PLACE_HEAD if h in lex] or list(lex)
+    pl_lang, pp_lang = _cl_name_lang(lang, "places"), _cl_name_lang(lang, "people")
+    pl, seen = [], set(used)
+    for _ in range(places * 40):
+        if len(pl) == places:
+            break
+        mod, head = rng.pick(mods), rng.pick(heads)
+        ph = lex[mod] + lex[head]
+        if mod != head and conlang_valid(pl_lang, ph) and tuple(ph) not in seen:
+            seen.add(tuple(ph))
+            pl.append(entry(ph, mod + "-" + head, True))
+    pp = []
+    suffix = conlang_word(rng, lang, 1)
+    for _ in range(people * 40):
+        if len(pp) == people:
+            break
+        root = conlang_word(rng, lang)
+        ph = root + suffix if rng.chance(1, 2) else root
+        if conlang_valid(pp_lang, ph) and tuple(ph) not in seen:
+            seen.add(tuple(ph))
+            pp.append(entry(ph, "person", True))
+    return {"lang": lang, "lexicon": [entry(lex[g], g) for g in glosses], "places": pl, "people": pp}
+
+
+def conlang_stats(cl):
+    """Independent checks: every word parses under its language, spells as stored, spelling is one grapheme per phoneme."""
+    lang, breaks = cl["lang"], []
+    if len(set(lang["spell"].values())) != len(lang["spell"]):
+        breaks.append("spelling not one grapheme per phoneme")
+    for kind, lg in (("lexicon", lang), ("places", _cl_name_lang(lang, "places")), ("people", _cl_name_lang(lang, "people"))):
+        for w in cl[kind]:
+            if not conlang_valid(lg, w["ph"]):
+                breaks.append("%s %s breaks phonotactics" % (kind, w["text"]))
+            if conlang_spell(lang, w["ph"]).lower() != w["text"].lower():
+                breaks.append("%s %s spelled wrong" % (kind, w["text"]))
+    if len({tuple(w["ph"]) for w in cl["lexicon"]}) != len(cl["lexicon"]):
+        breaks.append("lexicon has homophones")
+    return {"pattern": lang["pattern"], "inventory": len(lang["consonants"]) + len(lang["vowels"]),
+            "words": len(cl["lexicon"]), "places": len(cl["places"]), "people": len(cl["people"]), "rule_breaks": breaks}
+
+
+def conlang_cross(a, b):
+    """Share of b's lexicon that would also be legal words of a (lower = more distinct), and inventory Jaccard."""
+    ia = set(a["lang"]["consonants"] + a["lang"]["vowels"])
+    ib = set(b["lang"]["consonants"] + b["lang"]["vowels"])
+    ok = sum(conlang_valid(a["lang"], w["ph"]) for w in b["lexicon"])
+    return {"cross_pass": round(ok / max(1, len(b["lexicon"])), 3), "jaccard": round(len(ia & ib) / len(ia | ib), 3)}
+
+
+def conlang_range(n, words=40):
+    langs = [conlang(s, words) for s in range(1, n + 1)]
+    breaks = sum(len(conlang_stats(c)["rule_breaks"]) for c in langs)
+    cross, jac = [], []
+    for i, a in enumerate(langs):
+        for j, b in enumerate(langs):
+            if i != j:
+                r = conlang_cross(a, b)
+                cross.append(r["cross_pass"])
+                jac.append(r["jaccard"])
+    sig = {(tuple(c["lang"]["consonants"]), tuple(c["lang"]["vowels"]), c["lang"]["pattern"]) for c in langs}
+    q = lambda v, f: sorted(v)[int(f * (len(v) - 1))] if v else 0
+    return {"languages": n, "rule_breaks": breaks, "distinct": len(sig),
+            "patterns": sorted({c["lang"]["pattern"] for c in langs}),
+            "cross_pass_p50": q(cross, 0.5), "cross_pass_p90": q(cross, 0.9), "cross_pass_max": max(cross or [0]),
+            "jaccard_p50": q(jac, 0.5)}
+
+
+def conlang_text(cl):
+    lang = cl["lang"]
+    show = lambda ps: " ".join(p if lang["spell"][p] == p else "%s<%s>" % (p, lang["spell"][p]) for p in ps)
+    out = ["language %s  syllable %s  words of %d-%d syllables" % (lang["seed"], lang["pattern"], lang["syllables"][0], lang["syllables"][1]),
+           "consonants: " + show(lang["consonants"]), "vowels: " + show(lang["vowels"])]
+    if lang["bans"]:
+        out.append("banned: " + ", ".join(a + b for a, b in lang["bans"]))
+    out.append("lexicon: " + ", ".join("%s '%s'" % (w["text"], w["gloss"]) for w in cl["lexicon"]))
+    out.append("places: " + ", ".join("%s '%s'" % (w["text"], w["gloss"]) for w in cl["places"]))
+    out.append("people: " + ", ".join(w["text"] for w in cl["people"]))
+    return out
+
+
 # ---------------------------------------------------------------- history
 HIST_SYL = ["ar", "bel", "cor", "dun", "el", "fal", "gor", "har", "is", "kel", "lor", "mar", "nor", "or", "quel",
             "ran", "sar", "tor", "ul", "val", "wen", "yr", "zan", "ath", "eth", "ond"]
@@ -4455,6 +4689,16 @@ def main(argv=None):
     s.add_argument("-n", type=int, default=10)
     s.add_argument("--stats", action="store_true", help="print the expressive-range stats only")
 
+    s = sub.add_parser("conlang", help="constructed language: phoneme inventory, syllable structure, bans, spelling; lexicon, place and person names checked against the phonotactics")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--words", type=int, default=40)
+    s.add_argument("--places", type=int, default=8)
+    s.add_argument("--people", type=int, default=8)
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--stats", action="store_true", help="phonotactic and spelling checks only")
+    s.add_argument("--range", type=int, default=0, help="checks and distinctness over seeds 1..N")
+    s.add_argument("--out")
+
     s = sub.add_parser("history", help="faction history: wars, alliances, splits and falls on a region graph, as a dated chronicle checked by replay")
     s.add_argument("--seed", default="0")
     s.add_argument("--regions", type=int, default=16)
@@ -4640,6 +4884,24 @@ def main(argv=None):
                 print(text)
         else:
             emit_grid(grid, a.out)
+    elif a.cmd == "conlang":
+        if a.words < 1 or a.places < 0 or a.people < 0:
+            p.error("conlang: need --words >= 1, --places >= 0, --people >= 0")
+        if a.range:
+            res = conlang_range(a.range, a.words)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        cl = conlang(a.seed, a.words, a.places, a.people)
+        if a.stats:
+            st = conlang_stats(cl)
+            print(json.dumps(st, ensure_ascii=False))
+            return 0 if not st["rule_breaks"] else 1
+        text = json.dumps(cl, ensure_ascii=False) if a.json else "\n".join(conlang_text(cl))
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+        else:
+            sys.stdout.buffer.write((text + "\n").encode("utf-8"))
     elif a.cmd == "history":
         if a.regions < 2 or a.factions < 1 or a.years < 1:
             p.error("history: need --regions >= 2, --factions >= 1, --years >= 1")
