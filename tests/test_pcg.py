@@ -758,3 +758,58 @@ class TestPatrol(unittest.TestCase):
         st = json.loads(r.stdout)
         self.assertEqual(st["connected_share"], 1.0)
         self.assertGreater(st["diversity"], 0.2)
+
+
+class TestAutotile(unittest.TestCase):
+    def test_blob47_set(self):
+        self.assertEqual(len(pcg.BLOB47), 47)
+        self.assertEqual(pcg.BLOB47[0], 0)
+        self.assertEqual(pcg.BLOB47[-1], 255)
+        for m in range(256):
+            self.assertIn(pcg.blob_reduce(m), pcg.BLOB_INDEX)
+        # a lone corner never survives without both edges
+        self.assertEqual(pcg.blob_reduce(2), 0)
+        self.assertEqual(pcg.blob_reduce(1 | 2 | 4), 7)
+
+    def test_small_cases(self):
+        t, st = pcg.autotile(["...", ".#.", "..."])
+        self.assertEqual(t[1][1], pcg.BLOB_INDEX[0])
+        self.assertEqual(st["solid"], 1)
+        t, st = pcg.autotile(["###"] * 3, edge=True)
+        self.assertEqual({i for r in t for i in r}, {46})
+        t, st = pcg.autotile(["###"] * 3, edge=False)
+        self.assertEqual(t[1][1], 46)
+        self.assertEqual(pcg.BLOB47[t[0][0]], 4 | 8 | 16)
+        self.assertEqual(st["rule_breaks"], 0)
+
+    def test_generators_consistent(self):
+        used = set()
+        for gen in ("cave", "walk", "sieve", "ruin", "bsp", "maze"):
+            for sd in (1, 2, 3):
+                t, st = pcg.autotile(pcg.GENERATORS[gen](sd, 48, 24))
+                self.assertEqual(st["rule_breaks"], 0, (gen, sd))
+                self.assertEqual(pcg.autotile_stats(t)["hist"], st["hist"])
+                used |= {int(k) for k in st["hist"]}
+        self.assertGreaterEqual(len(used), 40)
+
+    def test_stats_catch_tamper(self):
+        t, _ = pcg.autotile(pcg.GENERATORS["cave"](2, 40, 20))
+        y, x = next((y, x) for y, r in enumerate(t) for x, i in enumerate(r) if i == 46)
+        t[y][x] = 0
+        self.assertGreater(pcg.autotile_stats(t)["rule_breaks"], 0)
+
+    def test_golden(self):
+        t, _ = pcg.autotile(pcg.GENERATORS["ruin"](7, 48, 24))
+        h = hashlib.sha256("\n".join(pcg.autotile_text(t)).encode()).hexdigest()[:16]
+        self.assertEqual(h, "e7be74ef152298d6")
+
+    def test_cli(self):
+        exe = [sys.executable, os.path.join(SK, "scripts", "pcg.py"), "autotile"]
+        r = subprocess.run(exe + ["--gen", "walk", "--range", "5"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["rule_breaks"], 0)
+        r = subprocess.run(exe, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("grid file or --gen", r.stderr)
+        r = subprocess.run(exe + ["no_such_grid.txt"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
