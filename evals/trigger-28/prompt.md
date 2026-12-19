@@ -1,0 +1,1 @@
+I need random names for the villages and NPCs in my game, a few hundred of them, and they should sound like they belong together instead of being pulled from a list. Same seed should give the same names.

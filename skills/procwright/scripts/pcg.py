@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.41.0"
+VERSION = "0.42.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2970,9 +2970,76 @@ LIFE_RULES = {"life": "B3/S23", "highlife": "B36/S23", "seeds": "B2/S", "daynigh
               "brian": "B2/S/C3", "starwars": "B2/S345/C4", "frogs": "B34/S12/C3"}
 
 
+LTL_RULES = {"bosco": "R5,C0,M1,S34..58,B34..45,NM", "majority": "R4,C0,M1,S41..81,B41..81,NM",
+             "waffle": "R7,C0,M1,S100..200,B75..170,NM", "globe": "R8,C0,M0,S163..223,B74..252,NM"}
+
+
+def ltl_rule(t):
+    """Larger than Life rule 'R5,C0,M1,S34..58,B34..45,NM' (Golly/Evans): range R, C states
+    (0 or 2 = two-state), M1 counts the cell itself, S/B count ranges, N = M Moore, N von Neumann,
+    H hexagonal. Returns (birth, survive, states, (hood, r, mid))."""
+    d = {}
+    for part in t.split(","):
+        if not part:
+            continue
+        k, v = part[0], part[1:]
+        if k in d or k not in "RCMSBN":
+            raise ValueError("bad LtL part %r" % part)
+        d[k] = v
+    if not d.get("R", "").isdigit() or not 1 <= int(d["R"]) <= 50:
+        raise ValueError("LtL needs R1..R50")
+    r = int(d["R"])
+    if not d.get("C", "0").isdigit():
+        raise ValueError("LtL C must be a number")
+    c = int(d.get("C", "0") or 0)
+    c = 2 if c in (0, 1) else c
+    if not 2 <= c <= 36:
+        raise ValueError("states must be 2-36")
+    mid = d.get("M", "0")
+    if mid not in ("0", "1"):
+        raise ValueError("LtL M must be 0 or 1")
+    hood = {"M": "moore", "N": "vonneumann", "H": "hex", "": "moore"}.get(d.get("N", "M"))
+    if hood is None:
+        raise ValueError("LtL N must be M, N or H")
+    top = len(life_offsets(hood, r)) + (mid == "1")
+    sets = []
+    for k in "BS":
+        out = set()
+        for rng in filter(None, d.get(k, "").split(";")):
+            lo, _, hi = rng.partition("..")
+            if not lo.isdigit() or (hi and not hi.isdigit()):
+                raise ValueError("bad LtL range %r" % rng)
+            lo, hi = int(lo), int(hi or lo)
+            if hi > top or lo > hi:
+                raise ValueError("LtL range %s..%s outside 0..%d" % (lo, hi, top))
+            out.update(range(lo, hi + 1))
+        sets.append(frozenset(out))
+    return sets[0], sets[1], c, (hood, r, mid == "1")
+
+
+def life_offsets(hood, r=1):
+    """Neighbour offsets (not the cell itself). Hex is Golly's skewed square grid:
+    (x+1,y-1) and (x-1,y+1) are not neighbours, so |dx-dy| <= r."""
+    out = []
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            if (dx or dy) and (hood == "moore" or (hood == "vonneumann" and abs(dx) + abs(dy) <= r)
+                               or (hood == "hex" and abs(dx - dy) <= r)):
+                out.append((dx, dy))
+    return out
+
+
 def life_rule(text):
-    """Parse a rule string into (birth set, survive set, states). states 2 = Life-like."""
+    """Parse a rule string into (birth set, survive set, states), plus a fourth item
+    (hood, range, count-self) for anything but the Moore range-1 neighbourhood:
+    a trailing H (hex, 6 neighbours) or V (von Neumann, 4) on a B/S rule, or a Larger than Life rule."""
     t = LIFE_RULES.get(text.strip().lower(), text).strip().upper().replace(" ", "")
+    t = LTL_RULES.get(t.lower(), t)
+    if t[:1] == "R" and "," in t:
+        return ltl_rule(t)
+    hood = {"H": "hex", "V": "vonneumann"}.get(t[-1:]) if len(t) > 1 else None
+    if hood:
+        t = t[:-1]
     b = s = None
     c = 2
     parts = t.split("/")
@@ -2996,24 +3063,86 @@ def life_rule(text):
         s, b = parts[0], parts[1]
         if len(parts) == 3:
             c = int(parts[2] or 2)
-    if any(ch in "9" for ch in b + s):
-        raise ValueError("neighbour counts are 0-8")
+    top = {"hex": 6, "vonneumann": 4}.get(hood, 8)
+    if any(int(ch) > top for ch in b + s):
+        raise ValueError("neighbour counts are 0-%d" % top)
     if not 2 <= c <= 36:
         raise ValueError("states must be 2-36")
-    return frozenset(int(ch) for ch in b), frozenset(int(ch) for ch in s), c
+    out = (frozenset(int(ch) for ch in b), frozenset(int(ch) for ch in s), c)
+    return out + ((hood, 1, False),) if hood else out
+
+
+def _ranges(vals):
+    out = []
+    for x in sorted(vals):
+        if out and out[-1][1] == x - 1:
+            out[-1][1] = x
+        else:
+            out.append([x, x])
+    return ";".join("%d..%d" % (a, b) if a != b else "%d" % a for a, b in out)
 
 
 def rule_text(rule):
-    b, s, c = rule
+    b, s, c = rule[:3]
+    hood = rule[3] if len(rule) > 3 else None
+    if hood and (hood[1] > 1 or hood[2]):
+        return "R%d,C%d,M%d,S%s,B%s,N%s" % (hood[1], c if c > 2 else 0, hood[2], _ranges(s), _ranges(b),
+                                            {"moore": "M", "vonneumann": "N", "hex": "H"}[hood[0]])
     r = "B%s/S%s" % ("".join(map(str, sorted(b))), "".join(map(str, sorted(s))))
-    return r + ("/C%d" % c if c > 2 else "")
+    return r + ("/C%d" % c if c > 2 else "") + ({"hex": "H", "vonneumann": "V"}.get(hood[0], "") if hood else "")
+
+
+def life_counts(g, hood, r, mid, wrap):
+    """Alive-neighbour counts for any neighbourhood: Moore by a summed-area table, others by offsets."""
+    h, w = len(g), len(g[0])
+    a = [[1 if v == 1 else 0 for v in row] for row in g]
+    if hood == "moore":
+        H, W = (h + 2 * r, w + 2 * r) if wrap else (h, w)
+        S = [[0] * (W + 1) for _ in range(H + 1)]
+        for y in range(H):
+            acc, sy, s1 = 0, S[y], S[y + 1]
+            src = a[(y - r) % h] if wrap else a[y]
+            for x in range(W):
+                acc += src[(x - r) % w] if wrap else src[x]
+                s1[x + 1] = sy[x + 1] + acc
+        out = []
+        for y in range(h):
+            row = []
+            for x in range(w):
+                if wrap:
+                    y0, y1, x0, x1 = y, y + 2 * r + 1, x, x + 2 * r + 1
+                else:
+                    y0, y1, x0, x1 = max(0, y - r), min(h, y + r + 1), max(0, x - r), min(w, x + r + 1)
+                n = S[y1][x1] - S[y0][x1] - S[y1][x0] + S[y0][x0]
+                row.append(n if mid else n - a[y][x])
+            out.append(row)
+        return out
+    offs = life_offsets(hood, r)
+    out = []
+    for y in range(h):
+        row = []
+        for x in range(w):
+            n = a[y][x] if mid else 0
+            for dx, dy in offs:
+                yy, xx = y + dy, x + dx
+                if wrap:
+                    n += a[yy % h][xx % w]
+                elif 0 <= yy < h and 0 <= xx < w:
+                    n += a[yy][xx]
+            row.append(n)
+        out.append(row)
+    return out
 
 
 def life_step(g, rule, wrap=False):
     """One synchronous step. Cells: 0 dead, 1 alive, 2..C-1 dying (Generations).
     Only alive cells count as neighbours."""
-    b, s, c = rule
+    b, s, c = rule[:3]
     h, w = len(g), len(g[0])
+    if len(rule) > 3:
+        cnt = life_counts(g, rule[3][0], rule[3][1], rule[3][2], wrap)
+        return [[(v + 1) % c if v >= 2 else (1 if cnt[y][x] in s else 2 % c) if v == 1
+                 else (1 if cnt[y][x] in b else 0) for x, v in enumerate(row)] for y, row in enumerate(g)]
     out = []
     for y in range(h):
         row = []
@@ -3081,8 +3210,24 @@ def life_parse(lines):
 def life_check(prev, nxt, rule, wrap=False):
     """Count cells of `nxt` that break the rule given `prev`, counting neighbours again
     by a different route (a padded or wrapped copy) so the stepper is checked independently."""
-    b, s, c = rule
+    b, s, c = rule[:3]
     h, w = len(prev), len(prev[0])
+    if len(rule) > 3:
+        hood, r, mid = rule[3]
+        offs = life_offsets(hood, r) + ([(0, 0)] if mid else [])
+        if wrap:
+            pad = [[prev[(y - r) % h][(x - r) % w] for x in range(w + 2 * r)] for y in range(h + 2 * r)]
+        else:
+            edge = [[0] * (w + 2 * r) for _ in range(r)]
+            pad = edge + [[0] * r + row + [0] * r for row in prev] + [e[:] for e in edge]
+        bad = 0
+        for y in range(h):
+            for x in range(w):
+                n = sum(pad[y + r + dy][x + r + dx] == 1 for dx, dy in offs)
+                v = prev[y][x]
+                want = (v + 1) % c if v >= 2 else (1 if n in s else 2 % c) if v == 1 else (1 if n in b else 0)
+                bad += nxt[y][x] != want
+        return bad
     if wrap:
         pad = [prev[(y - 1) % h][-1:] + prev[(y - 1) % h] + prev[(y - 1) % h][:1] for y in range(h + 2)]
     else:
@@ -3096,6 +3241,95 @@ def life_check(prev, nxt, rule, wrap=False):
             want = (v + 1) % c if v >= 2 else (1 if n in s else 2 % c) if v == 1 else (1 if n in b else 0)
             bad += nxt[y][x] != want
     return bad
+
+
+def life_rle(g, rule=None):
+    """Golly RLE text for a grid: b/o for two states, ./A-X for Generations (A = alive)."""
+    states = rule[2] if rule else max([v for row in g for v in row] + [1]) + 1
+    sym = (lambda v: "bo"[v]) if states <= 2 else (lambda v: "." if v == 0 else chr(64 + v))
+    head = "x = %d, y = %d" % (len(g[0]) if g else 0, len(g)) + (", rule = %s" % rule_text(rule) if rule else "")
+    toks, blank = [], 0
+    for i, row in enumerate(g):
+        runs, prev, n = [], None, 0
+        for v in row:
+            if v == prev:
+                n += 1
+            else:
+                if prev is not None:
+                    runs.append((n, prev))
+                prev, n = v, 1
+        if prev is not None:
+            runs.append((n, prev))
+        if runs and runs[-1][1] == 0:
+            runs.pop()
+        blank += i > 0
+        if not runs:
+            continue
+        if blank:
+            toks.append("%d$" % blank if blank > 1 else "$")
+        blank = 0
+        toks.extend(("%d%s" % (k, sym(v)) if k > 1 else sym(v)) for k, v in runs)
+    toks.append("!")
+    lines, cur = [], ""
+    for t in toks:
+        if len(cur) + len(t) > 70:
+            lines.append(cur)
+            cur = ""
+        cur += t
+    return [head] + lines + [cur]
+
+
+def life_rle_parse(lines):
+    """Read Golly RLE (comments #, header x/y/rule, runs of b o . A-X $ !). Returns (grid, rule string or None)."""
+    w = h = None
+    rule = None
+    body = []
+    for ln in lines:
+        t = ln.strip()
+        if not t or t.startswith("#"):
+            continue
+        if w is None and t.replace(" ", "").startswith("x="):
+            for kv in t.split(","):
+                k, _, v = kv.partition("=")
+                k, v = k.strip().lower(), v.strip()
+                if k == "x":
+                    w = int(v)
+                elif k == "y":
+                    h = int(v)
+                elif k == "rule":
+                    rule = t.split("=", 3)[-1].strip() if "rule" in t else v
+            continue
+        body.append(t)
+    if w is None:
+        raise ValueError("RLE has no 'x = , y =' header")
+    rows, row, n = [], [], ""
+    for ch in "".join(body):
+        if ch.isdigit():
+            n += ch
+            continue
+        if ch.isspace():
+            continue
+        k = int(n or 1)
+        n = ""
+        if ch == "!":
+            break
+        if ch == "$":
+            rows.append(row)
+            rows.extend([] for _ in range(k - 1))
+            row = []
+        elif ch in "b.":
+            row += [0] * k
+        elif ch == "o":
+            row += [1] * k
+        elif "A" <= ch <= "X":
+            row += [ord(ch) - 64] * k
+        else:
+            raise ValueError("bad RLE symbol %r" % ch)
+    rows.append(row)
+    w = max([w] + [len(r) for r in rows])
+    h = max(h or 0, len(rows))
+    rows += [[] for _ in range(h - len(rows))]
+    return [r + [0] * (w - len(r)) for r in rows], rule
 
 
 def life_png(path, g, scale=4, states=2):
@@ -5562,15 +5796,16 @@ def main(argv=None):
     s.add_argument("--out")
 
     s = sub.add_parser("life", help="Life-like and Generations cellular automata from a rule string (B3/S23, B2/S/C3), period detection")
-    s.add_argument("--rule", default="B3/S23", help="B/S rule, S/B like 23/3, Generations B2/S/C3 or /2/3, or a name: " + ", ".join(LIFE_RULES))
+    s.add_argument("--rule", help="B/S rule (default B3/S23), S/B like 23/3, Generations B2/S/C3 or /2/3, a trailing H (hex) or V (von Neumann), Larger than Life R5,C0,M1,S34..58,B34..45,NM, or a name: " + ", ".join(list(LIFE_RULES) + list(LTL_RULES)))
     s.add_argument("--seed", default="0")
     s.add_argument("--width", type=int, default=64)
     s.add_argument("--height", type=int, default=32)
     s.add_argument("--fill", type=int, default=35, help="percent alive in the starting soup")
     s.add_argument("--steps", type=int, default=200)
     s.add_argument("--wrap", action="store_true", help="torus edges (default: dead border)")
-    s.add_argument("--grid", help="start from a pattern file (. dead, # or O alive) instead of a soup")
+    s.add_argument("--grid", help="start from a pattern file (. dead, # or O alive, or Golly .rle) instead of a soup; an RLE pattern is centred in --width x --height and its rule is used unless --rule is given")
     s.add_argument("--out", help="write the final grid as text")
+    s.add_argument("--rle", help="write the final grid as Golly RLE")
     s.add_argument("--png", help="render the final grid")
     s.add_argument("--series", action="store_true", help="include the population per step")
     s.add_argument("--range", type=int, default=0, help="periods, populations and a rule check over seeds 1..N")
@@ -6048,6 +6283,26 @@ def main(argv=None):
         names, tries = markov_names(read_text(a.file, p, "word list").split(), a.n, a.order, a.seed)
         print(json.dumps({"names": names, "tries": tries, "note": "training words excluded"}))
     elif a.cmd == "life":
+        start = None
+        if a.grid:
+            lines = read_grid(a.grid, p)
+            if a.grid.lower().endswith(".rle") or any(ln.replace(" ", "").startswith("x=") for ln in lines[:20]):
+                try:
+                    start, rle_rule = life_rle_parse(lines)
+                except ValueError as e:
+                    p.error("life: %s" % e)
+                a.rule = a.rule or rle_rule
+                ph, pw = len(start), len(start[0]) if start else 0
+                if ph < a.height or pw < a.width:  # RLE patterns are bounding boxes: centre in the field
+                    H, W = max(ph, a.height), max(pw, a.width)
+                    oy, ox = (H - ph) // 2, (W - pw) // 2
+                    field = [[0] * W for _ in range(H)]
+                    for y, row in enumerate(start):
+                        field[oy + y][ox:ox + pw] = row
+                    start = field
+            else:
+                start = life_parse(lines)
+        a.rule = a.rule or "B3/S23"
         try:
             rule = life_rule(a.rule)
         except ValueError as e:
@@ -6056,7 +6311,6 @@ def main(argv=None):
             res = life_range(a.range, a.width, a.height, a.rule, a.fill, a.steps, a.wrap)
             print(json.dumps(res))
             return 0 if res["rule_breaks"] == 0 else 1
-        start = life_parse(read_grid(a.grid, p)) if a.grid else None
         if start:
             wd = max(len(r) for r in start)
             start = [r + [0] * (wd - len(r)) for r in start]
@@ -6065,6 +6319,8 @@ def main(argv=None):
             del st["series"]
         if a.out:
             emit_grid(life_text(g), a.out)
+        if a.rle:
+            emit_grid(life_rle(g, rule), a.rle)
         if a.png:
             life_png(a.png, g, states=rule[2])
         print(json.dumps(st))
