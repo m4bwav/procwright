@@ -70,6 +70,17 @@ class TestGrids(unittest.TestCase):
         st = pcg.loot_stats(prd, ["crit", "miss"])
         self.assertLessEqual(st["longest_drought"]["crit"], int(1 / c) + 1)
 
+    def test_loot_prd_bad_table_is_clean_error(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as t:
+            json.dump({"a": 1, "b": 1, "c": 1}, t)
+        r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "loot", t.name, "--mode", "prd"],
+                           capture_output=True, text=True)
+        os.unlink(t.name)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("prd needs exactly two entries", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_dla_one_region(self):
         for s in range(1, 6):
             g = pcg.dla(s, 40, 20)
