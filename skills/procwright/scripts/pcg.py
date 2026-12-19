@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.60.0"
+VERSION = "0.61.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -8400,6 +8400,306 @@ def constellation_ascii(sky, cols=72, rows=24):
     return ["".join(r).rstrip() for r in g]
 
 
+
+# ---------------------------------------------------------------- crossword fill
+# Bundled word list: tier 2 = everyday words, tier 1 = valid but weaker fill. 3 to 5 letters.
+CW_WORDS_2 = """
+ace act add age ago aid aim air all and ant any ape arc are arm art ash ask ate awe axe bad bag ban bar bat bay bed bee beg bet bid big bin bit bow box boy bud bug bun bus but buy cab can cap car cat cow cry cub cup cut dad dam day den dew did die dig dim dip dog dot dry due dug dye ear eat egg ego elf elk elm end era eve eye fan far fat fed fee few fig fin fir fit fix fly foe fog for fox fry fun fur gap gas gel gem get gin god got gum gun gut guy gym had ham has hat hay hen her hid him hip his hit hog hop hot how hub hue hug hum hut ice icy ill ink inn ion its ivy jam jar jaw jet job jog joy jug key kid kin kit lab lad lap law lay led leg let lid lie lip lit log lot low mad man map mat may men met mid mix mob mom mop mud mug nap net new nil nod nor not now nut oak oar oat odd off oft oil old one opt orb ore our out owe owl own pad pal pan par pat paw pay pea pen pet pie pig pin pit ply pod pop pot pro pub pun pup put rag ram ran rap rat raw ray red rib rid rim rip rob rod rot row rub rug rum run rut sad sag sap sat saw say sea see set sew she shy sin sip sir sit six ski sky sly sob sod son sow soy spa spy sub sum sun tab tag tan tap tar tea ten the tie tin tip toe ton too top tow toy try tub tug two urn use van vat vet via vow wag war was wax way web wed wet who why wig win wit woe won wow yak yam yap yes yet you zip zoo
+able ache acid acre aged aide airy ajar akin alas ally alms also alto amid anew apex arch area aria arid army atom aunt aura auto avid away axis axle baby back bait bake bald ball band bank bare bark barn base bath bead beak beam bean bear beat beef been beer bell belt bend best bike bill bind bird bite blow blue blur boar boat body boil bold bolt bond bone book boot bore born boss both bowl bulb bull burn bush busy cage cake calf call calm came camp cane cape card care cart case cash cast cave cell cent chat chef chin chip city clam clan clap claw clay clip club clue coal coat code coil coin cold come cone cook cool cope copy cord core corn cost coat crab crew crop crow cube cure curl dame dare dark dart dash data date dawn dead deal dear debt deck deed deep deer desk dial dice diet dime dine dirt dish dive dock does dome done door dose dove down drag draw drip drop drum dual duck dune dusk dust duty each earn ease east easy edge else emit envy epic even ever evil exam exit face fact fade fail fair fake fall fame fare farm fast fate fear feat feed feel feet fell felt fern file fill film find fine fire firm fish fist five flag flat flaw flea fled flew flip flow foam fold folk fond food fool foot fork form fort foul four free frog from fuel full fund fuse gain gale game gate gave gaze gear gift girl give glad glow glue goal goat gold golf gone good gown grab gray grew grid grim grin grip grow gulf gust hail hair half hall halt hand hang hard hare harm harp hate have hawk head heal heap hear heat heel held helm help herb herd here hero hide high hike hill hint hire hold hole holy home hood hook hope horn hose host hour huge hull hung hunt hurt idea idle inch into iron isle item jade jail jest join joke jump just keen keep kept kick kind king kiss kite knee knew knit knob knot know lace lack lady laid lake lamb lamp land lane last late lawn lead leaf lean leap left lend lens less liar lice lick life lift like lily limb lime line link lion list live load loaf loan lock loft lone long look loop lord lose loss lost loud love luck lump lung made mail main make male mall many mare mark mask mast mate maze meal mean meat meet melt menu mere mesh mild mile milk mill mind mine mint miss mist moat mode mold mole mood moon more moss most moth move much mule must myth nail name navy near neat neck need nest news next nice nine node none noon norm nose note noun nude oath obey odor once only onto open oral oven over pace pack page paid pail pain pair pale palm pane park part pass past path peak pear peel peer pest pick pier pike pile pine pink pipe plan play plea plot plow plug plum poem poet pole poll pond pony pool poor pore pork port pose post pour pray prey pull pump pure push race rack raft rage raid rail rain rake ramp rang rank rare rate read real rear reed reef rein rely rent rest rice rich ride ring riot rise risk road roam roar robe rock rode role roll roof room root rope rose rose ruby rude ruin rule rush rust sack safe sage said sail sake sale salt same sand sang save seal seam seat seed seek seem seen self sell send sent shed ship shoe shop shot show shut sick side sigh sign silk sing sink site size skin slab slam slap sled slid slim slip slot slow snap snow soak soap soar sock sofa soft soil sold sole some song soon sore sort soul soup sour span spin spot star stay stem step stew stir stop such suit sung sure swan swim tail take tale talk tall tame tank tape task team tear tell tend tent term test text than that them then they thin this tide tidy tile till time tint tiny tire toad told toll tomb tone took tool torn tour town trap tray tree trim trio trip true tube tuna tune turn twin type ugly unit upon urge used user vain vase vast veil vein vent verb very vest vote wade wage wail wait wake walk wall wand want ward warm warn wash wave weak wear weed week well went were west what when whip wide wife wild will wind wine wing wipe wire wise wish with woke wolf wood wool word wore work worm wrap yard yarn year yell yoga your zero zone
+about above actor acute adapt adult after again agent agree ahead alarm album alert alien align alike alive allow alone along alter amber among angel anger angle angry ankle apart apple apply apron arena argue arise armor aroma arrow aside asset atlas attic audio avoid awake award aware awful bacon badge baker baste beach beard beast began begin being below bench berry birth black blade blame blank blast blaze bleak blend bless blind blink bliss block blond blood bloom blown board boast bonus boost booth bound brain brake brand brass brave bread break breed brick bride brief bring brisk broad broke brook broom brown brush build built bunch burst cabin cable camel canal candy canoe cargo carry carve catch cause cease chain chair chalk charm chart chase cheap check cheek cheer chess chest chief child chill chime choir chord chose cider cigar civic claim clash class clean clear clerk click cliff climb cling cloak clock close cloth cloud clown coach coast cobra coral couch cough could count court cover crack craft crane crash crate crawl crazy cream creek crest crime crisp crops cross crowd crown crude cruel crumb crush crust cubic curve cycle daily dairy daisy dance dealt death debut decay decoy delay delta dense depot depth diary dimly diner dirty ditch diver dizzy dodge doing donor doubt dough dozen draft drain drama drank drape drawn dread dream dress dried drift drill drink drive drone drown dwarf dying eager eagle early earth easel eaten ebony eight elbow elder elect elite elope empty enemy enjoy enter entry equal erase error essay ether event every exact exile exist extra fable faint fairy faith false fancy feast fence ferry fetch fever fiber field fiery fifth fifty fight final first flame flank flash flask fleet flesh flint float flock flood floor flour fluid flush flute focus force forge forth forty forum found frame fresh front frost froze fruit fully funny gauge ghost giant given glass gleam glide globe gloom glory glove going grace grade grain grand grant grape graph grasp grass grave gravy great greed green greet grief grill grind groan groom gross group grove grown guard guess guest guide guild habit happy harsh haste hatch haven heart heavy hedge hello hence heron hinge hobby honey honor horse hotel hound house hover human humid humor hurry ideal image imply inbox index inner input irony issue ivory jewel joint judge juice jumbo karma kayak knife knock known label labor ladder lance large laser later laugh layer leafy learn lease least leave ledge legal lemon level lever light lilac limit linen liner lived liver llama lobby local lodge logic loose lorry loved lover lower loyal lucky lunar lunch lying magic major maker manor maple march marsh match mayor meant medal media melon mercy merit merry metal meter might minor minus mirth model moist money month moose moral motor motto mound mount mourn mouse mouth movie muddy music naive nerve never newer night noble noise north notch novel nurse oasis occur ocean offer often olive onion onset opera orbit order organ other otter ought ounce outer owner oxide ozone paint panel panic paper party pasta paste patch pause peace peach pearl pedal penny perch peril petal phase phone photo piano piece pilot pinch pitch pixel pizza place plain plane plank plant plate plaza plead pluck plumb plume plush poems point polar porch pound power press price pride prime print prior prism prize probe proof proud prove prune pulse punch pupil puppy purse quack quail quake queen query quest queue quick quiet quilt quite quota quote radar radio rainy raise rally ranch range rapid raven razor reach react ready realm rebel refer reign relax relay renew reply rhyme ridge rifle right rigid rinse ripen risen risky rival river roast robin robot rocky rogue roost rouge rough round route royal rugby ruler rural rusty saint salad salon salsa sandy sauce sauna scale scarf scene scent scone scoop scope score scout scrap screw sense serve setup seven shade shady shaft shake shall shame shape share shark sharp shave sheep sheet shelf shell shift shine shiny shirt shock shore short shout shown shrub sight silly since siren sixth sixty skate skill skirt skull slate sleep slice slide slope smart smell smile smoke snack snail snake sneak solar solid solve sorry sound south space spade spare spark speak spear speed spell spend spent spice spike spill spine spite split spoke spoon sport spray squad stack staff stage stain stair stake stale stall stamp stand stare start state steak steal steam steel steep steer stern stick stiff still sting stock stone stood stool store storm story stove strap straw stray strip stuck study stuff style sugar suite sunny super surge swamp swarm swear sweat sweep sweet swept swift swing sword table taken taste teach tease teeth tempo tenor tense thank theft their theme there these thick thief thing think third thorn those three threw throw thumb tiger tight timer tired title toast today token tonic tooth topic torch total touch tough tower toxic trace track trade trail train trait tramp trash tread treat trend trial tribe trick tried troop trout truck truly trunk trust truth tulip tumor tuner twice twist ulcer uncle under unify union unite unity until upper upset urban usage usual utter valid value valve vapor vault venue verse video vigor vinyl viola viral virus visit vital vivid vocal voice voter wagon waist waste watch water weary weave wedge weigh weird whale wheat wheel where which while whirl white whole whose widen widow width wield witch woman women woods world worry worse worst worth would wound woven wrath wreck wrist write wrong wrote yacht yearn yeast yield young youth zebra
+"""
+CW_WORDS_1 = """
+abe ado aft ail ale alp amp ani apt asp auk awl bah bod boa bog bra cad cod cog cot cox cud dab dew doe don dud eel eke emu ere ewe fad fen fez fib fob gab gad gal gee gnu goa hag hem hex hew hob hoe ire jab jib jot kea keg lag lam lax lea lee lei lob lox lug maw mew moo mow nab nag nib nit oaf oho ohm orc ova pas pew pix pox pry psi pus pyx rho roe rue rye sac sax shh sic sob sty tad tat tee tic tom tor tot tsk tux ump vex wan wok wry yaw yew yon zag zen
+abet aeon agar alee aloe amen anon ante arty asea awry babe bane bard beau bier bile bloc boon brat brew brim brow bunt buoy burr cant char chic cite clad cola coma coup cove crag cram crux cyst dais dank dean dell dent dewy dire dole dolt dorm dote dour drab dram dray drub duet dupe earl eave ebon ecru eddy elan emir epee etch exam fawn feta fief fife fizz flan flax flog flue foal fray fret gait gala gall garb gash gaunt gild gist glib glum gnat gnaw gong gore grit hilt hoar hone hoop hued idol inky iris irk jamb jeer jilt jolt keel kelp kiln kiwi knelt lair lard lath leer levy lien lilt lint lisp loam lode lore lout lull lure lute lyre mace mane maul mead meek mien mire moan mote muse nape nary nave newt node oboe ogle ogre oleo omen onyx opal oust ouzo pall pang pare pate peat pelt peon pith plod plop pod prod prow puce pyre quay rasp reap rend rive roan rote ruse sate scow sear sect sere shim shod shoo silo silt skew slat sloe slur smog snag snip snob sod sole spar spat sped spur stab stag stud swab swat tarn taut teal teat tern tier tine toga tome tote tusk twig undo urea vale vane veer vial vile void wane wart wean welt whet whim wick wily wren yolk yore
+adore aisle alibi aloft altar amaze amiss ample anvil aorta apnea arbor ardor ascot aspen atone attar avail avert baron basil baton bayou beget beret bevel bidet bigot bison blare bleat bliss bloat bluff blurt boast bogus borax bough brawl brawn briar brine brink broth brute buxom cairn caper caret carol caste cater cavil cello chafe chant chasm cheat chide chive cinch civil clamp clout coven covet crass crave creed crepe croak crone crony crypt cumin cynic decal deign deity delve demon denim deter digit dingo dirge ditty dowel dowry dregs droll drool druid dryad duvet eclat edict egret eject elegy elfin emcee enema ennui envoy epoch erode ester ethic etude evade evoke expel fakir farce feint felon femur feral fetid fetus fiend filch filet finch fjord flail flair fleck flier flora fluke foray foyer frail friar frond fudge furor gamut gaudy gauze genre gild girth glean glint gloat gnash gnome golem gorge gouge gourd grail grate gripe grout gruel gruff guile gusto hasty haunt heist helix heron hippo hoist hovel hutch hydra hyena icing idiom idler igloo impel inane inept inert ingot inlet irate islet jaunt jaded joust kiosk knave knell kudos lapel lapse larva latch lathe leech liege lithe livid llama loath locus lofty lunge lurch lusty macho mange manic mauve melee midst mimic mince miser mocha molar mogul moped motif murky musty nadir nasal navel newel niche nymph oaken octet odium offal ombre opine orate ovary ovoid paean pagan pansy parka pecan penal perky pesky picot piety pique plaid pleat plied poise posse prawn primp prong prose prowl psalm pulpy purge pylon quash quell quirk rabid raspy ravel realm recap regal relic remit renal repel rerun resin retch revel rhino riser roach rodeo roost rotor rowdy ruddy runic sable saber sabot satin satyr savor scald scamp scant scold scour scowl screed scrub sepia serum shard shawl sheaf shied shire shoal shrew sinew siren skiff skulk slack slake slang sleet slick slosh sloth slump slunk smirk smite smock snare sneer snide snipe snoop snore snout sober sonar sooth spasm spawn spelt spiel spire splay spore sprig spurn squat staid stalk stash steed stein stoic stoke stomp stork stout strut stump stung stunt suave sulky surly swath swill swoon swoop taffy talon tamer tapir tardy taunt tawny tepid terse thane thong thyme tiara tibia tilde tithe toady topaz totem trawl tress triad trite troll truce tryst tunic tutor twang tweed udder ulcer umbra unfit unlit usher usurp uvula valor vaunt vegan venom verge vicar viper visor vixen vogue vouch wafer waltz weald wharf whelp whiff wince wield wrest wring yodel zesty
+"""
+
+
+def cw_wordlist(extra=None, min_len=3, max_len=5):
+    """Word -> tier (2 everyday, 1 weaker fill). `extra` is a list of (word, tier)."""
+    words = {}
+    for tier, blob in ((1, CW_WORDS_1), (2, CW_WORDS_2)):
+        for wd in blob.split():
+            if min_len <= len(wd) <= max_len and wd.isalpha():
+                words[wd] = tier
+    for wd, t in extra or []:
+        wd = wd.lower()
+        if wd.isalpha() and min_len <= len(wd):
+            words[wd] = t
+    return words
+
+
+def cw_slots(grid):
+    """Every across and down run of 2+ white cells: list of (dir, r, c, length, cells)."""
+    h, w = len(grid), len(grid[0])
+    out = []
+    for d, (dr, dc) in (("A", (0, 1)), ("D", (1, 0))):
+        for r in range(h):
+            for c in range(w):
+                if grid[r][c] == "#":
+                    continue
+                pr, pc = r - dr, c - dc
+                if 0 <= pr < h and 0 <= pc < w and grid[pr][pc] != "#":
+                    continue
+                cells = []
+                rr, cc = r, c
+                while rr < h and cc < w and grid[rr][cc] != "#":
+                    cells.append((rr, cc))
+                    rr, cc = rr + dr, cc + dc
+                if len(cells) >= 2:
+                    out.append((d, r, c, len(cells), cells))
+    return out
+
+
+def cw_runs_ok(grid, min_len, max_len):
+    """No white run (across or down) shorter than min_len or longer than max_len, counting single cells too."""
+    h, w = len(grid), len(grid[0])
+    for lines in ([grid[r] for r in range(h)], [[grid[r][c] for r in range(h)] for c in range(w)]):
+        for line in lines:
+            run = 0
+            for ch in list(line) + ["#"]:
+                if ch == "#":
+                    if run and not (min_len <= run <= max_len):
+                        return False
+                    run = 0
+                else:
+                    run += 1
+    return True
+
+
+def cw_connected(grid):
+    h, w = len(grid), len(grid[0])
+    whites = [(r, c) for r in range(h) for c in range(w) if grid[r][c] != "#"]
+    if not whites:
+        return False
+    seen, stack = {whites[0]}, [whites[0]]
+    while stack:
+        r, c = stack.pop()
+        for nr, nc in ((r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)):
+            if 0 <= nr < h and 0 <= nc < w and grid[nr][nc] != "#" and (nr, nc) not in seen:
+                seen.add((nr, nc))
+                stack.append((nr, nc))
+    return len(seen) == len(whites)
+
+
+def cw_blocks(rng, size, min_len=3, max_len=5, extra=0, tries=50):
+    """Symmetric (180-degree) block pattern: blocks break every run longer than max_len, then `extra` more pairs;
+    each block pair kept only if every run stays min_len..max_len-or-longer-pending and white cells stay connected."""
+    g = [["." for _ in range(size)] for _ in range(size)]
+
+    def runs_short_ok():
+        return cw_runs_ok(g, min_len, size)
+
+    def place(r, c):
+        mr, mc = size - 1 - r, size - 1 - c
+        if g[r][c] == "#" or g[mr][mc] == "#":
+            return False
+        g[r][c] = g[mr][mc] = "#"
+        if runs_short_ok() and cw_connected(g):
+            return True
+        g[r][c] = g[mr][mc] = "."
+        return False
+
+    t = 0
+    for _restart in range(tries):
+        g[:] = [["." for _ in range(size)] for _ in range(size)]
+        while not cw_runs_ok(g, min_len, max_len):
+            opts = []
+            for _d, _r, _c, n, cells in cw_slots(g):
+                if n > max_len:
+                    opts += [cells[i] for i in range(n) if all(k == 0 or k >= min_len for k in (i, n - 1 - i))]
+            opts = sorted(set(opts))
+            for i in range(len(opts) - 1, 0, -1):
+                j = rng.below(i + 1)
+                opts[i], opts[j] = opts[j], opts[i]
+            if not any(place(r, c) for r, c in opts):
+                break
+        if cw_runs_ok(g, min_len, max_len):
+            break
+    else:
+        return None
+    added = 0
+    while added < extra and t < 400:
+        t += 1
+        if place(rng.below(size), rng.below(size)):
+            added += 1
+    return ["".join(row) for row in g]
+
+
+def cw_fill(rng, grid, words, nodes=20000):
+    """Fill a block pattern from `words` (word -> tier) by backtracking: most-constrained slot first (fewest
+    candidates), candidates tried tier-first in seeded order, forward checking that every crossing slot keeps a
+    candidate, no word used twice. Returns (filled rows or None, nodes used)."""
+    slots = [s for s in cw_slots(grid)]
+    by_len = {}
+    for wd in words:
+        by_len.setdefault(len(wd), []).append(wd)
+    for n in by_len:
+        lst = sorted(by_len[n])
+        keys = [(-words[wd], rng.next64()) for wd in lst]
+        by_len[n] = [wd for _k, wd in sorted(zip(keys, lst))]
+    index = {}  # (len, pos, letter) -> set of words
+    for n, lst in by_len.items():
+        for wd in lst:
+            for i, ch in enumerate(wd):
+                index.setdefault((n, i, ch), set()).add(wd)
+    cell_slots = {}
+    for si, s in enumerate(slots):
+        for cell in s[4]:
+            cell_slots.setdefault(cell, []).append(si)
+    letters = {}
+    assigned = [None] * len(slots)
+    used = set()
+    left = [nodes]
+
+    allset = {n: set(lst) for n, lst in by_len.items()}
+    rank = {wd: i for lst in by_len.values() for i, wd in enumerate(lst)}
+
+    def cands(si):
+        """Set of words still fitting slot si (crossing letters, unused)."""
+        n, cells = slots[si][3], slots[si][4]
+        pool = None
+        for i, cell in enumerate(cells):
+            ch = letters.get(cell)
+            if ch:
+                s = index.get((n, i, ch), set())
+                pool = s if pool is None else pool & s
+                if not pool:
+                    return pool
+        return (allset.get(n, set()) if pool is None else pool) - used
+
+    def rec():
+        if left[0] <= 0:
+            return False
+        left[0] -= 1
+        best, best_c = None, None
+        for si in range(len(slots)):
+            if assigned[si] is None:
+                c = cands(si)
+                if best_c is None or len(c) < len(best_c):
+                    best, best_c = si, c
+                    if not c:
+                        return False
+        if best is None:
+            return True
+        cells = slots[best][4]
+        for wd in sorted(best_c, key=rank.get):
+            newly = [cell for cell in cells if cell not in letters]
+            for cell, ch in zip(cells, wd):
+                letters[cell] = ch
+            assigned[best] = wd
+            used.add(wd)
+            ok = True
+            for cell in newly:
+                for sj in cell_slots[cell]:
+                    if sj != best and assigned[sj] is None and not cands(sj):
+                        ok = False
+                        break
+                if not ok:
+                    break
+            if ok and rec():
+                return True
+            used.discard(wd)
+            assigned[best] = None
+            for cell in newly:
+                del letters[cell]
+            if left[0] <= 0:
+                return False
+        return False
+
+    ok = rec()
+    if not ok:
+        return None, nodes - left[0]
+    rows = ["".join("#" if grid[r][c] == "#" else letters[(r, c)] for c in range(len(grid[0])))
+            for r in range(len(grid))]
+    return rows, nodes - left[0]
+
+
+def crossword(seed, size=9, min_len=3, max_len=5, extra=0, tries=20, nodes=20000, words=None):
+    """Crossword: symmetric block pattern, then a backtracking fill from the bundled list (or `words`).
+    Returns {size, grid, words: [{dir, num, r, c, word, tier}], tries, nodes} or None if no fill in `tries`."""
+    if size < 3 or not (2 <= min_len <= max_len):
+        raise ValueError("need size >= 3 and 2 <= min_len <= max_len")
+    wl = words if words is not None else cw_wordlist(min_len=min_len, max_len=max_len)
+    if not any(len(wd) == max_len for wd in wl):
+        raise ValueError("no %d-letter words in the list; lower --max-len or add --words" % max_len)
+    rng = Rng(seed, "crossword")
+    total_nodes = 0
+    for t in range(1, tries + 1):
+        g = cw_blocks(rng, size, min_len, max_len, extra)
+        if g is None:
+            continue
+        rows, used = cw_fill(rng, g, wl, nodes)
+        total_nodes += used
+        if rows:
+            return {"size": size, "min_len": min_len, "max_len": max_len, "grid": rows,
+                    "words": cw_entries(rows, wl), "tries": t, "nodes": total_nodes}
+    return None
+
+
+def cw_entries(rows, wl):
+    """Numbered entries in reading order, as a crossword prints them."""
+    num, out, nums = 0, [], {}
+    slots = cw_slots(rows)
+    starts = sorted({(r, c) for _d, r, c, _n, _cells in slots})
+    for rc in starts:
+        num += 1
+        nums[rc] = num
+    for d, r, c, n, cells in sorted(slots, key=lambda s: (s[0], nums[(s[1], s[2])])):
+        wd = "".join(rows[rr][cc] for rr, cc in cells)
+        out.append({"dir": d, "num": nums[(r, c)], "r": r, "c": c, "word": wd, "tier": wl.get(wd, 0)})
+    return out
+
+
+def crossword_stats(puz, words=None):
+    """Re-check a filled crossword from its grid alone and score the fill."""
+    rows = puz["grid"]
+    wl = words if words is not None else cw_wordlist(min_len=2, max_len=99)
+    n = len(rows)
+    breaks = []
+    if any(len(r) != n for r in rows):
+        breaks.append("grid not square")
+    else:
+        for r in range(n):
+            for c in range(n):
+                if (rows[r][c] == "#") != (rows[n - 1 - r][n - 1 - c] == "#"):
+                    breaks.append("blocks not 180-degree symmetric at %d,%d" % (r, c))
+                    break
+            else:
+                continue
+            break
+    if not cw_runs_ok(rows, puz.get("min_len", 3), 99):
+        breaks.append("a white run is shorter than %d" % puz.get("min_len", 3))
+    if not cw_connected(rows):
+        breaks.append("white cells not connected")
+    seen, tiers = set(), []
+    entries = cw_entries(rows, wl)
+    for e in entries:
+        if e["word"] not in wl:
+            breaks.append("not a word: %s %d%s" % (e["word"], e["num"], e["dir"]))
+        if e["word"] in seen:
+            breaks.append("word used twice: %s" % e["word"])
+        seen.add(e["word"])
+        tiers.append(wl.get(e["word"], 0))
+    cells = n * n
+    blocks = sum(r.count("#") for r in rows)
+    lens = [len(e["word"]) for e in entries]
+    letters = "".join(r.replace("#", "") for r in rows)
+    return {"rule_breaks": breaks, "words": len(entries), "blocks": blocks, "block_share": round(blocks / cells, 3),
+            "mean_len": round(sum(lens) / max(1, len(lens)), 2),
+            "fill_score": round(sum(tiers) / max(1, len(tiers)), 3),
+            "weak_words": sum(1 for t in tiers if t < 2),
+            "distinct_letters": len(set(letters)),
+            "scrabbly": sum(1 for ch in letters if ch in "jqxzkvwy")}
+
+
+def crossword_text(puz):
+    out = [" ".join(r) for r in puz["grid"]]
+    for d, label in (("A", "Across"), ("D", "Down")):
+        out.append(label + ": " + ", ".join("%d %s" % (e["num"], e["word"]) for e in puz["words"] if e["dir"] == d))
+    return out
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -8499,6 +8799,21 @@ def main(argv=None):
     s.add_argument("--cut", type=float, default=1.6, help="drop MST edges longer than this x the median")
     s.add_argument("--max-size", type=int, default=10)
     s.add_argument("--json", action="store_true", help="print stars and constellations")
+    s.add_argument("--stats", action="store_true", help="stats only")
+    s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
+
+    s = sub.add_parser("crossword", help="crossword fill: 180-degree symmetric blocks, backtracking fill from a bundled word list with most-constrained-slot and forward checking, fill-quality stats")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--size", type=int, default=9)
+    s.add_argument("--min-len", type=int, default=3)
+    s.add_argument("--max-len", type=int, default=5, help="longest entry; the bundled list stops at 5")
+    s.add_argument("--extra", type=int, default=0, help="extra symmetric block pairs beyond those needed")
+    s.add_argument("--tries", type=int, default=20)
+    s.add_argument("--nodes", type=int, default=20000, help="search node budget per block pattern")
+    s.add_argument("--words", help="word list file: one word per line, optional tier 1 or 2 after it; added to the bundled list")
+    s.add_argument("--only-words", action="store_true", help="use --words alone, not the bundled list")
+    s.add_argument("--check", help="re-check a filled grid file (rows, # for blocks) against the word list")
+    s.add_argument("--json", action="store_true")
     s.add_argument("--stats", action="store_true", help="stats only")
     s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
 
@@ -9278,6 +9593,53 @@ def main(argv=None):
         if not a.stats:
             res["sequence"] = "".join(seq)
         print(json.dumps(res))
+    elif a.cmd == "crossword":
+        extra = []
+        if a.words:
+            for line in open(a.words, encoding="utf-8"):
+                parts = line.split()
+                if parts:
+                    extra.append((parts[0], int(parts[1]) if len(parts) > 1 else 2))
+        wl = cw_wordlist(extra, a.min_len, max(a.max_len, 99 if a.check else a.max_len))
+        if a.only_words:
+            wl = {w.lower(): t for w, t in extra}
+        if a.check:
+            rows = [ln.strip().lower() for ln in open(a.check, encoding="utf-8") if ln.strip()]
+            print(json.dumps(crossword_stats({"grid": rows, "min_len": a.min_len}, wl)))
+            return 0
+        try:
+            if a.range:
+                rows, grids, made = [], set(), 0
+                for sd in range(1, a.range + 1):
+                    puz = crossword(sd, a.size, a.min_len, a.max_len, a.extra, a.tries, a.nodes, wl)
+                    if puz:
+                        made += 1
+                        grids.add("".join(puz["grid"]))
+                        st = crossword_stats(puz, wl)
+                        st["nodes"], st["tries"] = puz["nodes"], puz["tries"]
+                        rows.append(st)
+                med = lambda k: sorted(r[k] for r in rows)[len(rows) // 2] if rows else None
+                print(json.dumps({"seeds": a.range, "filled": made, "distinct": len(grids),
+                                  "rule_breaks": sum(len(r["rule_breaks"]) for r in rows),
+                                  "block_share_p50": med("block_share"), "fill_score_p50": med("fill_score"),
+                                  "weak_words_p50": med("weak_words"), "nodes_p50": med("nodes"),
+                                  "tries_max": max((r["tries"] for r in rows), default=None)}))
+                return 0
+            puz = crossword(a.seed, a.size, a.min_len, a.max_len, a.extra, a.tries, a.nodes, wl)
+        except ValueError as e:
+            p.error("crossword: %s" % e)
+        if puz is None:
+            print(json.dumps({"error": "no fill in %d tries; raise --tries or --nodes, or add --extra blocks" % a.tries}))
+            return 1
+        res = crossword_stats(puz, wl)
+        res.update(tries=puz["tries"], nodes=puz["nodes"])
+        if a.json:
+            res.update(grid=puz["grid"], entries=puz["words"])
+            print(json.dumps(res))
+        else:
+            if not a.stats:
+                print(chr(10).join(crossword_text(puz)))
+            print(json.dumps(res))
     elif a.cmd == "constellation":
         try:
             cw, chh = (float(v) for v in a.size.lower().split("x"))

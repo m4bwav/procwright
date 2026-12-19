@@ -1,0 +1,1 @@
+I want my puzzle app to make its own small crosswords from a seed: a grid with symmetric black squares, filled with real words from a word list so every across and down entry is a word, and some way to tell a good fill from a bad one. How do I build that generator?
