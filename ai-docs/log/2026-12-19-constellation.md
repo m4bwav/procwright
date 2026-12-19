@@ -4,3 +4,4 @@
 - Measured: default 1500 stars, seed 7: 83 bright, 12 figures, 75 stars in figures, fitted slope 0.635. `--range 30`: 0 rule breaks, 30 distinct, 13 figures p50 (min 9), 15 loops, slope p50 0.63, 0.6 s total.
 - Dead end to know: the first defaults (400 stars, limit 3.5) gave 4 bright stars and one figure per sky; with slope 0.6 only ~1.6% of stars are brighter than 3 magnitudes under the faint end, so the star count must be large (real sky: ~9000 to 6.5, ~500 to 4).
 - Markov names over the IAU list produced "Anus" on seed 7; a block list filters it. Any Markov namer over Latin needs one.
+- Eval trigger-44: with 1.00 (3/3), without 0.00 (0/3), delta +1.00, 374 s, $0.94. Release https://github.com/m4bwav/procwright/releases/tag/v0.60.0 (PR #102). Wrap-up: nothing beyond this log and kb/generators.md (rude-word block list for Markov names).
