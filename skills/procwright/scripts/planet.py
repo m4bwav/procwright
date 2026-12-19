@@ -48,7 +48,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -1910,7 +1910,7 @@ def auto_exposure(img, key=0.2):
 
 def render_ground(pl, col, em, ocean, lat_c, lon_c, az, out_w=1280, out_h=720, eye=3.0, hfov=70.0,
                   sun_el=None, sun_az=-40.0, star=None, body=None, seed=0, exposure=1.2, levels=None, eye_m=None,
-                  clouds_cover=None):
+                  clouds_cover=None, proj="persp"):
     """Perspective view from a base site: voxel-space columns over nested levels, global map
     beyond, physical sky with the star disc, a parent planet or moon in the sky, aerial
     perspective, cast shadows, curvature drop. Returns linear HDR."""
@@ -1963,13 +1963,15 @@ def render_ground(pl, col, em, ocean, lat_c, lon_c, az, out_w=1280, out_h=720, e
         if A["name"] == "lava" or A["name"] == "io":
             pass
         lev["rad"] = rad + lev["em"] * 1.5; lev["nrm"] = nrm
-    f = (out_w / 2) / math.tan(math.radians(hfov / 2))
+    cyl = proj == "cyl"  # cylindrical panorama: each column is an azimuth (wide game backdrops)
+    f = out_w / math.radians(hfov) if cyl else (out_w / 2) / math.tan(math.radians(hfov / 2))
     yh = out_h * 0.45
     xs = (np.arange(out_w) + 0.5 - out_w / 2) / f
     # ---------------- sky
     rows = np.arange(out_h) + 0.5
     el = np.degrees(np.arctan((yh - rows) / f))[:, None]
-    azc = np.arctan(xs)[None, :]
+    azc = (((np.arange(out_w) + 0.5 - out_w / 2) / f) if cyl else np.arctan(xs))[None, :]
+    az_cols = azc[0]
     cos_th = (np.sin(np.radians(el)) * math.sin(se)
               + np.cos(np.radians(el)) * math.cos(se) * np.cos(azc - sa))
     frame = sky_dir(O, np.broadcast_to(el, (out_h, out_w)), cos_th, sun_el) * srgb_star
@@ -1979,11 +1981,14 @@ def render_ground(pl, col, em, ocean, lat_c, lon_c, az, out_w=1280, out_h=720, e
     # parent planet / moon in the sky
     sb = body if body is not None else SKY_BODY.get(A["name"])
     if sb and sb[0]:
-        frame = _sky_body(frame, sb, f, yh, out_w, out_h, Lc, O, el)
+        frame = _sky_body(frame, sb, f, yh, out_w, out_h, Lc, O, el, cyl)
     # sun disc + glare (forward scattering is already in the sky; add the photosphere)
-    xsun = out_w / 2 + f * math.tan(sa) if abs(sun_az) < 80 else None
+    if cyl:
+        xsun = out_w / 2 + f * sa if abs(sa) < math.radians(hfov / 2) + 0.05 else None
+    else:
+        xsun = out_w / 2 + f * math.tan(sa) if abs(sun_az) < 80 else None
     if xsun is not None:
-        ysun = yh - f * math.tan(se) / max(math.cos(sa), 0.2)
+        ysun = yh - f * math.tan(se) / (1.0 if cyl else max(math.cos(sa), 0.2))
         rpx = max(1.2, f * math.radians(st_r))
         yy, xx = np.mgrid[0:out_h, 0:out_w]
         d = np.hypot(xx - xsun, yy - ysun) / rpx
@@ -2014,7 +2019,10 @@ def render_ground(pl, col, em, ocean, lat_c, lon_c, az, out_w=1280, out_h=720, e
     wave_nz = Noise(4242)
     sky_blur = ndimage.gaussian_filter(frame, (out_h / 60, out_w / 400, 0))  # rough water blurs its mirror
     while z < zmax:
-        X = xs * z; Y = np.full(out_w, z)
+        if cyl:
+            X = np.sin(az_cols) * z; Y = np.cos(az_cols) * z
+        else:
+            X = xs * z; Y = np.full(out_w, z)
         hs, cs, wt = _ground_sample(levels, glob, z, X, Y, a, la0, lo0, R)
         hs = np.where(wt, 0.0, hs)
         drop = z * z / (2 * R)
@@ -2113,7 +2121,7 @@ def sky_clouds(frame, el, azc, sa, se, cover, direct, amb, O, A, sky_h, seed=0, 
     return frame * (1 - alpha[..., None]) + crad * alpha[..., None]
 
 
-def _sky_body(frame, sb, f, yh, W, H, Lc, O, el):
+def _sky_body(frame, sb, f, yh, W, H, Lc, O, el, cyl=False):
     """Render a whole planet (parent gas giant, a moon) at its angular size in the sky."""
     arch, rdeg, azd, eld = sb
     key = ("_skybody", arch)
@@ -2125,10 +2133,14 @@ def _sky_body(frame, sb, f, yh, W, H, Lc, O, el):
     p2, c2, e2, o2, cl2 = cache[arch]
     be_max = math.degrees(math.atan((yh - 0.1 * H) / f)) - rdeg
     eld = min(eld, max(be_max, 3 + rdeg))
-    azd = float(np.clip(azd, -30 + rdeg, 30 - rdeg)) if rdeg < 25 else azd
+    lim = math.degrees(W / 2 / f) * 0.8 if cyl else 30
+    azd = float(np.clip(azd, -lim + rdeg, lim - rdeg)) if rdeg < 25 else azd
     ba, be = math.radians(azd), math.radians(eld)
     b = np.array([math.cos(be) * math.sin(ba), math.cos(be) * math.cos(ba), math.sin(be)])
-    cx = W / 2 + f * math.tan(ba); cy = yh - f * math.tan(be) / max(math.cos(ba), 0.2)
+    if cyl:
+        cx = W / 2 + f * ba; cy = yh - f * math.tan(be)
+    else:
+        cx = W / 2 + f * math.tan(ba); cy = yh - f * math.tan(be) / max(math.cos(ba), 0.2)
     rpx = f * math.radians(rdeg)
     right = unit(np.cross(b, [0, 0, 1])); up = np.cross(right, b)
     Lb = (Lc @ right, Lc @ up, Lc @ -b)
@@ -2247,15 +2259,16 @@ def _write(img_lin, path, meta, scene=False):
 
 
 def scene_ground(arch, seed=1, width=1024, out=".", views=3, w=1920, h=1080, site="auto", sun_el=None,
-                 sun_az=-40.0, eye=3.0, lat=None, lon=None, az=None):
+                 sun_az=-40.0, eye=3.0, lat=None, lon=None, az=None, pano=False, hfov=None):
     """Base-site views: the best few sites by skyline, each looking at its best azimuth."""
     pl, col, em, ocean, cl = _planet(arch, seed, width)
     if pl["A"]["tect"] == "gas":
         sys.exit(f"{arch} has no surface: use orbit or space")
     sites = [(lat, lon, az)] if lat is not None else site_spot(pl, ocean, site, n=max(views, 2))[:views]
     for i, (la, lo, a_) in enumerate(sites):
-        img = render_ground(pl, col, em, ocean, la, lo, a_, out_w=w, out_h=h, eye=eye, sun_el=sun_el, sun_az=sun_az)
-        _write(img, os.path.join(out, f"{arch}_ground_{seed}_{i}.png"),
+        img = render_ground(pl, col, em, ocean, la, lo, a_, out_w=w, out_h=h, eye=eye, sun_el=sun_el, sun_az=sun_az,
+                            proj="cyl" if pano else "persp", hfov=hfov or (150.0 if pano else 70.0))
+        _write(img, os.path.join(out, f"{arch}_{'pano' if pano else 'ground'}_{seed}_{i}.png"),
                dict(arch=arch, seed=seed, view="ground", lat=la, lon=lo, sun_el=sun_el, sun_az=sun_az,
                     eye_m=eye, version=VERSION), scene=True)
 
@@ -2354,6 +2367,8 @@ def main(argv=None):
     g.add_argument("--sun-el", type=float, default=None); g.add_argument("--sun-az", type=float, default=-40.0)
     g.add_argument("--eye", type=float, default=3.0, help="camera height in metres (3 = standing, 30 = tower)")
     g.add_argument("--lat", type=float); g.add_argument("--lon", type=float); g.add_argument("--az", type=float)
+    g.add_argument("--pano", action="store_true", help="cylindrical panorama (e.g. --w 2880 --h 540 for a side-view backdrop)")
+    g.add_argument("--hfov", type=float, default=None, help="horizontal field of view, degrees (70 flat, 150 pano)")
     o = sp.add_parser("orbit", help="low-orbit view with the curved limb")
     o.add_argument("arch", choices=list(ARCH)); o.add_argument("--seed", type=int, default=1)
     o.add_argument("--width", type=int, default=2048); o.add_argument("--out", default="planet-out")
@@ -2374,7 +2389,7 @@ def main(argv=None):
         os.makedirs(a.out, exist_ok=True)
     if a.cmd == "ground":
         scene_ground(a.arch, a.seed, a.width, a.out, a.views, a.w, a.h, a.site, a.sun_el, a.sun_az, a.eye,
-                     a.lat, a.lon, a.az)
+                     a.lat, a.lon, a.az, a.pano, a.hfov)
     elif a.cmd == "orbit":
         scene_orbit(a.arch, a.seed, a.width, a.out, a.alt, a.lat, a.lon, a.heading, a.w, a.h)
     elif a.cmd == "space":
