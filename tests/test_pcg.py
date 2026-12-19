@@ -447,6 +447,24 @@ class TestGrids(unittest.TestCase):
         self.assertTrue(d["keylock"]["solvable"])
         self.assertIn("valve", d["graph"]["rules"])
 
+    def test_sokoban_solver_and_generator(self):
+        # one box one push from its goal; a box in a dead corner is unsolvable
+        w, g, b, pl = pcg.soko_parse(["#####", "#@$.#", "#####"])
+        sol, _, _ = pcg.soko_solve(w, g, b, pl)
+        self.assertEqual(sol, [(2, 1, "R")])
+        w, g, b, pl = pcg.soko_parse(["#####", "#$ @#", "#  .#", "#####"])
+        self.assertIsNone(pcg.soko_solve(w, g, b, pl)[0])
+        with self.assertRaises(ValueError):
+            pcg.soko_parse(["####", "#$.#", "####"])
+        lvl = pcg.sokoban(1)
+        self.assertEqual((h(lvl["rows"]), lvl["pushes"]), ("015cdd43ac584aa5", 14))
+        self.assertEqual(lvl, pcg.sokoban(1))
+        self.assertEqual(pcg.sokoban_stats(lvl)["rule_breaks"], [])
+        bad = dict(lvl, solution=lvl["solution"][:-1])
+        self.assertTrue(pcg.sokoban_stats(bad)["rule_breaks"])
+        r = pcg.sokoban_range(4)
+        self.assertEqual((r["rule_breaks"], r["no_level"]), (0, 0))
+
     def test_life_rules_and_periods(self):
         self.assertEqual(pcg.life_rule("B3/S23"), pcg.life_rule("23/3"))
         self.assertEqual(pcg.life_rule("S23/B3"), pcg.life_rule("life"))
