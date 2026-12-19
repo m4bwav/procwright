@@ -5,6 +5,13 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.48.0] · 2026-12-19
+- planet.py 0.2.2: gas-giant orbit views stand at 0.42 R and look north across the bands (they were a featureless haze from 0.12 R looking along them); hot Jupiter gets warm silicate haze and stronger bands instead of a Rayleigh-blue disc. Reason: terrain harvest review of the gallery.
+- Carbon: lighter graphite with tholin-brown plains and graphite highs on the globe; greyer, thinner smog so the ground is no longer orange.
+- Titan ground: desaturated 45 % and lifted; best_view_az now rejects azimuths with a wall anywhere across the 70 degree frame, not only at the centre ray.
+- Earthlike and superearth sites stay temperate and below the snow line (were picking snowfields); eyeball sites sit on the shore by open water.
+- Lava ground: the km-wide global crack glow is dropped at metre scale; cracks are thin with chilled dark rims.
+
 ## [0.47.0] · 2026-12-19
 - C-20261219-forest · `forest` command: individual-based forest gap model with light competition (shading by taller neighbours, shade tolerance, stress death, old age, seed dispersal, outside seed rain, storms). `forest_stats` checks a per-species ledger and re-counts every final tree's light by brute force, then reports succession, dominance, self-thinning, canopy; `--range 20 --years 300` 0 rule breaks, 20 distinct, succession 20/20. Existing outputs unchanged. Reason: plant growth beyond L-systems and space colonization.
 - T-20261219-forest · test_forest_succession_and_checks: determinism, succession, tampered census/light/height caught, map shape, range.
