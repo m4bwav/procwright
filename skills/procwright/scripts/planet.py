@@ -39,7 +39,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -900,7 +900,7 @@ def stats(pl):
     g1 = ((x - m) ** 3).mean() / s ** 3; g2 = ((x - m) ** 4).mean() / s ** 4 - 3
     bc = (g1 ** 2 + 1) / (g2 + 3)  # Sarle's bimodality coefficient, >0.555 suggests two modes
     out = dict(arch=A["name"], g=A["g"], R_km=A["R"], relief_km=float(h.max() - h.min()),
-               max_above_median_km=float(h.max() - np.median(h)), relief_cap_km=A["relief_cap"],
+               max_above_median_km=float(h.max() - (0.0 if A["ocean"] > 0 else np.median(h))), relief_cap_km=A["relief_cap"],
                hypsometry_peaks=len(peaks), bimodality_coef=float(bc), n_craters=A["n_craters"],
                ocean_fraction=float((h < 0).mean()) if A["ocean"] > 0 else 0.0)
     if len(pl["craters"]) > 50:
