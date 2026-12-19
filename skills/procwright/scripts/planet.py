@@ -49,7 +49,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -2319,6 +2319,10 @@ def colony_profile(arch, seed=1, width=1024, lat=None, lon=None, slice_n=256):
         sky = sky_colors(A, 32)
         top, bot = tonemap(sky[0], 2.2), tonemap(sky[-1], 2.2)
         top = np.maximum(top, 0.01); bot = np.maximum(bot, top * 0.8)
+    # colour from the ground the base stands on: a dry site ignores sea pixels in the patch
+    dry = (np.asarray(ocean)[np.ix_(rr, cc)] <= 0.5).ravel()
+    if dry[dry.size // 2] and dry.sum() >= 4:
+        patch_c, steep = patch_c[dry], steep[dry]
     surf = np.median(patch_c, 0)
     rock = patch_c[steep >= np.quantile(steep, 0.8)].mean(0) if steep.size > 4 else surf * 0.85
     haze = float(1 - math.exp(-1.5 * tau))
