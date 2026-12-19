@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.54.0"
+VERSION = "0.55.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1941,6 +1941,167 @@ def rhythm_stats(res, low, high):
             "max_leap": max(leaps) if leaps else 0,
             "step_share": round(sum(1 for l in leaps if l <= 2) / len(leaps), 3) if leaps else 1.0,
             "span": (max(ms) - min(ms)) if ms else 0}
+
+
+# ---------------------------------------------------------------- chord progressions
+# Functional harmony as a Markov chain over Roman numerals (Piston's table of
+# usual root progressions, Kostka-Payne's T -> PD -> D -> T flow): tonic chords
+# go anywhere, predominants (ii, IV) go to dominants, dominants (V, vii) resolve
+# to tonic (or V -> vi, deceptive). The last two chords are a chosen cadence.
+# Four-part voicing is a Viterbi search over every SATB voicing of each chord:
+# hard rules (no parallel fifths or octaves, no crossing, spacing <= an octave
+# between upper voices, no doubled leading tone, root and third present) and a
+# cost of total voice motion, so the inner voices move by step where they can.
+CHORD_FUNC = ["T", "PD", "T", "PD", "D", "T", "D"]          # I ii iii IV V vi vii
+CHORD_NEXT = {0: {1: 2, 2: 1, 3: 3, 4: 3, 5: 2, 6: 1},
+              1: {4: 5, 6: 2},
+              2: {5: 3, 3: 2},
+              3: {4: 4, 0: 2, 1: 1, 6: 1},
+              4: {0: 5, 5: 2},
+              5: {1: 3, 3: 3, 4: 1},
+              6: {0: 4}}
+CADENCES = {"authentic": [4, 0], "half": [None, 4], "plagal": [3, 0], "deceptive": [4, 5]}
+SATB = [(60, 79), (55, 74), (48, 69), (40, 60)]             # soprano, alto, tenor, bass
+
+
+def chord_label(deg, minor):
+    major_q = [True, False, False, True, True, False, False]
+    minor_q = [False, False, True, False, True, True, False]
+    q = (minor_q if minor else major_q)[deg]
+    name = ["I", "II", "III", "IV", "V", "VI", "VII"][deg]
+    dim = deg == 6 or (minor and deg == 1)
+    return (name if q else name.lower()) + ("o" if dim else "")
+
+
+def chord_pcs(deg, minor, root):
+    """Pitch classes (root, third, fifth) of the triad on a scale degree; minor
+    keys use harmonic minor so V is major and vii is diminished."""
+    sc = SCALES["harmonic" if minor else "major"]
+    return [(root + sc[(deg + k) % 7]) % 12 for k in (0, 2, 4)]
+
+
+def satb_voicings(pcs, lead_pc):
+    """Every SATB voicing of a root-position triad within SATB ranges."""
+    rt, th, fi = pcs
+    def notes(pc, lo, hi):
+        return [m for m in range(lo, hi + 1) if m % 12 == pc]
+    out = []
+    for b in notes(rt, *SATB[3]):
+        for t in range(max(b, SATB[2][0]), SATB[2][1] + 1):
+            if t % 12 not in pcs:
+                continue
+            for a in range(max(t, SATB[1][0]), min(t + 12, SATB[1][1]) + 1):
+                if a % 12 not in pcs:
+                    continue
+                for s in range(max(a, SATB[0][0]), min(a + 12, SATB[0][1]) + 1):
+                    if s % 12 not in pcs:
+                        continue
+                    v = (s, a, t, b)
+                    pc = [x % 12 for x in v]
+                    if th not in pc or pc.count(th) > 1 or pc.count(lead_pc) > 1:
+                        continue   # third present and never doubled; one leading tone
+                    if fi not in pc and pc.count(rt) != 3:
+                        continue   # an incomplete chord omits the fifth and triples the root
+                    out.append(v)
+    return out
+
+
+def parallel_count(v1, v2):
+    """Parallel perfect fifths/octaves (incl. unisons) between two voicings."""
+    n = 0
+    for i in range(4):
+        for j in range(i + 1, 4):
+            a, b = v1[i] - v1[j], v2[i] - v2[j]
+            if a % 12 in (0, 7) and a % 12 == b % 12 and v1[i] != v2[i] and v1[j] != v2[j]:
+                if (v2[i] - v1[i] > 0) == (v2[j] - v1[j] > 0):
+                    n += 1
+    return n
+
+
+def chords(seed, length=8, key="C", minor=False, cadence="authentic"):
+    """A functional-harmony progression of `length` chords starting on I and
+    ending in `cadence`, voiced in four parts by Viterbi over SATB voicings."""
+    if cadence not in CADENCES:
+        raise ValueError("unknown cadence %r (choose from %s)" % (cadence, ", ".join(sorted(CADENCES))))
+    if not 3 <= length <= 64:
+        raise ValueError("length must be 3-64")
+    if key not in NOTE_NAMES:
+        raise ValueError("key must be one of %s" % " ".join(NOTE_NAMES))
+    root = NOTE_NAMES.index(key)
+    r = Rng(seed, "chords")
+    cad = CADENCES[cadence]
+    body_len = length - 2 if cad[0] is not None else length - 1
+    for _ in range(500):
+        prog = [0]
+        while len(prog) < body_len:
+            nx = CHORD_NEXT[prog[-1]]
+            ks = sorted(nx)
+            prog.append(ks[r.weighted([nx[k] for k in ks])])
+        tail = [c for c in cad if c is not None]
+        if tail[0] in CHORD_NEXT[prog[-1]] and (prog[-1] != tail[0]):
+            prog += tail
+            break
+    else:
+        raise ValueError("no progression reached the cadence")
+    lead = (root + 11) % 12
+    cands = [satb_voicings(chord_pcs(d, minor, root), lead) for d in prog]
+    # Viterbi: cost = upper-voice motion + bass motion/2; parallels forbidden.
+    INF = float("inf")
+    cost = [[abs(v[0] - 72) + abs(v[3] - 48) * 0.5 for v in cands[0]]]
+    back = [[None] * len(cands[0])]
+    for i in range(1, len(prog)):
+        row, bk = [], []
+        for v in cands[i]:
+            best, arg = INF, None
+            for k, u in enumerate(cands[i - 1]):
+                if cost[-1][k] == INF or parallel_count(u, v):
+                    continue
+                c = cost[-1][k] + sum(abs(v[x] - u[x]) for x in range(3)) + abs(v[3] - u[3]) * 0.5
+                if c < best:
+                    best, arg = c, k
+            row.append(best)
+            bk.append(arg)
+        cost.append(row)
+        back.append(bk)
+    k = min(range(len(cost[-1])), key=lambda j: (cost[-1][j], cands[-1][j]))
+    if cost[-1][k] == INF:
+        raise ValueError("no voicing avoids parallels")
+    vo = []
+    for i in range(len(prog) - 1, -1, -1):
+        vo.append(cands[i][k])
+        k = back[i][k]
+    vo.reverse()
+    out = [{"roman": chord_label(d, minor), "function": CHORD_FUNC[d],
+            "satb": list(v), "notes": [note_name(m) for m in v]} for d, v in zip(prog, vo)]
+    return {"key": key + (" minor" if minor else " major"), "cadence": cadence, "degrees": prog,
+            "roman": [c["roman"] for c in out], "chords": out, "lead_pc": lead}
+
+
+def chords_stats(res):
+    """Voice-leading and harmony checks (rule counts must be 0): parallels,
+    crossings, spacing over an octave, out-of-range voices, doubled leading
+    tones, retrogressions (D -> PD); plus motion per chord and the cadence."""
+    vs = [tuple(c["satb"]) for c in res["chords"]]
+    root = NOTE_NAMES.index(res["key"].split()[0])
+    lead = (root + 11) % 12
+    deg = res["degrees"]
+    minor = res["key"].endswith("minor")
+    fn = [CHORD_FUNC[d] for d in deg]
+    motion = [sum(abs(b[x] - a[x]) for x in range(3)) for a, b in zip(vs, vs[1:])]
+    return {"chords": len(vs),
+            "parallels": sum(parallel_count(a, b) for a, b in zip(vs, vs[1:])),
+            "crossings": sum(1 for v in vs for i in range(3) if v[i] < v[i + 1]),
+            "spacing": sum(1 for v in vs for i in range(2) if v[i] - v[i + 1] > 12),
+            "out_of_range": sum(1 for v in vs for i in range(4) if not SATB[i][0] <= v[i] <= SATB[i][1]),
+            "doubled_leading": sum(1 for v in vs if [m % 12 for m in v].count(lead) > 1),
+            "doubled_third": sum(1 for v, d in zip(vs, deg)
+                                 if [m % 12 for m in v].count(chord_pcs(d, minor, root)[1]) > 1),
+            "retrogressions": sum(1 for a, b in zip(fn, fn[1:]) if a == "D" and b == "PD"),
+            "illegal_moves": sum(1 for a, b in zip(deg, deg[1:]) if b not in CHORD_NEXT[a]),
+            "starts_on_tonic": deg[0] == 0,
+            "upper_motion_mean": round(sum(motion) / len(motion), 2) if motion else 0.0,
+            "common_tone_share": round(sum(1 for a, b in zip(vs, vs[1:]) for x in range(3) if a[x] == b[x])
+                                       / max(1, 3 * (len(vs) - 1)), 3)}
 
 
 # ---------------------------------------------------------------- quest grammar
@@ -7302,6 +7463,14 @@ def main(argv=None):
     s.add_argument("--hits", type=int, help="melody onsets per bar (default: seeded)")
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one rhythm")
 
+    s = sub.add_parser("chords", help="functional-harmony chord progression (Markov over Roman numerals) voiced SATB with voice-leading checks")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--length", type=int, default=8)
+    s.add_argument("--key", default="C", help=" ".join(NOTE_NAMES))
+    s.add_argument("--minor", action="store_true")
+    s.add_argument("--cadence", default="authentic", help="|".join(sorted(CADENCES)))
+    s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one progression")
+
     s = sub.add_parser("quest", help="Doran-Parberry quest: motivation -> strategy -> recursive action tree, all leaves atomic")
     s.add_argument("--seed", default="0")
     s.add_argument("--depth", type=int, default=3, help="recursion bound; deeper nonterminals take their atomic base rule")
@@ -8004,6 +8173,24 @@ def main(argv=None):
                 res["stats"] = rhythm_stats(res, a.low, a.high)
         except ValueError as e:
             p.error("rhythm: %s" % e)
+        print(json.dumps(res))
+    elif a.cmd == "chords":
+        kw = dict(length=a.length, key=a.key, minor=a.minor, cadence=a.cadence)
+        try:
+            if a.range:
+                rs = [chords(sd, **kw) for sd in range(1, a.range + 1)]
+                rows = [chords_stats(x) for x in rs]
+                res = {"seeds": a.range, "distinct": len({tuple(x["roman"]) for x in rs})}
+                for k in ("parallels", "crossings", "spacing", "out_of_range", "doubled_leading", "doubled_third",
+                          "retrogressions", "illegal_moves"):
+                    res[k] = sum(x[k] for x in rows)
+                res["upper_motion_p50"] = sorted(x["upper_motion_mean"] for x in rows)[len(rows) // 2]
+                res["common_tone_p50"] = sorted(x["common_tone_share"] for x in rows)[len(rows) // 2]
+            else:
+                res = chords(a.seed, **kw)
+                res["stats"] = chords_stats(res)
+        except ValueError as e:
+            p.error("chords: %s" % e)
         print(json.dumps(res))
     elif a.cmd == "quest":
         try:

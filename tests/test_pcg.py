@@ -118,6 +118,30 @@ class TestGrids(unittest.TestCase):
         golden = hashlib.sha256(json.dumps(pcg.rhythm(7, bars=4), sort_keys=True).encode()).hexdigest()[:16]
         self.assertEqual(golden, "4fa6103f5aad78ac")
 
+    def test_chords_harmony_and_voice_leading(self):
+        rules = ("parallels", "crossings", "spacing", "out_of_range", "doubled_leading", "doubled_third",
+                 "retrogressions", "illegal_moves")
+        for cad in sorted(pcg.CADENCES):
+            for minor in (False, True):
+                for sd in range(1, 31):
+                    r = pcg.chords(sd, length=8, key="D", minor=minor, cadence=cad)
+                    st = pcg.chords_stats(r)
+                    self.assertEqual([st[k] for k in rules], [0] * len(rules), (cad, minor, sd))
+                    self.assertTrue(st["starts_on_tonic"])
+                    tail = [c for c in pcg.CADENCES[cad] if c is not None]
+                    self.assertEqual(r["degrees"][-len(tail):], tail)
+                    self.assertEqual(len(r["chords"]), 8)
+        self.assertEqual(pcg.parallel_count((67, 64, 60, 48), (69, 65, 62, 50)), 3)  # C->Dm all up: S-B 5th, T-B 8ve, S-T 5th
+        self.assertEqual(pcg.parallel_count((72, 64, 55, 48), (71, 62, 55, 43)), 0)
+        self.assertEqual(pcg.chord_label(6, False), "viio")
+        self.assertEqual(pcg.chord_label(4, True), "V")
+        self.assertEqual(pcg.chords(5), pcg.chords(5))
+        self.assertGreater(len({tuple(pcg.chords(sd)["roman"]) for sd in range(1, 41)}), 20)
+        golden = hashlib.sha256(json.dumps(pcg.chords(7), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "6eb01396639d8942")
+        with self.assertRaises(ValueError):
+            pcg.chords(1, cadence="nope")
+
     def test_quest_grammar_rules(self):
         for d in (0, 1, 3, 6):
             for sd in range(1, 121):
