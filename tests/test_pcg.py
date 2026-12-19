@@ -81,6 +81,14 @@ class TestGrids(unittest.TestCase):
         self.assertIn("prd needs exactly two entries", r.stderr)
         self.assertNotIn("Traceback", r.stderr)
 
+    def test_missing_grid_file_is_clean_error(self):
+        for cmd in (["dmap"], ["path"], ["keylock"]):
+            r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py")] + cmd + ["no-such-grid.txt"],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, cmd)
+            self.assertIn("cannot read grid file", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
     def test_dijkstra_map(self):
         g = ["#######", "#.....#", "#.###.#", "#.....#", "###.###", "#.....#", "#######"]
         d = pcg.dijkstra_map(g, [(1, 1)])

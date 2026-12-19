@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.9.1] · 2026-12-18
+- C-20261218-11 · fixed `dmap`, `path` and `keylock` with a missing or unreadable grid file: they printed a raw traceback; `read_grid` now takes the parser and exits 2 with `cannot read grid file ...`. No seeded output moved. 34 unit tests. because: HANDOFF Next item.
+
 ## [0.9.0] · 2026-12-18
 - C-20261218-10 · added `dmap` command to pcg.py: multi-source Dijkstra map (Brogue-style) over a grid file with glyph costs; prints reachable/unreachable counts, max, mean and the farthest cell (exit or boss placement); `--flee 1.2` gives a safety map; `--out` writes base-36 distance digits. No existing seeded output moved. 33 unit tests. because: HANDOFF Next was blocked; Dijkstra maps drive roguelike AI and placement and the hub had only single-pair A*.
 
