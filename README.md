@@ -29,6 +29,14 @@ python skills/procwright/scripts/pcg.py wfc skills/procwright/examples/pipes.jso
 python skills/procwright/scripts/pcg.py lsys --axiom F --rules '{"F":"F[+F]F[-F]F"}' -n 4 --svg tree.svg
 python skills/procwright/scripts/pcg.py grammar skills/procwright/examples/tale.json -n 3
 python skills/procwright/scripts/pcg.py markov skills/procwright/examples/names.txt -n 10
+python skills/procwright/scripts/pcg.py noise --kind simplex --seed a --out simplex.png
+python skills/procwright/scripts/pcg.py chunks --kind worley --size 16 --count 4
+python skills/procwright/scripts/pcg.py rooms --seed 3 --loops 0.15
+python skills/procwright/scripts/pcg.py keylock level.txt
+python skills/procwright/scripts/pcg.py erode --seed 1 --drops 20000 --thermal 20 --out eroded.png
+python skills/procwright/scripts/pcg.py voronoi --sites 24 --relax 2 --out regions.png
+python skills/procwright/scripts/pcg.py path level.txt --costs '{"~":5,"^":null}'
+python skills/procwright/scripts/pcg.py range cave --seeds 200 --diversity --heatmap heat.png
 ```
 
 Also `seed` (stable sub-seeds) and `poisson` (Bridson scatter with a spacing check).

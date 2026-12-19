@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.3.0] · 2026-12-18
+- C-20261218-3 · added to pcg.py: `voronoi` (nearest-site regions, `--relax` Lloyd steps, area CV stat, PNG), `path` (A* with per-glyph costs, null blocks), `erode --thermal N --talus T` (mass-conserving thermal erosion after the droplets). No existing seeded output moved; the thermal field appears only with its flag. README now lists the 0.2.0 and 0.3.0 commands. 26 unit tests. because: HANDOFF "Next" item 2 and the README gap.
+
 ## [0.2.0] · 2026-12-18
 - C-20261218-2 · added to pcg.py: worley and simplex noise kinds, `chunks` (shuffled chunk order must equal the whole field), `rooms` (Poisson rooms, Bowyer-Watson Delaunay, Kruskal MST, loops added back), `keylock` (BFS over cell and keys held), `erode` (droplet hydraulic erosion), `range --diversity` and `range --heatmap` (2D expressive-range PNG). No existing seeded output moved; the new range fields appear only with their flags. Eval cases written as `evals/<id>/` directories so `claude plugin eval` finds them. 23 unit tests. README banner rendered by pcg.py (`.github/images/banner.py`). Description's mapwright clause sharpened after decoy-1 fired 1 of 3 (T-20261218-1). kb/libraries.md licences confirmed. because: HANDOFF "Next" items 1 to 4.
 

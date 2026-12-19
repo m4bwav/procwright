@@ -28,6 +28,7 @@ Commands (run `pcg.py <cmd> -h`):
 import argparse
 import collections
 import hashlib
+import heapq
 import json
 import math
 import os
@@ -36,7 +37,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -854,6 +855,138 @@ def heat_png(path, rows, xk, yk, bins=32, scale=6):
     return {"heatmap": path, "x": [xk, x0, x1], "y": [yk, y0, y1], "points": len(pts)}
 
 
+# ---------------------------------------------------------------- thermal erosion
+def thermal(heights, iterations, talus=0.01, rate=0.5):
+    """Thermal erosion (Musgrave et al. 1989): where a cell is steeper than talus to a
+    4-neighbour, move part of the excess downhill. Edits heights in place; total mass is kept.
+    Returns material moved."""
+    h, w = len(heights), len(heights[0])
+    moved = 0.0
+    for _ in range(iterations):
+        delta = [[0.0] * w for _ in range(h)]
+        for y in range(h):
+            for x in range(w):
+                c = heights[y][x]
+                lows, tot = [], 0.0
+                for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    if 0 <= nx < w and 0 <= ny < h:
+                        d = c - heights[ny][nx]
+                        if d > talus:
+                            lows.append((nx, ny, d))
+                            tot += d
+                if not lows:
+                    continue
+                dmax = max(d for _, _, d in lows)
+                amt = rate * (dmax - talus) / 2
+                delta[y][x] -= amt
+                moved += amt
+                for nx, ny, d in lows:
+                    delta[ny][nx] += amt * d / tot
+        for y in range(h):
+            for x in range(w):
+                heights[y][x] += delta[y][x]
+    return moved
+
+
+# ---------------------------------------------------------------- voronoi regions
+def voronoi(seed, w, h, n, relax=0):
+    """Label each cell with its nearest of n seeded sites; relax runs Lloyd steps
+    (move each site to its region's centroid). Returns (grid of labels, sites, stats)."""
+    rng = Rng(seed, "voronoi")
+    sites = [(rng.unit() * w, rng.unit() * h) for _ in range(n)]
+
+    def label():
+        g = []
+        for y in range(h):
+            row = []
+            for x in range(w):
+                px, py = x + 0.5, y + 0.5
+                best, bi = None, 0
+                for i, (sx, sy) in enumerate(sites):
+                    d = (sx - px) ** 2 + (sy - py) ** 2
+                    if best is None or d < best:
+                        best, bi = d, i
+                row.append(bi)
+            g.append(row)
+        return g
+
+    g = label()
+    for _ in range(relax):
+        acc = [[0.0, 0.0, 0] for _ in range(n)]
+        for y in range(h):
+            for x in range(w):
+                a = acc[g[y][x]]
+                a[0] += x + 0.5
+                a[1] += y + 0.5
+                a[2] += 1
+        sites = [(a[0] / a[2], a[1] / a[2]) if a[2] else sites[i] for i, a in enumerate(acc)]
+        g = label()
+    sizes = [0] * n
+    for row in g:
+        for v in row:
+            sizes[v] += 1
+    mean = w * h / float(n)
+    cv = math.sqrt(sum((s_ - mean) ** 2 for s_ in sizes) / n) / mean
+    return g, sites, {"sites": n, "relax": relax, "min_area": min(sizes), "max_area": max(sizes),
+                      "area_cv": round(cv, 4)}
+
+
+def voronoi_png(path, g, seed, scale=3):
+    cols = {}
+    img = []
+    for row in g:
+        line = bytearray()
+        for v in row:
+            if v not in cols:
+                r = Rng(seed, "vcol", v)
+                cols[v] = bytes(64 + r.below(176) for _ in range(3))
+            line += cols[v] * scale
+        img += [bytes(line)] * scale
+    write_png(path, len(g[0]) * scale, len(g) * scale, img, rgb=True)
+
+
+# ---------------------------------------------------------------- A* path cost
+def astar(g, start, goal, costs=None):
+    """A* over a character grid, 4-connected. costs maps a glyph to its entry cost
+    (default 1; WALL and glyphs mapped to None block). Returns (cost, path) or (None, [])."""
+    costs = costs or {}
+    h, w = len(g), len(g[0])
+    floor = min([v for v in costs.values() if v is not None] + [1])
+
+    def cost(x, y):
+        ch = g[y][x]
+        if ch == WALL:
+            return None
+        return costs.get(ch, 1)
+
+    def est(c):
+        return (abs(c[0] - goal[0]) + abs(c[1] - goal[1])) * floor
+
+    openh = [(est(start), 0, start)]
+    best, prev, tie = {start: 0}, {}, 0
+    while openh:
+        _, gc, c = heapq.heappop(openh)
+        if c == goal:
+            path = [c]
+            while c in prev:
+                c = prev[c]
+                path.append(c)
+            return gc, path[::-1]
+        if gc > best.get(c, gc):
+            continue
+        for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
+            if 0 <= n[0] < w and 0 <= n[1] < h:
+                k = cost(*n)
+                if k is None:
+                    continue
+                ng = gc + k
+                if ng < best.get(n, float("inf")):
+                    best[n], prev[n] = ng, c
+                    tie += 1
+                    heapq.heappush(openh, (ng + est(n), ng, n))
+    return None, []
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -965,6 +1098,22 @@ def main(argv=None):
     s.add_argument("--drops", type=int, default=20000)
     s.add_argument("--out")
     s.add_argument("--before")
+    s.add_argument("--thermal", type=int, default=0, help="thermal erosion passes after the droplets")
+    s.add_argument("--talus", type=float, default=0.01)
+
+    s = sub.add_parser("voronoi", help="Voronoi regions, optional Lloyd relaxation")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=96)
+    s.add_argument("--height", type=int, default=64)
+    s.add_argument("--sites", type=int, default=24)
+    s.add_argument("--relax", type=int, default=0, help="Lloyd relaxation steps (2-3 evens the cells)")
+    s.add_argument("--out", help="PNG of the regions")
+
+    s = sub.add_parser("path", help="A* least-cost path on a grid file with glyph costs")
+    s.add_argument("grid")
+    s.add_argument("--start", help="x,y (default: first floor cell)")
+    s.add_argument("--goal", help="x,y (default: last floor cell)")
+    s.add_argument("--costs", default="{}", help='JSON glyph costs, e.g. {"~":5,"^":null}')
 
     s = sub.add_parser("determinism", help="run a pcg.py command twice and compare")
     s.add_argument("rest", nargs=argparse.REMAINDER)
@@ -1079,9 +1228,27 @@ def main(argv=None):
         if a.before:
             write_png(a.before, a.size, a.size, grey_rows(hm))
         moved = erode(hm, a.seed, a.drops)
+        th = thermal(hm, a.thermal, a.talus) if a.thermal else 0.0
         if a.out:
             write_png(a.out, a.size, a.size, grey_rows(hm))
-        print(json.dumps({"drops": a.drops, "moved": round(moved, 4), "out": a.out}))
+        res = {"drops": a.drops, "moved": round(moved, 4), "out": a.out}
+        if a.thermal:
+            res["thermal_moved"] = round(th, 4)
+        print(json.dumps(res))
+    elif a.cmd == "voronoi":
+        g, sites, st = voronoi(a.seed, a.width, a.height, a.sites, a.relax)
+        if a.out:
+            voronoi_png(a.out, g, a.seed)
+            st["out"] = a.out
+        print(json.dumps(st))
+    elif a.cmd == "path":
+        g = read_grid(a.grid)
+        floors = [(x, y) for y, r in enumerate(g) for x, ch in enumerate(r) if ch != WALL]
+        st = tuple(int(v) for v in a.start.split(",")) if a.start else floors[0]
+        gl = tuple(int(v) for v in a.goal.split(",")) if a.goal else floors[-1]
+        c, pth = astar(g, st, gl, json.loads(a.costs))
+        print(json.dumps({"start": st, "goal": gl, "cost": c, "steps": len(pth) - 1 if pth else None}))
+        return 0 if c is not None else 1
     elif a.cmd == "determinism":
         rest = [r for r in a.rest if r != "--"]
         hashes = []

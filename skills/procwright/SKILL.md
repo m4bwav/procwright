@@ -32,7 +32,7 @@ Ask at most three questions together only if the request leaves them open: what 
 | names, descriptions, quests, loot text | Tracery, Markov, tagged tables | [kb/text-and-tables.md](kb/text-and-tables.md) |
 | is it good, is it samey, does it replay | the evaluation loop | [kb/evaluation.md](kb/evaluation.md) |
 
-Prototype with `PCG` (cave, bsp, walk, rooms, wfc, noise with perlin, value, worley or simplex, erode, poisson, lsys, grammar, markov), then port to the user's language with the same algorithm. Library picks and licences: [kb/libraries.md](kb/libraries.md).
+Prototype with `PCG` (cave, bsp, walk, rooms, wfc, noise with perlin, value, worley or simplex, erode (add `--thermal N` for talus slopes), voronoi (`--relax 2` for Lloyd-even regions), poisson, lsys, grammar, markov), then port to the user's language with the same algorithm. Library picks and licences: [kb/libraries.md](kb/libraries.md).
 
 ## Step 3: rules that agents get wrong
 
@@ -49,7 +49,7 @@ Prototype with `PCG` (cave, bsp, walk, rooms, wfc, noise with perlin, value, wor
 
 ## Step 4: prove it
 
-Run the loop in [kb/evaluation.md](kb/evaluation.md) and report numbers, not adjectives: `PCG determinism <cmd> ...`, `PCG connect grid.txt`, `PCG keylock grid.txt` (keys before doors), `PCG chunks` (chunk order), `PCG range <gen> --seeds 200 --diversity --heatmap heat.png`, `PCG sheet <gen> --out sheet.png` (show it to the user). For the user's own generator, write the same three tests in their language: golden seed hashes, an invariant check over N seeds, and a metric histogram.
+Run the loop in [kb/evaluation.md](kb/evaluation.md) and report numbers, not adjectives: `PCG determinism <cmd> ...`, `PCG connect grid.txt`, `PCG keylock grid.txt` (keys before doors), `PCG path grid.txt --costs '{"~":5}'` (A* least-cost route), `PCG chunks` (chunk order), `PCG range <gen> --seeds 200 --diversity --heatmap heat.png`, `PCG sheet <gen> --out sheet.png` (show it to the user). For the user's own generator, write the same three tests in their language: golden seed hashes, an invariant check over N seeds, and a metric histogram.
 
 ## Neighbours
 
