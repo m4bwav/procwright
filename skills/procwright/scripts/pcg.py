@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.59.0"
+VERSION = "0.60.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -8185,6 +8185,221 @@ def racetrack_ascii(tr, cols=60, rows=24):
     return ["".join(row) for row in g]
 
 
+# --- constellation: star field, MST/RNG star figures, Markov names, myth blurbs ---------------
+
+CON_SEED_NAMES = ("andromeda antlia apus aquarius aquila ara aries auriga bootes caelum camelopardalis cancer "
+                  "canis capricornus carina cassiopeia centaurus cepheus cetus chamaeleon circinus columba coma "
+                  "corona corvus crater crux cygnus delphinus dorado draco equuleus eridanus fornax gemini grus "
+                  "hercules horologium hydra hydrus indus lacerta leo lepus libra lupus lynx lyra mensa "
+                  "microscopium monoceros musca norma octans ophiuchus orion pavo pegasus perseus phoenix pictor "
+                  "pisces puppis pyxis reticulum sagitta sagittarius scorpius sculptor scutum serpens sextans "
+                  "taurus telescopium triangulum tucana ursa vela virgo volans vulpecula").split()
+CON_BLOCK = {"anus", "anal", "penis", "pubis", "uranus"}  # Markov chains find rude words; drop them
+CON_GREEK = ("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma "
+             "tau upsilon phi chi psi omega").split()
+CON_FIGURES = {"ring": ("Crown", "Shield", "Wreath", "Cauldron", "Lantern"),
+               "chain": ("Serpent", "River", "Eel", "Road", "Whip"),
+               "branch": ("Hunter", "Stag", "Tree", "Giant", "Spider"),
+               "small": ("Arrow", "Dart", "Seed", "Key", "Lamp")}
+CON_DEEDS = ("stole fire from the forge of", "outran the hounds of", "guarded the well of", "drowned the fleet of",
+             "sang the moon awake for", "tricked the twin kings of", "carried the dead across the sea for",
+             "broke the chains of")
+CON_TARGETS = ("the mountain giants", "the drowned city", "the first queen", "the wolf clans", "the moon", "the storm kings")
+CON_GODS = ("the Weaver", "the Sky-Father", "the Ash Queen", "the Tide-Mother", "the Blind Smith", "the Night Hunter")
+CON_REASONS = ("as a warning to the proud", "so sailors would know the north", "to mark the winter feast",
+               "out of grief", "as a debt repaid", "so none would forget the deed")
+
+
+def _con_mags(rng, n, mmin, mmax, slope):
+    # N(<m) ∝ 10^(slope*m): inverse CDF over [mmin, mmax], about 4x more stars per magnitude at slope 0.6
+    lo, hi = 10 ** (slope * mmin), 10 ** (slope * mmax)
+    return [round(math.log10(lo + rng.unit() * (hi - lo)) / slope, 2) for _ in range(n)]
+
+
+def _con_figure(nodes, lines):
+    deg = collections.Counter()
+    for a, b in lines:
+        deg[a] += 1
+        deg[b] += 1
+    if len(nodes) <= 3:
+        return "small"
+    if len(lines) >= len(nodes):
+        return "ring"
+    return "chain" if max(deg.values()) <= 2 else "branch"
+
+
+def constellation(seed, w=120.0, h=60.0, stars=1500, limit=4.5, mmin=-1.5, mmax=6.5, slope=0.6, cut=1.6,
+                  min_size=3, max_size=10, loop_chance=0.35):
+    """Star field with a magnitude power law; stars brighter than `limit` are linked by an MST over the
+    bright stars, cut at `cut` x the median edge, split above max_size, and closed into one loop sometimes
+    with the shortest relative-neighbourhood edge. Names come from a Markov chain over the 88 IAU names."""
+    if stars < 3 or w <= 0 or h <= 0 or not (mmin < limit <= mmax) or min_size < 2 or max_size < min_size:
+        raise ValueError("need stars >= 3, positive box, mmin < limit <= mmax, 2 <= min_size <= max_size")
+    rng = Rng(seed, "constellation")
+    xy = [(round(rng.unit() * w, 2), round(rng.unit() * h, 2)) for _ in range(stars)]
+    mag = _con_mags(rng, stars, mmin, mmax, slope)
+    star = [{"id": i, "x": xy[i][0], "y": xy[i][1], "mag": mag[i]} for i in range(stars)]
+    bright = sorted((i for i in range(stars) if mag[i] < limit), key=lambda i: (mag[i], i))
+    d = lambda i, j: math.hypot(xy[i][0] - xy[j][0], xy[i][1] - xy[j][1])
+    pairs = sorted((d(i, j), i, j) for a, i in enumerate(bright) for j in bright[a + 1:])
+    par = {i: i for i in bright}
+
+    def find(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+    mst = []
+    for L, i, j in pairs:
+        ri, rj = find(i), find(j)
+        if ri != rj:
+            par[ri] = rj
+            mst.append((L, i, j))
+    med = sorted(L for L, _, _ in mst)[len(mst) // 2] if mst else 0.0
+    keep = [(L, i, j) for L, i, j in mst if L <= cut * med]
+
+    def comps(edges, nodes):
+        adj = {v: [] for v in nodes}
+        for _, i, j in edges:
+            adj[i].append(j)
+            adj[j].append(i)
+        seen, out = set(), []
+        for v in nodes:
+            if v in seen:
+                continue
+            st, grp = [v], []
+            seen.add(v)
+            while st:
+                u = st.pop()
+                grp.append(u)
+                for x in adj[u]:
+                    if x not in seen:
+                        seen.add(x)
+                        st.append(x)
+            out.append(sorted(grp))
+        return out
+    groups, todo = [], comps(keep, bright)
+    while todo:
+        g = todo.pop()
+        gs = set(g)
+        ge = [e for e in keep if e[1] in gs and e[2] in gs]
+        if len(g) > max_size:
+            ge.remove(max(ge))
+            todo.extend(comps(ge, g))
+        elif len(g) >= min_size:
+            groups.append((g, ge))
+    groups.sort(key=lambda t: min(mag[i] for i in t[0]) * 1000 + t[0][0])
+    names, _ = markov_names(CON_SEED_NAMES, len(groups) + 8, 2, "%s/names" % seed, 4, 11)
+    names = [n for n in names if n not in CON_BLOCK]
+    rng2 = Rng(seed, "constellation", "myth")
+    cons = []
+    all_lines = [(i, j) for g, ge in groups for _, i, j in ge]
+    for k, (g, ge) in enumerate(groups):
+        lines = [[i, j] for _, i, j in sorted(ge)]
+        if rng2.unit() < loop_chance:
+            gs, have = set(g), {(min(i, j), max(i, j)) for i, j in lines}
+            for L, i, j in pairs:
+                if i in gs and j in gs and (min(i, j), max(i, j)) not in have and L <= cut * med:
+                    # relative neighbourhood: no third star closer to both ends than they are to each other
+                    if any(max(d(i, m), d(j, m)) < L for m in range(stars) if m != i and m != j and mag[m] < limit):
+                        continue
+                    if any(_seg_cross(xy[i], xy[j], xy[a], xy[b]) for a, b in all_lines):
+                        continue
+                    lines.append([i, j])
+                    all_lines.append((i, j))
+                    break
+        name = (names[k] if k < len(names) else "nameless%d" % k).capitalize()
+        fig = _con_figure(g, lines)
+        figure = rng2.pick(CON_FIGURES[fig])
+        order = sorted(g, key=lambda i: (mag[i], i))
+        labels = {i: "%s %s" % (CON_GREEK[r].capitalize() if r < len(CON_GREEK) else str(r + 1), name)
+                  for r, i in enumerate(order)}
+        myth = "%s, the %s, who %s %s, was set among the stars by %s %s." % (
+            name, figure, rng2.pick(CON_DEEDS), rng2.pick(CON_TARGETS), rng2.pick(CON_GODS),
+            rng2.pick(CON_REASONS))
+        cons.append({"name": name, "shape": fig, "figure": figure, "stars": sorted(g), "lines": lines,
+                     "brightest": labels[order[0]], "labels": {str(i): labels[i] for i in order}, "myth": myth})
+    return {"seed": str(seed), "w": w, "h": h, "limit": limit, "mmin": mmin, "mmax": mmax, "slope": slope,
+            "stars": star, "constellations": cons}
+
+
+def constellation_stats(sky, max_line=None):
+    """Re-check a sky: magnitudes in range, each figure's lines form one connected graph over exactly its
+    stars, lines join only stars brighter than the limit, no two lines cross, no star in two figures, names
+    distinct; plus the magnitude slope fitted from cumulative counts."""
+    breaks, st = [], sky["stars"]
+    for s in st:
+        if not (sky["mmin"] - 1e-9 <= s["mag"] <= sky["mmax"] + 1e-9):
+            breaks.append("star %d magnitude %s out of range" % (s["id"], s["mag"]))
+        if not (0 <= s["x"] <= sky["w"] and 0 <= s["y"] <= sky["h"]):
+            breaks.append("star %d outside the box" % s["id"])
+    owner, segs, names = {}, [], set()
+    for c in sky["constellations"]:
+        if c["name"].lower() in names:
+            breaks.append("duplicate name %s" % c["name"])
+        names.add(c["name"].lower())
+        nodes = set(c["stars"])
+        for i in nodes:
+            if i in owner:
+                breaks.append("star %d in %s and %s" % (i, owner[i], c["name"]))
+            owner[i] = c["name"]
+            if st[i]["mag"] >= sky["limit"]:
+                breaks.append("%s uses faint star %d" % (c["name"], i))
+        adj = collections.defaultdict(set)
+        for i, j in c["lines"]:
+            if i not in nodes or j not in nodes:
+                breaks.append("%s line %d-%d leaves the figure" % (c["name"], i, j))
+            adj[i].add(j)
+            adj[j].add(i)
+            p, q = (st[i]["x"], st[i]["y"]), (st[j]["x"], st[j]["y"])
+            if max_line is not None and math.hypot(p[0] - q[0], p[1] - q[1]) > max_line:
+                breaks.append("%s line %d-%d too long" % (c["name"], i, j))
+            segs.append((p, q, c["name"]))
+        seen, todo = set(), [min(nodes)] if nodes else []
+        while todo:
+            u = todo.pop()
+            if u not in seen:
+                seen.add(u)
+                todo.extend(adj[u])
+        if seen != nodes:
+            breaks.append("%s is not one connected figure" % c["name"])
+    for a in range(len(segs)):
+        for b in range(a + 1, len(segs)):
+            if _seg_cross(segs[a][0], segs[a][1], segs[b][0], segs[b][1]):
+                breaks.append("lines cross in %s and %s" % (segs[a][2], segs[b][2]))
+    mags = sorted(s["mag"] for s in st)
+    # fit log10 N(<m) against m over the middle of the range: should come back near the input slope
+    xs = [m for m in (1.5, 2.5, 3.5, 4.5, 5.5) if sky["mmin"] < m < sky["mmax"]]
+    ys = [math.log10(max(1, sum(1 for v in mags if v < m))) for m in xs]
+    fit = None
+    if len(xs) >= 2:
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        fit = round(sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs), 3)
+    sizes = [len(c["stars"]) for c in sky["constellations"]]
+    return {"rule_breaks": breaks, "stars": len(st), "bright": sum(1 for s in st if s["mag"] < sky["limit"]),
+            "constellations": len(sizes), "in_figures": sum(sizes), "size_max": max(sizes) if sizes else 0,
+            "loops": sum(1 for c in sky["constellations"] if len(c["lines"]) >= len(c["stars"])),
+            "shapes": dict(collections.Counter(c.get("shape", "?") for c in sky["constellations"])), "mag_slope": fit}
+
+
+def constellation_ascii(sky, cols=72, rows=24):
+    g = [[" "] * cols for _ in range(rows)]
+    cx = lambda x: min(cols - 1, int(x / sky["w"] * cols))
+    cy = lambda y: min(rows - 1, int(y / sky["h"] * rows))
+    st = sky["stars"]
+    for c in sky["constellations"]:
+        for i, j in c["lines"]:
+            x0, y0, x1, y1 = cx(st[i]["x"]), cy(st[i]["y"]), cx(st[j]["x"]), cy(st[j]["y"])
+            n = max(abs(x1 - x0), abs(y1 - y0), 1)
+            for t in range(n + 1):
+                g[round(y0 + (y1 - y0) * t / n)][round(x0 + (x1 - x0) * t / n)] = ":"
+    for s in sorted(st, key=lambda s: -s["mag"]):
+        ch = "@" if s["mag"] < 1 else "*" if s["mag"] < 2.5 else "+" if s["mag"] < sky["limit"] else "."
+        if ch != "." or (s["mag"] < 5.5 and g[cy(s["y"])][cx(s["x"])] == " "):
+            g[cy(s["y"])][cx(s["x"])] = ch
+    return ["".join(r).rstrip() for r in g]
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -8274,6 +8489,18 @@ def main(argv=None):
     s.add_argument("--mode", choices=PIECE_MODES, default="bag7")
     s.add_argument("--stats", action="store_true", help="stats only, no sequence")
     s.add_argument("--compare", type=int, default=0, help="compare every mode over seeds 1..N")
+
+    s = sub.add_parser("constellation", help="star map: magnitude power law, MST/relative-neighbourhood constellation figures, Markov names, myth blurbs")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--size", default="120x60", help="sky box WxH")
+    s.add_argument("--stars", type=int, default=1500)
+    s.add_argument("--limit", type=float, default=4.5, help="stars brighter than this magnitude form figures")
+    s.add_argument("--slope", type=float, default=0.6, help="log10 N(<m) slope; 0.6 is a uniform star field")
+    s.add_argument("--cut", type=float, default=1.6, help="drop MST edges longer than this x the median")
+    s.add_argument("--max-size", type=int, default=10)
+    s.add_argument("--json", action="store_true", help="print stars and constellations")
+    s.add_argument("--stats", action="store_true", help="stats only")
+    s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
 
     s = sub.add_parser("racetrack", help="closed racing circuit: perturbed convex hull, Catmull-Rom spline, no self-crossing, corner/curvature stats")
     s.add_argument("--seed", default="0")
@@ -9050,6 +9277,35 @@ def main(argv=None):
         res = piece_stats(seq)
         if not a.stats:
             res["sequence"] = "".join(seq)
+        print(json.dumps(res))
+    elif a.cmd == "constellation":
+        try:
+            cw, chh = (float(v) for v in a.size.lower().split("x"))
+            kw = dict(w=cw, h=chh, stars=a.stars, limit=a.limit, slope=a.slope, cut=a.cut, max_size=a.max_size)
+            if a.range:
+                rows, shapes = [], set()
+                for sd in range(1, a.range + 1):
+                    sky = constellation(sd, **kw)
+                    shapes.add(json.dumps([c["lines"] for c in sky["constellations"]]))
+                    rows.append(constellation_stats(sky))
+                med = lambda k: sorted(r[k] for r in rows)[len(rows) // 2]
+                print(json.dumps({"seeds": a.range, "distinct": len(shapes),
+                                  "rule_breaks": sum(len(r["rule_breaks"]) for r in rows),
+                                  "constellations_p50": med("constellations"),
+                                  "constellations_min": min(r["constellations"] for r in rows),
+                                  "in_figures_p50": med("in_figures"), "loops": sum(r["loops"] for r in rows),
+                                  "mag_slope_p50": med("mag_slope")}))
+                return 0
+            sky = constellation(a.seed, **kw)
+        except ValueError as e:
+            p.error("constellation: %s" % e)
+        res = constellation_stats(sky)
+        if a.json:
+            res.update(stars_list=sky["stars"], constellation_list=sky["constellations"])
+        elif not a.stats:
+            print(chr(10).join(constellation_ascii(sky)))
+            for c in sky["constellations"]:
+                print("%s (%s, %d stars, brightest %s): %s" % (c["name"], c["figure"], len(c["stars"]), c["brightest"], c["myth"]))
         print(json.dumps(res))
     elif a.cmd == "racetrack":
         try:

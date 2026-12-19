@@ -1447,6 +1447,37 @@ class TestModuleHygiene(unittest.TestCase):
         self.assertEqual(dup, [])
 
 
+class TestConstellation(unittest.TestCase):
+    def test_deterministic_valid(self):
+        self.assertEqual(pcg.constellation(7), pcg.constellation(7))
+        self.assertNotEqual(pcg.constellation(7)["constellations"], pcg.constellation(8)["constellations"])
+        loops = 0
+        for sd in range(1, 16):
+            sky = pcg.constellation(sd)
+            st = pcg.constellation_stats(sky)
+            self.assertEqual(st["rule_breaks"], [], sd)
+            self.assertGreaterEqual(st["constellations"], 5)
+            self.assertLessEqual(st["size_max"], 10)
+            self.assertLess(abs(st["mag_slope"] - 0.6), 0.15)
+            loops += st["loops"]
+            for c in sky["constellations"]:
+                self.assertNotIn(c["name"].lower(), pcg.CON_SEED_NAMES)
+                self.assertTrue(c["myth"].startswith(c["name"]))
+        self.assertGreater(loops, 0)
+
+    def test_checker_catches_breaks(self):
+        st = [{"id": i, "x": x, "y": y, "mag": 1.0} for i, (x, y) in enumerate([(0, 0), (10, 10), (10, 0), (0, 10)])]
+        bad = {"w": 10, "h": 10, "limit": 4, "mmin": -1, "mmax": 6, "stars": st, "constellations": [
+            {"name": "A", "stars": [0, 1], "lines": [[0, 1]]}, {"name": "a", "stars": [2, 3, 1], "lines": [[2, 3]]}]}
+        br = " | ".join(pcg.constellation_stats(bad)["rule_breaks"])
+        for want in ("duplicate name", "lines cross", "star 1 in", "not one connected"):
+            self.assertIn(want, br)
+
+    def test_bad_args(self):
+        with self.assertRaises(ValueError):
+            pcg.constellation(1, limit=9)
+
+
 class TestRacetrack(unittest.TestCase):
     def test_deterministic_simple_valid(self):
         self.assertEqual(pcg.racetrack(7), pcg.racetrack(7))

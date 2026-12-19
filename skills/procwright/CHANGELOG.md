@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.60.0] · 2026-12-19
+- C-20261219-constellation · New `constellation` command: star maps. Power-law magnitudes, MST over bright stars cut at 1.6x the median edge and split above 10 stars, optional loop from the shortest non-crossing relative-neighbourhood edge, Markov names from the IAU list, Greek-letter labels by brightness, shape-picked figure and a template myth. `constellation_stats` re-checks. No existing output moved.
+- T-20261219-constellation · TestConstellation: deterministic, 15 seeds with 0 rule breaks, fitted slope within 0.15 of 0.6, loops occur, names never training names; checker catches duplicate names, crossings, shared stars, broken figures.
+
 ## [0.59.0] · 2026-12-19
 - C-20261219-slitherlink · New `slitherlink` command: loop puzzles. A grown cell region (outside kept connected, no diagonal 2x2) gives one simple boundary loop; every cell's edge count is a clue; clues are removed in seeded order while the shared `search_count` (propagate: cell counts, vertex degree 0/2, single-loop rule; branch on a path end) still finds exactly one loop. Graded easy/medium/hard by whether propagation alone solves it and search nodes per cell. `slitherlink_stats` re-checks; `--solve`, `--range`, `--blank`, `--json`. 7x7 `--range 10`: 10/10, 0 breaks, givens p50 17. No existing seeded output moved. because: Next candidate (puzzle generators on search_count).
 - T-20261219-slitherlink · TestSlitherlink: loop count equals brute force over all edge subsets on 2x2 (13 loops empty) and 3x2 with random partial clues, generator unique and deterministic in two settings, checker catches a wrong clue and two loops, CLI solve round trip; trigger-43 eval case.
