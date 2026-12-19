@@ -596,6 +596,34 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(r["rule_breaks"], 0)
         self.assertEqual(r["distinct"], 10)
 
+    def test_saga_giver_dialogue(self):
+        self.assertEqual(pcg.cl_cap("'adu"), "'Adu")
+        self.assertEqual(pcg.cl_cap("ba"), "Ba")
+        self.assertEqual(pcg.cl_cap("'"), "'")
+        for s in range(1, 8):
+            sg = pcg.saga(s)
+            for k in ("regions", "factions", "rulers"):
+                for n in sg["names"][k]:
+                    first = next(c for c in n["text"] if c.isalpha())
+                    self.assertTrue(first.isupper(), n["text"])
+            dls = pcg.saga_dialogues(sg)
+            self.assertEqual(pcg.saga_dialogue_stats(sg, dls), [])
+            self.assertEqual(sorted(n for d in dls for n in d["hooks"]), list(range(len(sg["hooks"]))))
+        sg = pcg.saga(1)
+        dls = pcg.saga_dialogues(sg)
+        self.assertEqual(dls, pcg.saga_dialogues(pcg.saga(1)))
+        bad = json.loads(json.dumps(dls))
+        bad[0]["giver"] = (bad[0]["giver"] + 1) % len(sg["history"]["factions"])
+        self.assertTrue(pcg.saga_dialogue_stats(sg, bad))
+        bad = json.loads(json.dumps(dls))
+        n = bad[0]["hooks"][0]
+        bad[0]["nodes"]["h%d_2" % n]["choices"][0] = {"text": "No.", "end": "farewell"}
+        self.assertTrue(pcg.saga_dialogue_stats(sg, bad))
+        for extra in (["--dialogue", "--json"], ["--dialogue"], ["--stats"]):
+            r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "saga", "--seed", "1"] + extra,
+                               capture_output=True)
+            self.assertEqual(r.returncode, 0, extra)
+
     def test_dialogue_graph_checks(self):
         d = pcg.dialogue(1)
         self.assertEqual(d, pcg.dialogue(1))
