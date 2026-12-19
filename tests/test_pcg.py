@@ -1437,6 +1437,16 @@ class TestPlatform(unittest.TestCase):
         self.assertRaises(ValueError, pcg.platform, 1, 2, 2, 6, 8)
 
 
+class TestModuleHygiene(unittest.TestCase):
+    def test_no_duplicate_top_level_defs(self):
+        # a second def with the same name silently replaces the first (racetrack's _seg_cross broke streets)
+        import ast, collections
+        src = open(pcg.__file__, encoding="utf-8").read()
+        names = [n.name for n in ast.parse(src).body if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
+        dup = [k for k, v in collections.Counter(names).items() if v > 1]
+        self.assertEqual(dup, [])
+
+
 class TestRacetrack(unittest.TestCase):
     def test_deterministic_simple_valid(self):
         self.assertEqual(pcg.racetrack(7), pcg.racetrack(7))
