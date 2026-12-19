@@ -43,7 +43,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.35.0"
+VERSION = "0.36.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -3247,6 +3247,251 @@ def sokoban_range(n, w=9, h=8, boxes=3, pulls=300, tries=20, limit=200000):
             "pushes": {"min": pushes[0] if pushes else None, "p50": q(0.5), "p90": q(0.9), "max": pushes[-1] if pushes else None}}
 
 
+# ---------------------------------------------------------------- history
+HIST_SYL = ["ar", "bel", "cor", "dun", "el", "fal", "gor", "har", "is", "kel", "lor", "mar", "nor", "or", "quel",
+            "ran", "sar", "tor", "ul", "val", "wen", "yr", "zan", "ath", "eth", "ond"]
+
+
+def history_map(rng, regions):
+    """Region graph: points in the unit square, each joined to its 2 nearest, components then bridged by the closest pair."""
+    pts = [(rng.unit(), rng.unit()) for _ in range(regions)]
+    d2 = lambda a, b: (pts[a][0] - pts[b][0]) ** 2 + (pts[a][1] - pts[b][1]) ** 2
+    adj = {i: set() for i in range(regions)}
+    for i in range(regions):
+        for j in sorted((j for j in range(regions) if j != i), key=lambda j: (d2(i, j), j))[:2]:
+            adj[i].add(j)
+            adj[j].add(i)
+    while True:
+        comp, stack = {0}, [0]
+        while stack:
+            for n in adj[stack.pop()]:
+                if n not in comp:
+                    comp.add(n)
+                    stack.append(n)
+        if len(comp) == regions:
+            break
+        a, b = min(((a, b) for a in comp for b in range(regions) if b not in comp), key=lambda p: (d2(*p), p))
+        adj[a].add(b)
+        adj[b].add(a)
+    return pts, {i: sorted(adj[i]) for i in adj}
+
+
+def history_name(rng):
+    return "".join(rng.pick(HIST_SYL) for _ in range(rng.range(2, 3))).capitalize()
+
+
+def history(seed, regions=16, factions=4, years=200):
+    """Factions on a region graph over `years`: settle, war, battle, peace, alliance, betrayal, split, fall.
+    Returns {points, adj, factions, chronicle, owner}; every event names only live factions."""
+    rng = Rng(seed, "history")
+    pts, adj = history_map(rng, regions)
+    owner = {r: None for r in range(regions)}
+    fac, chron = {}, []
+    wars, allies = set(), set()
+    pair = lambda a, b: (min(a, b), max(a, b))
+
+    def ev(year, kind, actors, region=None):
+        e = {"year": year, "kind": kind, "actors": list(actors)}
+        if region is not None:
+            e["region"] = region
+        chron.append(e)
+
+    def found(year, region, kind="found", parent=None):
+        fid = len(fac)
+        names = {f["name"] for f in fac.values()}
+        name = history_name(rng)
+        while name in names:
+            name = history_name(rng)
+        fac[fid] = {"id": fid, "name": name, "founded": year, "fell": None, "parent": parent, "power": 3 + rng.below(4)}
+        owner[region] = fid
+        ev(year, kind, [fid] if parent is None else [fid, parent], region)
+        return fid
+
+    def held(f):
+        return [r for r in range(regions) if owner[r] == f]
+
+    def border(a, b):
+        return [r for r in held(b) if any(owner[n] == a for n in adj[r])]
+
+    def fall(year, f, by):
+        fac[f]["fell"] = year
+        for p in [p for p in wars | allies if f in p]:
+            wars.discard(p)
+            allies.discard(p)
+        ev(year, "fall", [f, by])
+
+    for r in rng.shuffle(range(regions))[:max(1, min(factions, regions))]:
+        found(0, r)
+    for y in range(1, years + 1):
+        for f in [f for f in sorted(fac) if fac[f]["fell"] is None]:
+            fac[f]["power"] = max(1, fac[f]["power"] + rng.range(-1, 1))
+            free = sorted({n for r in held(f) for n in adj[r] if owner[n] is None})
+            if free and rng.chance(1, 6):
+                r = rng.pick(free)
+                owner[r] = f
+                ev(y, "settle", [f], r)
+        live = [f for f in sorted(fac) if fac[f]["fell"] is None]
+        for i, a in enumerate(live):
+            for b in live[i + 1:]:
+                p = pair(a, b)
+                if not border(a, b) or p in wars:
+                    continue
+                if p in allies:
+                    if rng.chance(1, 40):
+                        allies.discard(p)
+                        ev(y, "betrayal", [a, b] if rng.chance(1, 2) else [b, a])
+                elif rng.chance(1, 25):
+                    wars.add(p)
+                    ev(y, "war", [a, b] if rng.chance(1, 2) else [b, a])
+                elif rng.chance(1, 30):
+                    allies.add(p)
+                    ev(y, "alliance", [a, b])
+        for p in sorted(wars):
+            if p not in wars:
+                continue
+            a, b = p
+            if rng.chance(1, 8):
+                wars.discard(p)
+                ev(y, "peace", [a, b])
+                continue
+            pa = fac[a]["power"] + len(held(a)) + sum(1 for q in allies if a in q)
+            pb = fac[b]["power"] + len(held(b)) + sum(1 for q in allies if b in q)
+            win, lose = (a, b) if rng.below(pa + pb) < pa else (b, a)
+            front = border(win, lose)
+            if not front or not rng.chance(1, 2):
+                continue
+            r = rng.pick(front)
+            owner[r] = win
+            ev(y, "conquest", [win, lose], r)
+            if not held(lose):
+                fall(y, lose, win)
+        for f in [f for f in sorted(fac) if fac[f]["fell"] is None]:
+            hl = held(f)
+            if len(hl) >= 4 and rng.chance(1, 30):
+                core = rng.pick(hl)
+                rebel = [core] + [n for n in adj[core] if owner[n] == f][:1]
+                nf = found(y, core, "split", parent=f)
+                for r in rebel[1:]:
+                    owner[r] = nf
+                    ev(y, "secede", [nf, f], r)
+                wars.add(pair(nf, f))
+    return {"seed": str(seed), "years": years, "points": [[round(x, 4), round(z, 4)] for x, z in pts], "adj": adj,
+            "factions": [fac[f] for f in sorted(fac)], "chronicle": chron, "owner": [owner[r] for r in range(regions)]}
+
+
+HIST_TEXT = {"found": "{0} rose in region {r}", "settle": "{0} settled region {r}", "war": "{0} declared war on {1}",
+             "peace": "{0} and {1} made peace", "alliance": "{0} and {1} swore an alliance", "betrayal": "{0} broke faith with {1}",
+             "conquest": "{0} took region {r} from {1}", "fall": "{0} fell to {1}", "split": "{0} broke away from {1} in region {r}",
+             "secede": "region {r} left {1} for {0}"}
+
+
+def history_text(hist):
+    names = {f["id"]: f["name"] for f in hist["factions"]}
+    return ["Year %d: %s." % (e["year"], HIST_TEXT[e["kind"]].format(*[names[a] for a in e["actors"]], r=e.get("region")))
+            for e in hist["chronicle"]]
+
+
+def history_stats(hist):
+    """Independent replay of the chronicle: years never go back, every actor exists and is alive at its event,
+    no faction acts after it falls, claims follow the graph, wars and alliances are consistent,
+    and the replayed map and survivors equal the final state."""
+    n = len(hist["adj"])
+    adj = {int(k): v for k, v in hist["adj"].items()}
+    owner, alive, ever, breaks = [None] * n, set(), set(), []
+    wars, allies = set(), set()
+    last = 0
+    for i, e in enumerate(hist["chronicle"]):
+        k, act, r = e["kind"], e["actors"], e.get("region")
+        tag = "event %d (%s, year %d)" % (i, k, e["year"])
+        if e["year"] < last:
+            breaks.append(tag + ": year goes back")
+        last = e["year"]
+        if r is not None and not (isinstance(r, int) and 0 <= r < n):
+            breaks.append(tag + ": unknown region %s" % r)
+            continue
+        if k in ("found", "split"):
+            if act[0] in ever:
+                breaks.append(tag + ": faction %d founded twice" % act[0])
+            if k == "split" and (act[1] not in alive or owner[r] != act[1]):
+                breaks.append(tag + ": parent not alive or not holding the region")
+            if k == "found" and owner[r] is not None:
+                breaks.append(tag + ": founded on a held region")
+            ever.add(act[0])
+            alive.add(act[0])
+            if k == "split":
+                wars.add((min(act), max(act)))
+            owner[r] = act[0]
+            continue
+        dead = [a for a in act if a not in alive]
+        if dead:
+            breaks.append(tag + ": names dead or unknown faction %s" % dead)
+        p = (min(act), max(act)) if len(act) == 2 else None
+        if k == "settle":
+            if owner[r] is not None or not any(owner[m] == act[0] for m in adj[r]):
+                breaks.append(tag + ": settled a held or non-adjacent region")
+            owner[r] = act[0]
+        elif k == "conquest":
+            if owner[r] != act[1] or p not in wars or not any(owner[m] == act[0] for m in adj[r]):
+                breaks.append(tag + ": conquest without war, border or ownership")
+            owner[r] = act[0]
+        elif k == "secede":
+            if owner[r] != act[1] or not any(owner[m] == act[0] for m in adj[r]):
+                breaks.append(tag + ": secession not from the parent or not adjacent")
+            owner[r] = act[0]
+        elif k == "war":
+            if p in wars or p in allies:
+                breaks.append(tag + ": war between allies or already at war")
+            wars.add(p)
+        elif k == "peace":
+            if p not in wars:
+                breaks.append(tag + ": peace without war")
+            wars.discard(p)
+        elif k == "alliance":
+            if p in wars or p in allies:
+                breaks.append(tag + ": alliance at war or twice")
+            allies.add(p)
+        elif k == "betrayal":
+            if p not in allies:
+                breaks.append(tag + ": betrayal without alliance")
+            allies.discard(p)
+        elif k == "fall":
+            if act[0] in owner:
+                breaks.append(tag + ": fell while holding land")
+            alive.discard(act[0])
+            wars = {q for q in wars if act[0] not in q}
+            allies = {q for q in allies if act[0] not in q}
+        else:
+            breaks.append(tag + ": unknown kind")
+    if owner != hist["owner"]:
+        breaks.append("replayed map differs from the final owners")
+    want = {f["id"] for f in hist["factions"] if f["fell"] is None}
+    if alive != want:
+        breaks.append("replayed survivors %s differ from %s" % (sorted(alive), sorted(want)))
+    kinds = {}
+    for e in hist["chronicle"]:
+        kinds[e["kind"]] = kinds.get(e["kind"], 0) + 1
+    return {"events": len(hist["chronicle"]), "factions": len(ever), "survivors": len(alive), "kinds": kinds, "rule_breaks": breaks}
+
+
+def history_range(n, regions=16, factions=4, years=200):
+    breaks, surv, events, made, shapes, kinds = 0, [], [], [], set(), {}
+    for s in range(1, n + 1):
+        hst = history(s, regions, factions, years)
+        st = history_stats(hst)
+        breaks += len(st["rule_breaks"])
+        surv.append(st["survivors"])
+        events.append(st["events"])
+        made.append(st["factions"])
+        shapes.add(json.dumps(hst["chronicle"]))
+        for k, v in st["kinds"].items():
+            kinds[k] = kinds.get(k, 0) + v
+    q = lambda xs, f: sorted(xs)[min(len(xs) - 1, int(f * len(xs)))]
+    return {"seeds": n, "rule_breaks": breaks, "distinct": len(shapes),
+            "survivors": {"min": min(surv), "p50": q(surv, 0.5), "max": max(surv)},
+            "factions_ever": {"min": min(made), "p50": q(made, 0.5), "max": max(made)},
+            "events": {"min": min(events), "p50": q(events, 0.5), "max": max(events)}, "kinds": dict(sorted(kinds.items()))}
+
+
 def read_text(path, parser, what):
     try:
         with open(path, encoding="utf-8") as f:
@@ -4210,6 +4455,16 @@ def main(argv=None):
     s.add_argument("-n", type=int, default=10)
     s.add_argument("--stats", action="store_true", help="print the expressive-range stats only")
 
+    s = sub.add_parser("history", help="faction history: wars, alliances, splits and falls on a region graph, as a dated chronicle checked by replay")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--regions", type=int, default=16)
+    s.add_argument("--factions", type=int, default=4)
+    s.add_argument("--years", type=int, default=200)
+    s.add_argument("--json", action="store_true", help="full history (map, factions, chronicle) as JSON")
+    s.add_argument("--stats", action="store_true", help="replay checks only")
+    s.add_argument("--range", type=int, default=0, help="replay checks and variety over seeds 1..N")
+    s.add_argument("--out")
+
     s = sub.add_parser("sokoban", help="Sokoban puzzles by reverse play, each proven solvable by a push-optimal BFS; min pushes = difficulty")
     s.add_argument("--seed", default="0")
     s.add_argument("--width", type=int, default=9)
@@ -4385,6 +4640,24 @@ def main(argv=None):
                 print(text)
         else:
             emit_grid(grid, a.out)
+    elif a.cmd == "history":
+        if a.regions < 2 or a.factions < 1 or a.years < 1:
+            p.error("history: need --regions >= 2, --factions >= 1, --years >= 1")
+        if a.range:
+            res = history_range(a.range, a.regions, a.factions, a.years)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        hst = history(a.seed, a.regions, a.factions, a.years)
+        if a.stats:
+            st = history_stats(hst)
+            print(json.dumps(st))
+            return 0 if not st["rule_breaks"] else 1
+        text = json.dumps(hst) if a.json else "\n".join(history_text(hst))
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+        else:
+            print(text)
     elif a.cmd == "sokoban":
         if a.solve:
             try:

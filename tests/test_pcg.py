@@ -447,6 +447,25 @@ class TestGrids(unittest.TestCase):
         self.assertTrue(d["keylock"]["solvable"])
         self.assertIn("valve", d["graph"]["rules"])
 
+    def test_history_chronicle_replays(self):
+        x = pcg.history(1)
+        self.assertEqual(x, pcg.history(1))
+        digest = hashlib.sha256(json.dumps(x["chronicle"]).encode()).hexdigest()[:16]
+        self.assertEqual((digest, len(x["chronicle"])), ("5617ae258c68b5d3", 104))
+        self.assertEqual(pcg.history_stats(x)["rule_breaks"], [])
+        self.assertEqual(pcg.history_stats(json.loads(json.dumps(x)))["rule_breaks"], [])
+        # a faction acting after its fall, or a made-up faction, is caught
+        ch = x["chronicle"]
+        fell = next(e for e in ch if e["kind"] == "fall")
+        bad = dict(x, chronicle=ch + [{"year": x["years"], "kind": "war", "actors": [fell["actors"][0], fell["actors"][1]]}])
+        self.assertTrue(pcg.history_stats(bad)["rule_breaks"])
+        bad = dict(x, chronicle=ch + [{"year": x["years"], "kind": "peace", "actors": [0, 99]}])
+        self.assertTrue(pcg.history_stats(bad)["rule_breaks"])
+        self.assertEqual(len(pcg.history_text(x)), len(ch))
+        r = pcg.history_range(10)
+        self.assertEqual(r["rule_breaks"], 0)
+        self.assertEqual(r["distinct"], 10)
+
     def test_sokoban_solver_and_generator(self):
         # one box one push from its goal; a box in a dead corner is unsolvable
         w, g, b, pl = pcg.soko_parse(["#####", "#@$.#", "#####"])
