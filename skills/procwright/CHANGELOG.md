@@ -7,6 +7,7 @@ Every change with its reason. Newest first.
 
 ## [0.40.0] · 2026-12-19
 - C-20261219-ecosim · `ecosim` command: predator/prey/grass agent ecosystem (Wilensky wolf-sheep) on a torus with a seeded shuffled agent order; `ecosim_stats` checks a births-minus-deaths ledger per step, non-negative counts, final census; outcome and autocorrelation oscillation period; `--range N` coexistence rate and period. Range 30: 0 rule breaks, coexist 30/30, 23 oscillating, period p50 177. Reason: new generator concept (simulation-driven procgen).
+- T-20261219-ecosim · trigger-26 eval 3/3 with skill, 0/3 without.
 
 ## [0.39.0] · 2026-12-19
 - C-20261219-lots · `streets --lots` (`pcg.street_lots`, `pcg.lots_stats`): building lots along every block edge, each with a `floorplan` whose entrance faces its street; `lots_stats` checks every tile inside its lot and block, no overlaps, door walk lands on its street. `--range 30 --lots`: 0 rule breaks, lots p50 206. `--out` draws buildings. Reason: chain steering (streets x floorplan combination). No existing output moved.
