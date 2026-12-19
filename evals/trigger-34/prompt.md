@@ -1,0 +1,1 @@
+My puzzle game generates Sokoban rooms that are already proven solvable. Now I want to drop a couple of enemies (they block squares) and some coins into each room without breaking the puzzle, and the same for my stitched room-template dungeons. How do I place them and automatically check the puzzle still solves in the same number of pushes and every coin is reachable?

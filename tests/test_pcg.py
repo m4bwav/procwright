@@ -1079,6 +1079,37 @@ class TestPopulate(unittest.TestCase):
         self.assertEqual(json.loads(r.stdout)["enemies_placed_min"], 8)
 
 
+class TestPopulateMaps(unittest.TestCase):
+    def test_prefab_populate_reachable(self):
+        for sd in (1, 2, 3):
+            g = pcg.prefab(sd, 60, 30)
+            out, st = pcg.populate(sd, g)
+            chk = pcg.populate_stats(g, out)
+            self.assertEqual(chk["rule_breaks"], [])
+            self.assertGreater(chk["items"], 0)
+
+    def test_populate_stats_catches_walled_item(self):
+        g = ["#####", "#S.##", "###.#", "#####"]
+        bad = ["#####", "#S.##", "###m#", "#####"]
+        self.assertEqual(pcg.populate_stats(g, bad)["unreachable"], 1)
+        self.assertTrue(pcg.populate_stats(g, ["#####", "#Sm##", "###.#", "##m##"])["rule_breaks"])
+
+    def test_sokoban_populate_keeps_pushes(self):
+        lvl = pcg.sokoban(3)
+        a = pcg.sokoban_populate(3, lvl)
+        self.assertEqual(a, pcg.sokoban_populate(3, lvl))
+        self.assertEqual(a["pushes"], lvl["pushes"])
+        self.assertEqual(len(a["items"]["m"]), 2)
+        self.assertEqual(pcg.sokoban_populate_stats(a)["rule_breaks"], [])
+        # an enemy dropped on the player's only route must be caught
+        rows = [list(r) for r in a["rows"]]
+        x, y = map(int, a["solution"][0][:-1].split(","))
+        dx, dy = {d[2]: d[:2] for d in pcg.SOKO_DIRS}[a["solution"][0][-1]]
+        rows[y - dy][x - dx] = "m"
+        b = dict(a, rows=["".join(r) for r in rows])
+        self.assertTrue(pcg.sokoban_populate_stats(b)["rule_breaks"])
+
+
 class TestPatrol(unittest.TestCase):
     def test_deterministic_looped_on_floor(self):
         g, _ = pcg.populate(5, pcg.cave(5, 60, 30))

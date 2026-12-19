@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.49.0] · 2026-12-19
+- C-20261219-popmaps · `populate_stats`: independent re-check of any populate pass (only floor changed, only to m/$/P, every item reachable from S by a fresh BFS); printed as `rule_breaks` per grid and summed in `populate --range` (prefab `--range 30` 0 breaks). `sokoban --populate` (`--enemies`, `--treasure`): enemies `m` act as walls and are kept only if the level re-solves in the same push count; treasure `t` only on cells walkable at the start that no box crosses; `sokoban_populate_stats` re-reads the text, replays and re-solves; `--range 20 --populate` 0 rule breaks, 40/40 enemies, 54 treasure. Existing outputs unchanged (populate golden holds; populate JSON gains a `rule_breaks` key). Reason: place enemies/items on prefab and sokoban outputs with reachability checks.
+
 ## [0.48.0] · 2026-12-19
 - planet.py 0.2.2: gas-giant orbit views stand at 0.42 R and look north across the bands (they were a featureless haze from 0.12 R looking along them); hot Jupiter gets warm silicate haze and stronger bands instead of a Rayleigh-blue disc. Reason: terrain harvest review of the gallery.
 - Carbon: lighter graphite with tholin-brown plains and graphite highs on the globe; greyer, thinner smog so the ground is no longer orange.
