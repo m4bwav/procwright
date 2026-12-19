@@ -17,6 +17,7 @@ Commands (run `pcg.py <cmd> -h`):
   grammar   expand a Tracery-style JSON grammar
   markov    names from a word list (order-n Markov) with a novelty filter
   rhythm    Euclidean (Bjorklund) drum rhythms + scale-constrained Markov melody -> note list
+  quest     Doran-Parberry quest grammar: NPC motivation -> strategy -> action tree, with completability checks
   loot      weighted loot rolls: independent, shuffle bag or pseudo-random distribution
   connect   connectivity and start-exit path check on a grid file
   range     expressive range: metrics over many seeds -> CSV + histograms
@@ -39,7 +40,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.27.0"
+VERSION = "0.28.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1676,6 +1677,176 @@ def rhythm_stats(res, low, high):
             "span": (max(ms) - min(ms)) if ms else 0}
 
 
+# ---------------------------------------------------------------- quest grammar
+# Doran & Parberry 2011, "A prototype quest generator based on a structural
+# analysis of quests from four MMORPGs": an NPC motivation picks a strategy (a
+# sequence of actions); <nonterminal> actions expand by rules, recursively, until
+# only atomic actions remain. Rule 0 of each nonterminal is its base case and is
+# all-atomic, so at the depth bound every branch closes.
+QUEST_STRATEGIES = {
+    "knowledge": [("deliver item for study", ["<get>", "<goto>", "give"]), ("spy", ["<spy>"]),
+                  ("interview NPC", ["<goto>", "listen", "<goto>", "report"]),
+                  ("use an item in the field", ["<get>", "<goto>", "use", "<goto>", "give"])],
+    "comfort": [("obtain luxuries", ["<get>", "<goto>", "give"]),
+                ("kill pests", ["<goto>", "damage", "<goto>", "report"])],
+    "reputation": [("obtain rare items", ["<get>", "<goto>", "give"]),
+                   ("kill enemies", ["<kill>", "<goto>", "report"]),
+                   ("visit a dangerous place", ["<goto>", "explore", "<goto>", "report"])],
+    "serenity": [("revenge", ["<goto>", "damage"]),
+                 ("capture criminal", ["<capture>", "<goto>", "give"]),
+                 ("check on NPC", ["<goto>", "listen", "<goto>", "report"]),
+                 ("recover lost item", ["<get>", "<goto>", "give"]),
+                 ("rescue captured NPC", ["<goto>", "damage", "escort", "<goto>", "report"])],
+    "protection": [("attack threatening entities", ["<goto>", "damage", "<goto>", "report"]),
+                   ("treat or repair", ["<get>", "<goto>", "use"]),
+                   ("create a diversion", ["<goto>", "damage"]),
+                   ("assemble fortification", ["<goto>", "repair"]),
+                   ("guard entity", ["<goto>", "defend"])],
+    "conquest": [("attack enemy", ["<goto>", "damage"]),
+                 ("steal stuff", ["<steal>", "<goto>", "give"])],
+    "wealth": [("gather raw materials", ["<goto>", "<get>"]), ("steal valuables", ["<steal>"]),
+               ("make valuables", ["repair"])],
+    "ability": [("assemble tool for new skill", ["repair", "use"]), ("obtain training materials", ["<get>", "use"]),
+                ("practice combat", ["damage"]), ("practice skill", ["use"]),
+                ("research a skill", ["<get>", "experiment"])],
+    "equipment": [("assemble", ["repair"]), ("deliver supplies", ["<get>", "<goto>", "give"]),
+                  ("steal supplies", ["<steal>"]), ("trade for supplies", ["<goto>", "<get>", "exchange"])],
+}
+QUEST_RULES = {  # rule 0 is the all-atomic base case used at the depth bound
+    "<subquest>": [["goto"], ["<goto>", "<quest>", "goto"]],
+    "<goto>": [["goto"], ["explore", "goto"], ["<learn>", "goto"]],
+    "<learn>": [["listen"], ["<goto>", "<subquest>", "listen"], ["<goto>", "<get>", "read"],
+                ["<get>", "<subquest>", "give", "listen"]],
+    "<get>": [["gather"], ["<steal>"], ["<goto>", "gather"], ["<goto>", "<get>", "<goto>", "<subquest>", "exchange"]],
+    "<steal>": [["stealth", "take"], ["<goto>", "stealth", "take"], ["<goto>", "<kill>", "take"]],
+    "<spy>": [["goto", "spy", "goto", "report"], ["<goto>", "spy", "<goto>", "report"]],
+    "<capture>": [["gather", "goto", "capture"], ["<get>", "<goto>", "capture"]],
+    "<kill>": [["goto", "kill"], ["<goto>", "kill"]],
+}
+QUEST_ATOMIC = {"goto", "explore", "listen", "read", "give", "gather", "take", "stealth", "spy", "report",
+                "capture", "kill", "damage", "escort", "use", "repair", "defend", "experiment", "exchange"}
+# what each atomic action needs and yields, for the completability walk
+QUEST_MAKES_ITEM = {"gather", "take", "exchange", "repair", "capture"}
+QUEST_NEEDS_ITEM = {"give", "exchange"}
+QUEST_MAKES_FACT = {"listen", "read", "spy", "explore", "kill", "damage", "defend", "escort", "experiment"}
+QUEST_NEEDS_FACT = {"report"}
+QUEST_POOLS = {
+    "place": ["the old mill", "Crow Hollow", "the salt mine", "Ashford gate", "the drowned chapel", "Kestrel Tower",
+              "the market", "the bandit camp", "the far shore", "Thornwood"],
+    "npc": ["Mira the herbalist", "Old Tobin", "Captain Vell", "the hermit", "Sister Anwe", "the smith",
+            "the reeve", "a lost child"],
+    "item": ["a silver key", "wolfsbane", "a sealed letter", "iron ore", "a relic", "the ledger", "healing salts",
+             "a map fragment"],
+    "foe": ["the bandit chief", "giant rats", "a cave troll", "the cultists", "a wyvern", "the smugglers"],
+}
+QUEST_TARGET = {"goto": "place", "explore": "place", "listen": "npc", "report": "npc", "give": "npc",
+                "escort": "npc", "spy": "foe", "kill": "foe", "damage": "foe", "capture": "foe", "defend": "npc",
+                "read": "item", "gather": "item", "take": "item", "use": "item", "repair": "item",
+                "exchange": "item", "experiment": "item", "stealth": "place"}
+
+
+def quest(seed, depth=3, motivation=None):
+    """A Doran-Parberry quest tree: {motivation, strategy, tree}. Each node is
+    {action, children} for a nonterminal or {action, target} for an atomic
+    action. Nonterminals at depth >= `depth` take their all-atomic base rule, so
+    the tree never nests deeper than depth + 1 nonterminal levels."""
+    if motivation is not None and motivation not in QUEST_STRATEGIES:
+        raise ValueError("unknown motivation %r (choose from %s)" % (motivation, ", ".join(sorted(QUEST_STRATEGIES))))
+    if not 0 <= depth <= 8:
+        raise ValueError("depth must be 0-8")
+    r = Rng(seed, "quest")
+    mots = sorted(QUEST_STRATEGIES)
+    mot = motivation or r.pick(mots)
+
+    def strat(m):
+        return QUEST_STRATEGIES[m][r.below(len(QUEST_STRATEGIES[m]))]
+
+    def node(sym, d):
+        if sym in QUEST_ATOMIC:
+            return {"action": sym, "target": r.pick(QUEST_POOLS[QUEST_TARGET[sym]])}
+        if sym == "<quest>":
+            m = r.pick(mots)
+            name, seq = strat(m)
+            return {"action": "<quest>", "motivation": m, "strategy": name,
+                    "children": [node(s, d + 1) for s in seq]}
+        rules = QUEST_RULES[sym]
+        rule = rules[0] if d >= depth else rules[r.below(len(rules))]
+        return {"action": sym, "children": [node(s, d + 1) for s in rule]}
+
+    name, seq = strat(mot)
+    return {"motivation": mot, "strategy": name, "depth_bound": depth,
+            "tree": [node(s, 0) for s in seq]}
+
+
+def quest_leaves(q):
+    out = []
+
+    def walk(n):
+        if "children" in n:
+            for c in n["children"]:
+                walk(c)
+        else:
+            out.append(n)
+    for n in q["tree"]:
+        walk(n)
+    return out
+
+
+def quest_stats(q):
+    """Rule checks: every leaf atomic, nesting within the bound, and a
+    completability walk in order: give/exchange need an item held, report needs
+    a fact learned. Returns counts; non_atomic and blocked must be 0."""
+    def deep(n, d):
+        return max([deep(c, d + 1) for c in n.get("children", [])] or [d])
+    leaves = quest_leaves(q)
+    items = facts = blocked = 0
+    for lf in leaves:
+        a = lf["action"]
+        if a in QUEST_NEEDS_ITEM:
+            if items <= 0:
+                blocked += 1
+            else:
+                items -= 1
+        if a in QUEST_NEEDS_FACT:
+            if facts <= 0:
+                blocked += 1
+        if a in QUEST_MAKES_ITEM:
+            items += 1
+        if a in QUEST_MAKES_FACT:
+            facts += 1
+    nest = max([deep(n, 1) for n in q["tree"]] or [0])
+    return {"actions": len(leaves), "non_atomic": sum(1 for lf in leaves if lf["action"] not in QUEST_ATOMIC),
+            "blocked": blocked, "completable": blocked == 0, "nesting": nest,
+            "within_bound": nest <= q["depth_bound"] + 3, "subquests": _quest_count(q)}
+
+
+def _quest_count(q):
+    c = 0
+    stack = list(q["tree"])
+    while stack:
+        n = stack.pop()
+        if n["action"] == "<quest>":
+            c += 1
+        stack.extend(n.get("children", []))
+    return c
+
+
+def quest_text(q):
+    lines = ["%s: %s" % (q["motivation"], q["strategy"])]
+
+    def walk(n, ind):
+        if "children" in n:
+            lab = n["action"] if n["action"] != "<quest>" else "<quest> %s: %s" % (n["motivation"], n["strategy"])
+            lines.append("  " * ind + lab)
+            for c in n["children"]:
+                walk(c, ind + 1)
+        else:
+            lines.append("  " * ind + "%s %s" % (n["action"], n["target"]))
+    for n in q["tree"]:
+        walk(n, 1)
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- grammar / markov
 def expand(grammar, symbol, rng, depth=0):
     if depth > 40:
@@ -2674,6 +2845,13 @@ def main(argv=None):
     s.add_argument("--hits", type=int, help="melody onsets per bar (default: seeded)")
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one rhythm")
 
+    s = sub.add_parser("quest", help="Doran-Parberry quest: motivation -> strategy -> recursive action tree, all leaves atomic")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--depth", type=int, default=3, help="recursion bound; deeper nonterminals take their atomic base rule")
+    s.add_argument("--motivation", help="|".join(sorted(QUEST_STRATEGIES)) + " (default: seeded)")
+    s.add_argument("--json", action="store_true", help="print the tree and stats as JSON")
+    s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one quest")
+
     s = sub.add_parser("affix", help="items with rarity tiers and affixes: exclusion groups, weighted rolls, value budget")
     s.add_argument("file", help="JSON {rarities: {name: {weight, affixes: [lo, hi], budget}}, bases: {name: {weight, value}}, affixes: [{name, kind, group, weight, cost, min, max, stat, min_rarity}]}")
     s.add_argument("--seed", default="0")
@@ -2874,6 +3052,29 @@ def main(argv=None):
         except ValueError as e:
             p.error("rhythm: %s" % e)
         print(json.dumps(res))
+    elif a.cmd == "quest":
+        try:
+            if a.range:
+                qs = [quest(sd, a.depth, a.motivation) for sd in range(1, a.range + 1)]
+                rows = [quest_stats(q) for q in qs]
+                med = lambda k: sorted(x[k] for x in rows)[len(rows) // 2]
+                print(json.dumps({"seeds": a.range,
+                                  "distinct": len({json.dumps(q, sort_keys=True) for q in qs}),
+                                  "non_atomic": sum(x["non_atomic"] for x in rows),
+                                  "completable": sum(x["completable"] for x in rows),
+                                  "within_bound": sum(x["within_bound"] for x in rows),
+                                  "actions_p50": med("actions"), "actions_max": max(x["actions"] for x in rows),
+                                  "nesting_p50": med("nesting"), "subquests_p50": med("subquests"),
+                                  "motivations": dict(sorted(collections.Counter(q["motivation"] for q in qs).items()))}))
+            else:
+                q = quest(a.seed, a.depth, a.motivation)
+                if a.json:
+                    q["stats"] = quest_stats(q)
+                    print(json.dumps(q))
+                else:
+                    print(quest_text(q))
+        except ValueError as e:
+            p.error("quest: %s" % e)
     elif a.cmd == "affix":
         spec = read_json(a.file, p, "affix spec")
         try:

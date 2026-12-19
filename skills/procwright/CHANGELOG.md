@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.28.0] · 2026-12-19
+- C-20261219-quest · added the `quest` command (`pcg.quest`, `pcg.quest_stats`, `pcg.quest_text`): Doran and Parberry's quest grammar (2011): an NPC motivation (9: knowledge, comfort, reputation, serenity, protection, conquest, wealth, ability, equipment) picks one of its strategies, whose `<get>`, `<goto>`, `<learn>`, `<steal>`, `<spy>`, `<capture>`, `<kill>` and `<subquest>` actions expand recursively (subquests nest whole new motivations) until only 19 atomic actions remain; past `--depth` every nonterminal takes its all-atomic base rule. Leaves get targets from small place/NPC/item/foe pools. `quest_stats` checks every leaf is atomic, nesting stays within the bound, and an in-order walk finds every give/exchange holding an item and every report holding a fact. `--json`, `--range N`. Range 200 seeds depth 3: 0 non-atomic, 200 completable, actions p50 5 max 40, 196 distinct. No existing output moved. because: chain steering (new generator concept: quest/story grammar).
+
 ## [0.27.0] · 2026-12-19
 - C-20261219-rhythm · added the `rhythm` command (`pcg.euclid`, `pcg.rhythm`, `pcg.rhythm_stats`): Euclidean drum rhythms by Bjorklund's algorithm with per-voice rotation, plus a melody on its own seeded Euclidean rhythm whose pitch is a scale-constrained Markov walk over degrees, kept inside a MIDI range and ending on the tonic; 9 scales; JSON note list; `--range N` expressive range with rule checks. Tests: Toussaint reference patterns, maximal evenness for every k<=n<=24, 160 melodies in range and in scale ending on tonic, golden hash, clean CLI errors. Trigger eval trigger-13. No existing output moved. because: chain steering (new generator concept: music/rhythm sequences).
 
