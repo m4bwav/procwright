@@ -48,7 +48,7 @@ Load for: a whole planet or moon, alien worlds (airless, lava, super-Earth, ice 
 
 ## Views for a game
 
-- `ground ARCH --views N`: base sites on land, shore or open ocean (floating base); eye height 3 m (`--eye 30` for a tower).
+- `ground ARCH --views N`: base sites on land, shore or open ocean (floating base); eye height 3 m (`--eye 30` for a tower). `--pano --w 2880 --h 540` gives a 150° cylindrical strip for side-view backdrops (voxel-space columns map to azimuths for free).
 - `orbit ARCH`: a low-orbit station's window, 12% of the radius up, looking past a coastline or the roughest region to the curved limb.
 - `space ARCH --phase P --moon M --star M|K|G|F|A`: the ship's view; phase 0 is full, 150 a thin crescent with the star in frame.
 Each writes a PNG and a JSON sidecar (sun direction, site, seed) so the game can light its own sprites to match.
