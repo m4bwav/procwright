@@ -24,9 +24,137 @@ JOBS += [
     ("noise-warp", "png", ["noise", "--seed", "7", "--octaves", "5", "--warp", "40", "--out", "{out}"]),
     ("erode", "png", ["erode", "--seed", "3", "--out", "{out}"]),
     ("voronoi", "png", ["voronoi", "--seed", "5", "--out", "{out}"]),
+    ("roads", "png", ["roads", "--seed", "1", "--range", "4", "--sheet", "{out}"]),
+    ("autotile", "png", ["autotile", "--gen", "cave", "--seed", "1", "--png", "{out}"]),
     ("lsys", "svg", ["lsys", "--axiom", "X", "--rules", '{"X":"F+[[X]-X]-F[-FX]+X","F":"FF"}',
                      "-n", "5", "--angle", "25", "--svg", "{out}"]),
 ]
+
+
+# ------------------------------------------------ renders for text/JSON commands
+# These commands print JSON or a glyph grid; the gallery draws them with pcg's own
+# functions and its PNG writer so the picture is the exact output of a seeded run.
+sys.path.insert(0, os.path.dirname(PCG))
+import pcg  # noqa: E402
+
+INK, PAPER, GREY = (0x20, 0x22, 0x2a), (0xe8, 0xe0, 0xcc), (0x60, 0x60, 0x60)
+RED, GOLD, BLUE, GREEN = (0xd0, 0x30, 0x30), (0xe8, 0xb0, 0x20), (0x30, 0x60, 0xd0), (0x30, 0xa0, 0x50)
+
+
+class Canvas:
+    def __init__(self, w, h, bg=PAPER):
+        self.w, self.h = w, h
+        self.px = [bytearray(bytes(bg) * w) for _ in range(h)]
+
+    def put(self, x, y, c):
+        if 0 <= x < self.w and 0 <= y < self.h:
+            self.px[y][x * 3:x * 3 + 3] = bytes(c)
+
+    def box(self, x, y, s, c):
+        for yy in range(s):
+            for xx in range(s):
+                self.put(x + xx, y + yy, c)
+
+    def line(self, x0, y0, x1, y1, c):
+        n = max(abs(x1 - x0), abs(y1 - y0), 1)
+        for i in range(n + 1):
+            self.put(round(x0 + (x1 - x0) * i / n), round(y0 + (y1 - y0) * i / n), c)
+
+    def save(self, path):
+        pcg.write_png(path, self.w, self.h, self.px, rgb=True)
+
+
+def draw_grid(g, s, colors):
+    cv = Canvas(len(g[0]) * s, len(g) * s)
+    for y, row in enumerate(g):
+        for x, ch in enumerate(row):
+            cv.box(x * s, y * s, s, colors.get(ch, PAPER))
+    return cv
+
+
+def render_poisson(out):
+    pts = pcg.poisson(1, 96, 60, 4)
+    cv = Canvas(96 * 6, 60 * 6)
+    for x, y in pts:
+        cv.box(int(x * 6) - 2, int(y * 6) - 2, 5, INK)
+    cv.save(out)
+
+
+def render_wfc(out):
+    import json
+    ts = json.load(open(os.path.join(os.path.dirname(PCG), "..", "examples", "pipes.json")))
+    g, _ = pcg.wfc(1, ts, 32, 20)
+    s, bar = 12, (-2, -1, 0, 1)
+    cv = Canvas(32 * s, 20 * s)
+    for y, row in enumerate(g):
+        for x, t in enumerate(row):
+            gl = ts["glyphs"][t]
+            for i in range(s):
+                for d in bar:
+                    if gl in "-+":
+                        cv.put(x * s + i, y * s + s // 2 + d, INK)
+                    if gl in "|+":
+                        cv.put(x * s + s // 2 + d, y * s + i, INK)
+    cv.save(out)
+
+
+def render_rooms(out):
+    g = pcg.room_graph(1, 100, 60, 9)
+    s = 6
+    cv = Canvas(100 * s, 60 * s)
+    P = g["rooms"]
+    for col, es in ((RED, g["extra"]), (INK, g["mst"])):
+        for a, b in es:
+            cv.line(int(P[a][0] * s), int(P[a][1] * s), int(P[b][0] * s), int(P[b][1] * s), col)
+    for x, y in P:
+        cv.box(int(x * s) - 4, int(y * s) - 4, 9, BLUE)
+    cv.save(out)
+
+
+def _cave():
+    return pcg.GENERATORS["cave"](1, 48, 32)
+
+
+def render_path(out):
+    g = _cave()
+    fl = [(x, y) for y, r in enumerate(g) for x, ch in enumerate(r) if ch != pcg.WALL]
+    _, pth = pcg.astar(g, fl[0], fl[-1])
+    s = 8
+    cv = draw_grid(g, s, {pcg.WALL: INK})
+    for x, y in pth:
+        cv.box(x * s + 2, y * s + 2, s - 4, RED)
+    for (x, y), c in ((fl[0], GREEN), (fl[-1], BLUE)):
+        cv.box(x * s, y * s, s, c)
+    cv.save(out)
+
+
+def render_dmap(out):
+    g = _cave()
+    fl = [(x, y) for y, r in enumerate(g) for x, ch in enumerate(r) if ch != pcg.WALL]
+    d = pcg.dijkstra_map(g, fl[:1])
+    top = max(d.values()) or 1
+    s = 8
+    cv = draw_grid(g, s, {pcg.WALL: INK})
+    for (x, y), v in d.items():
+        t = v / top  # near = yellow, far = deep blue
+        cv.box(x * s, y * s, s, (int(250 - 210 * t), int(220 - 160 * t), int(60 + 140 * t)))
+    cv.save(out)
+
+
+def render_populate(out):
+    g, _ = pcg.populate(1, pcg.GENERATORS["bsp"](1, 60, 40))
+    s = 8
+    cv = draw_grid(g, s, {pcg.WALL: INK})
+    for y, row in enumerate(g):
+        for x, ch in enumerate(row):
+            c = {"m": RED, "$": GOLD, "P": BLUE, "S": GREEN}.get(ch)
+            if c:
+                cv.box(x * s + 1, y * s + 1, s - 2, c)
+    cv.save(out)
+
+
+RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, "path": render_path,
+           "dmap": render_dmap, "populate": render_populate}
 
 
 def main():
@@ -45,6 +173,16 @@ def main():
         ok = r.returncode == 0 and os.path.exists(out)
         bad += not ok
         print(("ok  " if ok else "FAIL") + " " + name + "." + ext + ("" if ok else " " + r.stderr[-300:]))
+    for name, fn in RENDERS.items():
+        if a.only and name not in a.only:
+            continue
+        out = os.path.join(a.outdir, name + ".png")
+        try:
+            fn(out)
+            print("ok   " + name + ".png")
+        except Exception as e:  # report and carry on, like the CLI jobs
+            bad += 1
+            print("FAIL " + name + ".png " + repr(e))
     return 1 if bad else 0
 
 
