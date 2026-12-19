@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.52.2] · 2026-12-19
+- C-20261219-profileland · planet.py 0.3.2: `profile` takes surface and rock colours only from dry pixels when the site is on land. The ±16 px patch at width 1024 took in nearby sea, so earthlike and superearth seed 1 baked navy-blue ground for SpaceDeckBuilder2. Outputs that moved: `profile` surfaceTop/surfaceBottom/rockTint at coastal land sites.
+- T-20261219-profileland · test_colony_profile_land_site_not_sea_coloured (failed before the fix).
+
 ## [0.52.1] · 2026-12-19
 - C-20261219-earthgrass · planet.py 0.3.1: earthlike/superearth global albedo greener. Grass (0.55,0.58,0.30) -> (0.42,0.52,0.22), the temperate band no longer mixes in 10% desert, tundra (0.52,0.50,0.42) -> (0.42,0.43,0.30). At 1/4 size the land read flat olive-grey; it now reads green with brown-green tundra. Outputs that moved: albedo and the renders built on it for earthlike, superearth, ocean, eyeball (and `profile` surface colours). Reason: terrain HANDOFF "Fix next".
 ## [0.52.0] · 2026-12-19

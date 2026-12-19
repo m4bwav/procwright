@@ -36,6 +36,12 @@ class TestPlanet(unittest.TestCase):
             st = planet.stats(planet.generate("enceladus", seed, 512, log=self.quiet))
             self.assertLess(abs(st["sfd_slope"] + 2), max(0.5, 3 * st["sfd_slope_se"]), st)
 
+    def test_colony_profile_land_site_not_sea_coloured(self):
+        # 0.3.2: the colour patch around a dry site took in nearby sea (earthlike seed 1 came out navy blue)
+        p = planet.colony_profile("earthlike", 1, 1024)
+        r, g, b, _ = p["surfaceTop"]
+        self.assertLess(b, g, p["surfaceTop"])
+
     def test_colony_profile(self):
         a = planet.colony_profile("mars", 3, 256)
         b = planet.colony_profile("mars", 3, 256)
