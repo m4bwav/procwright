@@ -17,6 +17,7 @@ Commands:
   orbit   a low-orbit window: curved limb, true-scale atmosphere, a coastline or rough region
   space   the ship's view: planet at any phase, the star (M..A) in frame, an optional moon
   sheet   every archetype (or a list) side by side in one contact sheet
+  profile ColonyTerrainProfile JSON (sky, surface, hills, craters, height slice) for a colony backdrop
   check   physical checks on a made planet: hypsometry, relief vs gravity, crater SFD slope
   list    the archetypes and their parameters
 
@@ -48,7 +49,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.2.2"
+VERSION = "0.3.0"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -2205,10 +2206,12 @@ def stats(pl):
                hypsometry_peaks=len(peaks), bimodality_coef=float(bc), n_craters=A["n_craters"],
                ocean_fraction=float((h < 0).mean()) if A["ocean"] > 0 else 0.0)
     if len(pl["craters"]) > 50:
-        D = np.sort(np.array(pl["craters"]))[::-1]
-        Nc = np.arange(1, len(D) + 1)
-        sel = D > D.min() * 1.5
-        out["sfd_slope"] = float(np.polyfit(np.log(D[sel]), np.log(Nc[sel]), 1)[0])
+        # maximum-likelihood power-law slope (Clauset, Shalizi & Newman 2009): a least-squares
+        # fit to the cumulative curve swings by +-0.8 between seeds when only ~80 craters exist
+        D = np.array(pl["craters"]); n = len(D)
+        b = (n - 1) / float(np.log(D / D.min()).sum())
+        out["sfd_slope"] = -b
+        out["sfd_slope_se"] = b / math.sqrt(n)
     return out
 
 
@@ -2286,6 +2289,74 @@ def scene_ground(arch, seed=1, width=1024, out=".", views=3, w=1920, h=1080, sit
         _write(img, os.path.join(out, f"{arch}_{'pano' if pano else 'ground'}_{seed}_{i}.png"),
                dict(arch=arch, seed=seed, view="ground", lat=la, lon=lo, sun_el=sun_el, sun_az=sun_az,
                     eye_m=eye, version=VERSION), scene=True)
+
+
+def colony_profile(arch, seed=1, width=1024, lat=None, lon=None, slice_n=256):
+    """ColonyTerrainProfile values for a 2D side-view colony backdrop, read off the real planet at a
+    base site: sky gradient from the archetype's optics, surface colours from the albedo there, hill
+    amplitude and frequency from the local relief (relief already scales with 1/g), crater density
+    from the archetype, and a 1-D east-west height slice for the foreground ridge. Colours are sRGB
+    0-1 RGBA lists; field names match the Unity ScriptableObject."""
+    pl, col, em, ocean, cl = _planet(arch, seed, width)
+    A, h = pl["A"], pl["h"]
+    if A["tect"] == "gas":
+        raise ValueError(f"{arch} has no surface")
+    Hh, W = h.shape
+    if lat is None or lon is None:
+        lat, lon, _ = site_spot(pl, ocean, "auto")
+    r = int(np.clip((0.5 - lat / 180) * Hh, 0, Hh - 1)); c = int(((lon / 360 + 0.5) * W)) % W
+    win = max(4, W // 64)
+    rr = np.clip(np.arange(r - win, r + win + 1), 0, Hh - 1); cc = np.arange(c - win, c + win + 1) % W
+    patch_h = h[np.ix_(rr, cc)]; patch_c = col[np.ix_(rr, cc)].reshape(-1, 3)
+    gy, gx = np.gradient(patch_h); steep = np.hypot(gx, gy).ravel()
+    def rgba(v, a=1.0):
+        return [round(float(x), 4) for x in np.clip(v, 0, 1)] + [round(float(a), 4)]
+    O = sky_optics(A)
+    tau = 0.0 if O is None else float(np.mean(O["tau"]))
+    if O is None:
+        top, bot = np.array([0.02, 0.02, 0.05]), np.array([0.05, 0.04, 0.08])
+    else:
+        sky = sky_colors(A, 32)
+        top, bot = tonemap(sky[0], 2.2), tonemap(sky[-1], 2.2)
+        top = np.maximum(top, 0.01); bot = np.maximum(bot, top * 0.8)
+    surf = np.median(patch_c, 0)
+    rock = patch_c[steep >= np.quantile(steep, 0.8)].mean(0) if steep.size > 4 else surf * 0.85
+    haze = float(1 - math.exp(-1.5 * tau))
+    # east-west slice through the site, ~400 km (one colony view), detrended and scaled to 0..1
+    span = int(np.clip(400.0 / (A["px_km"] * max(math.cos(math.radians(lat)), 0.2)), 32, W // 4))
+    sl = h[r, (c - span // 2 + np.arange(span)) % W].astype(float)
+    xs = np.linspace(0, span - 1, slice_n); sl = np.interp(xs, np.arange(span), sl)
+    sl = sl - np.linspace(sl[0], sl[-1], slice_n)
+    rel_km = float(sl.max() - sl.min())
+    hn = (sl - sl.min()) / (rel_km + 1e-9)
+    d = np.diff(np.sign(np.diff(ndimage.gaussian_filter1d(hn, 3))))
+    peaks = int((d < 0).sum())
+    rough = float(np.std(hn - ndimage.gaussian_filter1d(hn, 4)))
+    local_km = float(patch_h.max() - patch_h.min())
+    amp = 0.01 + 0.14 * min(1.0, rel_km / (0.5 * A["relief_cap"]))
+    craters = float(A.get("craters", 0.0))
+    return dict(
+        skyTop=rgba(top), skyBottom=rgba(bot),
+        starDensity=round(0.003 * math.exp(-4 * tau), 5),
+        starBrightness=round(float(np.clip(0.9 * math.exp(-1.5 * tau), 0.2, 1)), 3),
+        surfaceTop=rgba(surf), surfaceBottom=rgba(surf * 0.55),
+        surfaceRoughness=round(float(np.clip(rough * 1.5, 0.0, 0.1)), 4),
+        hillFrequency=float(np.clip(peaks, 1, 20)),
+        hillAmplitude=round(float(np.clip(amp, 0, 0.15)), 4),
+        horizonGlow=rgba(bot * 0.9 + np.array([0.1, 0.05, 0.0]) * haze, 0.5 * haze),
+        horizonGlowHeight=round(0.01 + 0.06 * haze, 4),
+        rockTint=rgba(rock),
+        craterDensity=round(float(np.clip(craters * 0.04, 0, 0.01)), 5),
+        enableMountains=True,
+        mountainColor=rgba(rock * 0.6 * (1 - haze) + bot * haze, 1 - 0.5 * haze),
+        mountainFarColor=rgba(rock * 0.5 * (1 - haze) + bot * (0.4 + haze) / 1.4, 0.6),
+        mountainHeight=round(float(np.clip(0.5 + 4.5 * local_km / (0.5 * A["relief_cap"]), 0.5, 5)), 3),
+        mountainParallax=0.7,
+        heightSlice=[round(float(x), 4) for x in hn],
+        source=dict(arch=arch, seed=seed, width=width, lat=round(float(lat), 3), lon=round(float(lon), 3),
+                    g=A["g"], relief_cap_km=A["relief_cap"], slice_relief_km=round(rel_km, 3),
+                    slice_span_km=round(span * A["px_km"] * math.cos(math.radians(lat)), 1),
+                    sky_tau=round(tau, 4), version=VERSION))
 
 
 def orbit_target(pl, ocean):
@@ -2389,6 +2460,10 @@ def main(argv=None):
     g.add_argument("--lat", type=float); g.add_argument("--lon", type=float); g.add_argument("--az", type=float)
     g.add_argument("--pano", action="store_true", help="cylindrical panorama (e.g. --w 2880 --h 540 for a side-view backdrop)")
     g.add_argument("--hfov", type=float, default=None, help="horizontal field of view, degrees (70 flat, 150 pano)")
+    pf = sp.add_parser("profile", help="ColonyTerrainProfile JSON for a 2D colony backdrop at a site")
+    pf.add_argument("arch", choices=list(ARCH)); pf.add_argument("--seed", type=int, default=1)
+    pf.add_argument("--width", type=int, default=1024); pf.add_argument("--lat", type=float)
+    pf.add_argument("--lon", type=float); pf.add_argument("--out", help="write JSON here (default: stdout)")
     o = sp.add_parser("orbit", help="low-orbit view with the curved limb")
     o.add_argument("arch", choices=list(ARCH)); o.add_argument("--seed", type=int, default=1)
     o.add_argument("--width", type=int, default=2048); o.add_argument("--out", default="planet-out")
@@ -2415,6 +2490,19 @@ def main(argv=None):
     elif a.cmd == "space":
         scene_space(a.arch, a.seed, a.width, a.out, a.dist, a.phase, w=a.w, h=a.h, star=a.star,
                     star_deg=a.star_deg, moon=a.moon)
+    if a.cmd == "profile":
+        try:
+            prof = colony_profile(a.arch, a.seed, a.width, a.lat, a.lon)
+        except ValueError as e:
+            sys.exit(f"{e}: use orbit or space")
+        txt = json.dumps(prof, indent=1)
+        if a.out:
+            os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+            with open(a.out, "w", encoding="utf-8", newline="") as fh:
+                print(txt, file=fh)
+            print(a.out)
+        else:
+            print(txt)
     if a.cmd == "list":
         for k, v in ARCH.items():
             print(f"{k:11s} g={v['g']:5.2f} R={v['R']:6d} km  {v['note']}")
@@ -2430,7 +2518,8 @@ def main(argv=None):
             if ARCH[n]["tect"] == "plates" and ARCH[n]["ocean"] < 0.8:
                 ok &= st["hypsometry_peaks"] >= 2
             if "sfd_slope" in st:
-                ok &= -2.6 < st["sfd_slope"] < -1.5
+                tol = max(0.5, 3 * st["sfd_slope_se"])  # wider band for small crater counts
+                ok &= abs(st["sfd_slope"] + 2.0) < tol
             st["ok"] = bool(ok); bad += not ok
             print(json.dumps(st))
         sys.exit(1 if bad else 0)
