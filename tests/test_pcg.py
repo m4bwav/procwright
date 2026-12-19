@@ -135,3 +135,28 @@ class TestAdditions020(unittest.TestCase):
                              capture_output=True, text=True).stdout
         self.assertNotIn("diversity", out)
         self.assertNotIn("heatmap", out)
+
+
+class TestRegionsAndPaths(unittest.TestCase):
+    def test_thermal_conserves_mass_and_flattens(self):
+        hm = [[0.0] * 5 for _ in range(5)]
+        hm[2][2] = 1.0
+        moved = pcg.thermal(hm, 20, talus=0.05)
+        self.assertGreater(moved, 0)
+        self.assertAlmostEqual(sum(map(sum, hm)), 1.0, places=9)
+        self.assertLess(hm[2][2], 1.0)
+
+    def test_voronoi_lloyd_evens_cells(self):
+        g0, _, a = pcg.voronoi("v", 60, 40, 12, 0)
+        g1, _, b = pcg.voronoi("v", 60, 40, 12, 3)
+        self.assertEqual(pcg.voronoi("v", 60, 40, 12, 3)[0], g1)
+        self.assertLess(b["area_cv"], a["area_cv"])
+        self.assertEqual(len({v for r in g0 for v in r}), 12)
+
+    def test_astar_costs(self):
+        g = ["S~~~G", ".....", "....."]
+        c, p = pcg.astar(g, (0, 0), (4, 0), {"~": 5})
+        self.assertEqual(c, 6)
+        self.assertEqual(len(p) - 1, 6)
+        self.assertEqual(pcg.astar(g, (0, 0), (4, 0))[0], 4)
+        self.assertIsNone(pcg.astar(["S#G"], (0, 0), (2, 0))[0])
