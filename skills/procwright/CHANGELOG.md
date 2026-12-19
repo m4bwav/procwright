@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.32.0] · 2026-12-19
+- C-20261219-autotile · added the `autotile` command (`pcg.autotile`, `pcg.autotile_stats`, `pcg.blob_reduce`, `pcg.BLOB47`, `pcg.autotile_text`, `pcg.autotile_png`): a blob-47 autotiling pass over any grid file or generator output. Each solid cell gets an 8-neighbour bitmask (N=1, NE=2, E=4 ... NW=128); a corner bit survives only when both edges beside it are set, which leaves exactly 47 tiles, indexed 0-46 by sorted mask. `--solid` picks the glyphs, `--edge solid|empty` what lies off the grid. `autotile_stats` re-derives every bit from the neighbours (rule_breaks must be 0) and lists which of the 47 tiles a map uses, so an artist knows which tiles to draw. `--range N --gen G` gives the union coverage over seeds: 20 seeds 60x30 cave 44/47, walk 44, sieve 46, ruin 47, bsp 28, maze 28, all 0 rule breaks. `--out` index grid, `--png` 3x3-subcell render whose seams must line up. Reason: chain steering (2D autotiling pass over existing grid output). No existing output moved.
+
 ## [0.31.0] · 2026-12-19
 - C-20261219-streets · added the `streets` command (`pcg.streets`, `pcg.streets_stats`, `pcg.street_faces`, `pcg.streets_png`): a city street network grown Parish-Mueller style from a priority queue of proposed segments (highways long and gently bending, streets at right angles inside a seeded city radius) through local constraints (snap to a node within 10, cut at the first crossing and split both roads, extend onto a road within 10, drop joins under 30 degrees), kept in a bucket grid. Blocks are the bounded faces of the planar graph by half-edge walk. `streets_stats` checks crossings, components, near-duplicate nodes, bounds and Euler V - E + blocks = components. `--range 30 --segments 1200` gives 0 rule breaks at branch 10/35/70. `--out` PNG, `--json`, `--range N`. Reason: a new generator concept (chain steering suggestion). No existing output moved.
 

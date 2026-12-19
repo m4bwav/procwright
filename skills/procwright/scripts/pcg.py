@@ -43,7 +43,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.31.0"
+VERSION = "0.32.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2542,6 +2542,107 @@ def markov_names(words, n, order, seed, min_len=3, max_len=12):
     return out, tries
 
 
+# ---------------------------------------------------------------- autotile
+# Blob autotiling (cr31 "blob" set): 8 neighbour bits, a corner bit kept only when
+# both edges beside it are set, which leaves exactly 47 distinct tiles.
+BLOB_BITS = ((0, -1, 1), (1, -1, 2), (1, 0, 4), (1, 1, 8), (0, 1, 16), (-1, 1, 32), (-1, 0, 64), (-1, -1, 128))
+
+
+def blob_reduce(m):
+    """Drop each corner bit whose two neighbouring edge bits are not both set."""
+    for c, e1, e2 in ((2, 1, 4), (8, 4, 16), (32, 16, 64), (128, 64, 1)):
+        if m & c and not (m & e1 and m & e2):
+            m &= ~c
+    return m
+
+
+BLOB47 = sorted({blob_reduce(m) for m in range(256)})
+BLOB_INDEX = {m: i for i, m in enumerate(BLOB47)}
+
+
+def autotile(g, solid=WALL, edge=True):
+    """Blob-47 tile index per cell of a text grid. Cells whose glyph is in `solid` get
+    an index 0-46 (BLOB47[i] is its reduced 8-bit mask, N=1 NE=2 E=4 ... NW=128); other
+    cells get -1. `edge` True counts off-grid neighbours as solid. Returns (tiles, stats)."""
+    h, w = len(g), max((len(r) for r in g), default=0)
+
+    def on(x, y):
+        if 0 <= y < h and 0 <= x < w:
+            return x < len(g[y]) and g[y][x] in solid
+        return edge
+    tiles, hist = [], {}
+    for y in range(h):
+        row = []
+        for x in range(w):
+            if not on(x, y):
+                row.append(-1)
+                continue
+            m = blob_reduce(sum(b for dx, dy, b in BLOB_BITS if on(x + dx, y + dy)))
+            i = BLOB_INDEX[m]
+            hist[i] = hist.get(i, 0) + 1
+            row.append(i)
+        tiles.append(row)
+    return tiles, autotile_stats(tiles, edge, hist)
+
+
+def autotile_stats(tiles, edge=True, hist=None):
+    """Re-check every tile against its neighbours: each edge bit must equal that
+    neighbour's solidity and each corner bit must equal (both edges and the corner solid)."""
+    h, w = len(tiles), len(tiles[0]) if tiles else 0
+    if hist is None:
+        hist = {}
+        for r in tiles:
+            for i in r:
+                if i >= 0:
+                    hist[i] = hist.get(i, 0) + 1
+
+    def on(x, y):
+        return tiles[y][x] >= 0 if 0 <= y < h and 0 <= x < w else edge
+    bad = 0
+    for y in range(h):
+        for x in range(w):
+            i = tiles[y][x]
+            if i < 0:
+                continue
+            m = BLOB47[i]
+            for dx, dy, b in BLOB_BITS:
+                want = on(x + dx, y + dy)
+                if dx and dy:
+                    want = want and on(x + dx, y) and on(x, y + dy)
+                if bool(m & b) != want:
+                    bad += 1
+    return {"cells": w * h, "solid": sum(hist.values()), "distinct": len(hist), "of": len(BLOB47),
+            "missing": [i for i in range(len(BLOB47)) if i not in hist],
+            "hist": {str(k): hist[k] for k in sorted(hist)}, "rule_breaks": bad}
+
+
+def autotile_text(tiles):
+    return [" ".join("%2d" % i if i >= 0 else " ." for i in r) for r in tiles]
+
+
+def autotile_png(path, tiles, scale=3):
+    """Each cell drawn as 3x3 subcells: centre, the four edges and the four corners from its
+    mask, so seams between neighbouring tiles must line up (a visual proof of the 47 set)."""
+    h, w = len(tiles), len(tiles[0])
+    k = 3 * scale
+    img = [bytearray(b"\xe8\xe0\xcc" * (w * k)) for _ in range(h * k)]
+    sub = {(1, 1): None, (1, 0): 1, (2, 0): 2, (2, 1): 4, (2, 2): 8, (1, 2): 16, (0, 2): 32, (0, 1): 64, (0, 0): 128}
+    for y in range(h):
+        for x in range(w):
+            i = tiles[y][x]
+            if i < 0:
+                continue
+            m = BLOB47[i]
+            for (sx, sy), b in sub.items():
+                if b is not None and not m & b:
+                    continue
+                for yy in range(scale):
+                    line = img[y * k + sy * scale + yy]
+                    p = (x * k + sx * scale) * 3
+                    line[p:p + 3 * scale] = b"\x20\x22\x2a" * scale
+    write_png(path, w * k, h * k, img, rgb=True)
+
+
 # ---------------------------------------------------------------- cli
 def read_grid(path, parser=None):
     try:
@@ -3511,6 +3612,18 @@ def main(argv=None):
     s.add_argument("-n", type=int, default=10)
     s.add_argument("--stats", action="store_true", help="print the expressive-range stats only")
 
+    s = sub.add_parser("autotile", help="blob-47 autotiling bitmask pass over a grid: tile index per cell, coverage of the 47 set")
+    s.add_argument("grid", nargs="?", help="grid file (or use --gen)")
+    s.add_argument("--gen", choices=list(GENERATORS), help="autotile a generator's output instead of a file")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=60)
+    s.add_argument("--height", type=int, default=30)
+    s.add_argument("--solid", default=WALL, help="glyphs that count as solid (default #)")
+    s.add_argument("--edge", choices=["solid", "empty"], default="solid", help="what lies off the grid")
+    s.add_argument("--out", help="write the tile-index grid as text")
+    s.add_argument("--png", help="render the tiles 9x per cell")
+    s.add_argument("--range", type=int, default=0, help="with --gen: union tile coverage over seeds 1..N")
+
     s = sub.add_parser("connect", help="connectivity / path check on a grid file")
     s.add_argument("grid")
     s.add_argument("--start", help="x,y (default: first floor cell)")
@@ -3812,6 +3925,32 @@ def main(argv=None):
     elif a.cmd == "markov":
         names, tries = markov_names(read_text(a.file, p, "word list").split(), a.n, a.order, a.seed)
         print(json.dumps({"names": names, "tries": tries, "note": "training words excluded"}))
+    elif a.cmd == "autotile":
+        if not a.gen and not a.grid:
+            p.error("autotile needs a grid file or --gen")
+        if a.range and not a.gen:
+            p.error("autotile --range needs --gen")
+        edge = a.edge == "solid"
+        if a.range:
+            used, bad, per = set(), 0, []
+            for sd in range(1, a.range + 1):
+                st = autotile(GENERATORS[a.gen](sd, a.width, a.height), a.solid, edge)[1]
+                used |= {int(k) for k in st["hist"]}
+                bad += st["rule_breaks"]
+                per.append(st["distinct"])
+            per.sort()
+            print(json.dumps({"gen": a.gen, "seeds": a.range, "distinct_union": len(used), "of": len(BLOB47),
+                              "missing": [i for i in range(len(BLOB47)) if i not in used],
+                              "distinct_p50": per[len(per) // 2], "distinct_min": per[0], "rule_breaks": bad}))
+            return 0 if bad == 0 else 1
+        g = GENERATORS[a.gen](a.seed, a.width, a.height) if a.gen else read_grid(a.grid, p)
+        tiles, st = autotile(g, a.solid, edge)
+        if a.out:
+            emit_grid(autotile_text(tiles), a.out)
+        if a.png and tiles:
+            autotile_png(a.png, tiles)
+        print(json.dumps(st))
+        return 0 if st["rule_breaks"] == 0 else 1
     elif a.cmd == "connect":
         g = read_grid(a.grid, p)
         m = grid_metrics(g)
