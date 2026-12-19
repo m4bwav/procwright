@@ -1,0 +1,1 @@
+For a bartending game I want to generate new cocktail recipes from a seed: pick a drink family like a sour or a spritz, fill each role (base spirit, citrus, sweetener) with ingredients whose flavours go together, keep the ratios balanced, and give each drink a made-up name. How should I build the generator?

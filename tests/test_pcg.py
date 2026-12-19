@@ -1677,5 +1677,37 @@ class TestKakuro(unittest.TestCase):
         self.assertTrue(pcg.kakuro_stats(bad)["rule_breaks"])
 
 
+class TestCocktail(unittest.TestCase):
+    def test_deterministic_balanced(self):
+        self.assertEqual(pcg.cocktail(5), pcg.cocktail(5))
+        self.assertNotEqual(pcg.cocktail(5), pcg.cocktail(6))
+        for fam in sorted(pcg.CK_FAMILIES):
+            for sd in range(1, 11):
+                r = pcg.cocktail(sd, family=fam)
+                self.assertIsNotNone(r, (fam, sd))
+                self.assertEqual(pcg.cocktail_stats(r)["rule_breaks"], [], (fam, sd))
+                self.assertTrue(r["name"])
+
+    def test_classics_pass(self):
+        ing = lambda *p: [{"name": n, "oz": o} for n, o in p]
+        for fam, spec in (("sour", ing(("white rum", 2), ("lime juice", 0.75), ("simple syrup", 0.75))),
+                          ("stirred", ing(("rye whiskey", 2), ("sweet vermouth", 1), ("angostura bitters", 2 / 32.0))),
+                          ("bitter stirred", ing(("gin", 1), ("campari", 1), ("sweet vermouth", 1)))):
+            self.assertEqual(pcg.cocktail_stats({"family": fam, "ingredients": spec})["rule_breaks"], [], fam)
+
+    def test_checker_catches_breaks(self):
+        ing = lambda *p: [{"name": n, "oz": o} for n, o in p]
+        br = " | ".join(pcg.cocktail_stats({"family": "stirred", "ingredients": ing(
+            ("gin", 2), ("lemon juice", 1), ("heavy cream", 1), ("dry vermouth", 1))})["rule_breaks"])
+        for want in ("citrus juice in a stirred", "cream with acid", "flavour clash", "acid"):
+            self.assertIn(want, br)
+        self.assertIn("missing base", " | ".join(pcg.cocktail_stats({"family": "sour", "ingredients": ing(
+            ("lime juice", 1), ("simple syrup", 1))})["rule_breaks"]))
+
+    def test_bad_args(self):
+        with self.assertRaises(ValueError):
+            pcg.cocktail(1, family="punch")
+
+
 if __name__ == "__main__":
     unittest.main()
