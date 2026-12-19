@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.52.2"
+VERSION = "0.53.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -6635,6 +6635,233 @@ def verse_text(v):
 
 
 
+# ---------------------------------------------------------------- nonogram
+
+def nono_clue(line):
+    """Run lengths of 1s in a 0/1 line; [] for an empty line."""
+    out, run = [], 0
+    for v in line:
+        if v:
+            run += 1
+        elif run:
+            out.append(run); run = 0
+    if run:
+        out.append(run)
+    return out
+
+
+def nono_clues(sol):
+    h, w = len(sol), len(sol[0])
+    return [nono_clue(r) for r in sol], [nono_clue([sol[y][x] for y in range(h)]) for x in range(w)]
+
+
+def nono_line(clue, cells):
+    """Exact line solver: every cell forced by all placements of `clue` consistent with `cells`
+    (-1 unknown, 0 white, 1 black). Returns the refined list, or None on contradiction."""
+    n, k = len(cells), len(clue)
+    memo = {}
+
+    def fits(i, j):
+        e = i + clue[j]
+        return e <= n and 0 not in cells[i:e] and (e == n or cells[e] != 1)
+
+    def ok(i, j):
+        key = (i, j)
+        if key in memo:
+            return memo[key]
+        if j == k:
+            r = all(c != 1 for c in cells[i:])
+        elif i >= n:
+            r = False
+        else:
+            r = cells[i] != 1 and ok(i + 1, j)
+            if not r and fits(i, j):
+                e = i + clue[j]
+                r = ok(e + 1, j + 1) if e < n else (j + 1 == k)
+        memo[key] = r
+        return r
+
+    if not ok(0, 0):
+        return None
+    can0, can1 = [False] * n, [False] * n
+    seen = set()
+    stack = [(0, 0)]
+    while stack:
+        i, j = stack.pop()
+        if (i, j) in seen:
+            continue
+        seen.add((i, j))
+        if j == k:
+            for t in range(i, n):
+                can0[t] = True
+            continue
+        if i >= n:
+            continue
+        if cells[i] != 1 and ok(i + 1, j):
+            can0[i] = True
+            stack.append((i + 1, j))
+        if fits(i, j):
+            e = i + clue[j]
+            if (ok(e + 1, j + 1) if e < n else (j + 1 == k)):
+                for t in range(i, e):
+                    can1[t] = True
+                if e < n:
+                    can0[e] = True
+                    stack.append((e + 1, j + 1))
+    return [1 if (c1 and not c0) else 0 if (c0 and not c1) else -1 for c0, c1 in zip(can0, can1)]
+
+
+def nono_propagate(rows, cols, grid):
+    """Line solving to a fixed point. Returns (grid, sweeps); grid is None on contradiction."""
+    h, w = len(rows), len(cols)
+    g = [list(r) for r in grid]
+    sweeps = 0
+    dirty_r, dirty_c = set(range(h)), set(range(w))
+    while dirty_r or dirty_c:
+        sweeps += 1
+        nc, nr = set(dirty_c), set()
+        for y in sorted(dirty_r):
+            new = nono_line(rows[y], g[y])
+            if new is None:
+                return None, sweeps
+            for x in range(w):
+                if new[x] != g[y][x]:
+                    g[y][x] = new[x]; nc.add(x)
+        for x in sorted(nc):
+            col = [g[y][x] for y in range(h)]
+            new = nono_line(cols[x], col)
+            if new is None:
+                return None, sweeps
+            for y in range(h):
+                if new[y] != col[y]:
+                    g[y][x] = new[y]; nr.add(y)
+        dirty_r, dirty_c = nr, set()
+    return g, sweeps
+
+
+def nono_count(rows, cols, cap=2, nodes=20000):
+    """Count solutions up to `cap` by line propagation plus branching on the first unknown cell.
+    Returns (count, first solution or None, complete) where complete is False if the node budget ran out."""
+    h, w = len(rows), len(cols)
+    found, left = [], [nodes]
+
+    def rec(g):
+        if len(found) >= cap or left[0] <= 0:
+            return
+        left[0] -= 1
+        g, _ = nono_propagate(rows, cols, g)
+        if g is None:
+            return
+        for y in range(h):
+            for x in range(w):
+                if g[y][x] == -1:
+                    for v in (1, 0):
+                        g2 = [list(r) for r in g]
+                        g2[y][x] = v
+                        rec(g2)
+                    return
+        found.append(g)
+
+    rec([[-1] * w for _ in range(h)])
+    return len(found), (found[0] if found else None), left[0] > 0 or len(found) >= cap
+
+
+def nono_picture(rng, w, h, fill, smooth, sym):
+    g = [[1 if rng.unit() < fill else 0 for _ in range(w)] for _ in range(h)]
+    for _ in range(smooth):
+        ng = [[0] * w for _ in range(h)]
+        for y in range(h):
+            for x in range(w):
+                s = sum(g[yy][xx] for yy in range(max(0, y - 1), min(h, y + 2)) for xx in range(max(0, x - 1), min(w, x + 2)))
+                ng[y][x] = 1 if s >= 5 else 0
+        g = ng
+    if sym:
+        for y in range(h):
+            for x in range(w // 2):
+                g[y][w - 1 - x] = g[y][x]
+    return g
+
+
+def nonogram(seed, w=15, h=15, fill=0.55, smooth=2, sym=False, tries=20, edits=40):
+    """Picture -> clues, then repair: while line solving stalls, flip the picture at an undetermined cell.
+    Kept only when line solving alone (no guessing) reaches the picture, which also makes it unique."""
+    rng = Rng(seed, "nonogram")
+    for t in range(tries):
+        sol = nono_picture(rng, w, h, fill, smooth, sym)
+        for e in range(edits + 1):
+            rows, cols = nono_clues(sol)
+            g, sweeps = nono_propagate(rows, cols, [[-1] * w for _ in range(h)])
+            unk = [(x, y) for y in range(h) for x in range(w) if g[y][x] == -1]
+            if not unk:
+                return {"seed": str(seed), "width": w, "height": h, "rows": rows, "cols": cols,
+                        "solution": ["".join("#" if v else "." for v in r) for r in sol],
+                        "try": t, "edits": e, "sweeps": sweeps,
+                        "fill": round(sum(map(sum, sol)) / float(w * h), 3)}
+            x, y = rng.pick(unk)
+            sol[y][x] ^= 1
+            if sym:
+                sol[y][w - 1 - x] = sol[y][x]
+    return None
+
+
+def nonogram_stats(puz):
+    """Independent re-check: clues re-derived from the solution, solution count by branching search
+    (cap 2), and line solving alone reaching the picture."""
+    sol = [[1 if c == "#" else 0 for c in r] for r in puz["solution"]]
+    breaks = []
+    rows, cols = nono_clues(sol)
+    if rows != puz["rows"] or cols != puz["cols"]:
+        breaks.append("clues do not match the solution")
+    n, first, done = nono_count(puz["rows"], puz["cols"], 2)
+    if not done:
+        breaks.append("search budget ran out")
+    elif n != 1:
+        breaks.append("solutions=%d" % n)
+    elif first != sol:
+        breaks.append("search found a different picture")
+    g, sweeps = nono_propagate(puz["rows"], puz["cols"], [[-1] * len(cols) for _ in rows])
+    line = g is not None and not any(-1 in r for r in g)
+    if not line:
+        breaks.append("not line-solvable")
+    return {"solutions": n, "line_solvable": line, "sweeps": sweeps, "rule_breaks": breaks}
+
+
+def nonogram_text(puz):
+    rs = [" ".join(map(str, r)) or "0" for r in puz["rows"]]
+    cs = [c or [0] for c in puz["cols"]]
+    pad = max(len(s) for s in rs)
+    depth = max(len(c) for c in cs)
+    out = []
+    for d in range(depth):
+        line = []
+        for c in cs:
+            k = d - (depth - len(c))
+            line.append("%3s" % (c[k] if k >= 0 else ""))
+        out.append(" " * pad + " |" + "".join(line))
+    out.append("-" * (pad + 2 + 3 * len(cs)))
+    for s, r in zip(rs, puz["solution"]):
+        out.append(s.rjust(pad) + " |" + "".join("  " + ch for ch in r))
+    return "\n".join(out)
+
+
+def nonogram_range(n, w, h, fill, smooth, sym, tries, edits):
+    br, made, distinct, ed, sw, fl = 0, 0, set(), [], [], []
+    for sd in range(1, n + 1):
+        puz = nonogram(sd, w, h, fill, smooth, sym, tries, edits)
+        if puz is None:
+            continue
+        made += 1
+        br += len(nonogram_stats(puz)["rule_breaks"])
+        distinct.add(tuple(puz["solution"]))
+        ed.append(puz["edits"]); sw.append(puz["sweeps"]); fl.append(puz["fill"])
+
+    def p50(v):
+        return sorted(v)[len(v) // 2] if v else None
+    return {"seeds": n, "made": made, "rule_breaks": br, "distinct": len(distinct),
+            "edits_p50": p50(ed), "edits_max": max(ed) if ed else None,
+            "sweeps_p50": p50(sw), "sweeps_max": max(sw) if sw else None, "fill_p50": p50(fl)}
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -6875,6 +7102,20 @@ def main(argv=None):
     s.add_argument("--populate", action="store_true", help="add enemies m (block) and treasure t (pickups) without changing the push count")
     s.add_argument("--enemies", type=int, default=2)
     s.add_argument("--treasure", type=int, default=3)
+    s.add_argument("--out")
+
+    s = sub.add_parser("nonogram", help="nonogram (picross) puzzles: picture -> clues, repaired until line solving alone finds it, uniqueness re-checked by search")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=15)
+    s.add_argument("--height", type=int, default=15)
+    s.add_argument("--fill", type=float, default=0.55, help="black share before smoothing")
+    s.add_argument("--smooth", type=int, default=2, help="majority smoothing passes (blobs, not static)")
+    s.add_argument("--sym", action="store_true", help="mirror the picture left-right")
+    s.add_argument("--tries", type=int, default=20)
+    s.add_argument("--edits", type=int, default=40, help="picture flips allowed per try to remove ambiguity")
+    s.add_argument("--solve", help="JSON file {rows, cols} to solve instead of generating")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
     s.add_argument("--out")
 
     s = sub.add_parser("life", help="Life-like and Generations cellular automata from a rule string (B3/S23, B2/S/C3), period detection")
@@ -7234,6 +7475,35 @@ def main(argv=None):
                 f.write(text + "\n")
         else:
             print(text)
+    elif a.cmd == "nonogram":
+        if a.solve:
+            try:
+                d = json.loads(read_text(a.solve, p, "clue file"))
+                rows, cols = d["rows"], d["cols"]
+            except (ValueError, KeyError, TypeError) as e:
+                p.error("nonogram: bad clue file: %s" % e)
+            n, first, done = nono_count(rows, cols, 2)
+            g, sweeps = nono_propagate(rows, cols, [[-1] * len(cols) for _ in rows])
+            print(json.dumps({"solutions": n, "unique": n == 1 and done, "search_complete": done,
+                              "line_solvable": g is not None and not any(-1 in r for r in g), "sweeps": sweeps,
+                              "solution": None if first is None else ["".join("#" if v else "." for v in r) for r in first]}))
+            return 0 if n == 1 and done else 1
+        if a.width < 2 or a.height < 2 or not 0 < a.fill < 1:
+            p.error("nonogram: need a map at least 2x2 and 0 < --fill < 1")
+        if a.range:
+            res = nonogram_range(a.range, a.width, a.height, a.fill, a.smooth, a.sym, a.tries, a.edits)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        puz = nonogram(a.seed, a.width, a.height, a.fill, a.smooth, a.sym, a.tries, a.edits)
+        if puz is None:
+            print(json.dumps({"error": "no line-solvable puzzle in %d tries; raise --edits or --tries" % a.tries}))
+            return 2
+        puz["rule_breaks"] = nonogram_stats(puz)["rule_breaks"]
+        text = json.dumps(puz) if a.json else nonogram_text(puz)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                print(text, file=f)
+        print(text)
     elif a.cmd == "sokoban":
         if a.solve:
             try:
