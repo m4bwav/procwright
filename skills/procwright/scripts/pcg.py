@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.43.0"
+VERSION = "0.44.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -5743,6 +5743,272 @@ def texsynth_emit(out, rgb, path):
             f.write(b"P6\n%d %d\n255\n" % (W, H) + bytes(v for r in out for c in r for v in c))
 
 
+# ---------------------------------------------------------------- verse: meter and rhyme constrained poems
+# Lexicon rows "word stress rhyme pos". stress: per syllable 1 stressed, 0 unstressed, x a content
+# monosyllable that may take either. rhyme: key of the last stressed vowel onward ("-" cannot end a rhymed line).
+# pos letters: d determiner, a adjective, n noun, t transitive verb, i intransitive verb, p preposition, v adverb, c conjunction.
+VERSE_LEXICON = """
+the 0 - d|my 0 - d|her 0 - d|his 0 - d|our 0 - d|no 0 - d|that 0 - d|each 0 - d|and 0 - c
+cold x old a|pale x ale a|wild x ild a|lost x ost a|lone x one a|old x old a|dark x ark a|deep x eep a
+bright x ight a|white x ight a|gray x ay a|red x ed a|slow x ow a|proud x oud a|still x ill av
+silver 10 - a|golden 10 - a|silent 10 - a|ancient 10 - a|gentle 10 - a|bitter 10 - a|hidden 10 - a
+quiet 10 - a|broken 10 - a|distant 10 - a|hollow 10 - a|weary 10 - a|restless 10 - a|endless 10 - a
+crimson 10 - a|frozen 10 - a|sleepless 10 - a|forgotten 010 - a|eternal 010 - a|unbroken 010 - a
+enchanted 010 - a|forsaken 010 - a
+night x ight n|light x ight n|flight x ight n|sight x ight n|day x ay n|way x ay n|clay x ay n|bay x ay n
+sea x ee n|tree x ee n|key x ee n|rain x ain n|chain x ain n|plain x ain n|grain x ain n
+shore x ore n|door x ore n|floor x ore n|core x ore n|stone x one n|bone x one n|throne x one n
+fire x ire n|spire x ire n|pyre x ire n|desire 01 ire n|snow x ow n|crow x ow n|glow x ow n
+spark x ark n|lark x ark n|ark x ark n|bark x ark n|sleep x eep n|sheep x eep n|song x ong n|throng x ong n
+hall x all n|wall x all n|moon x oon n|tune x oon n|dune x oon n|noon x oon n|lagoon 01 oon n
+heart x art n|art x art n|dream x eam n|stream x eam n|beam x eam n|star x ar n|scar x ar n
+sky x y n|eye x y n|tide x ide n|bride x ide n|pride x ide n|side x ide n|hill x ill n|will x ill n|chill x ill n
+river 10 - n|shadow 10 - n|ember 10 - n|lantern 10 - n|forest 10 - n|garden 10 - n|mountain 10 - n
+willow 10 - n|raven 10 - n|harbor 10 - n|valley 10 - n|meadow 10 - n|candle 10 - n|thunder 10 - n
+sorrow 10 - n|ocean 10 - n|kingdom 10 - n|tower 10 - n|dragon 10 - n|morning 10 - n|maiden 10 - n
+sparrow 10 - n|castle 10 - n|winter 10 - n|summer 10 - n|autumn 10 - n|silence 10 - n
+horizon 010 - n|memory 100 - n|wanderer 100 - n
+holds x - t|keeps x - t|finds x - t|breaks x - t|wakes x - t|guards x - t|hides x - t|binds x - t
+haunts x - t|gathers 10 - t|follows 10 - t|carries 10 - t|shelters 10 - t|swallows 10 - t
+remembers 010 - t|forgets 01 - t|devours 01 - t|beholds 01 - t|embraces 010 - t
+burns x urns ti|calls x alls ti|sleeps x eeps i|weeps x eeps i|creeps x eeps i|falls x alls i|crawls x alls i
+remains 01 ains i|complains 01 ains i|grows x ows i|flows x ows i|glows x ows i|goes x ows i
+sings x ings i|rings x ings i|clings x ings i|fades x ades i|wades x ades i|waits x aits i
+dreams x eams i|gleams x eams i|streams x eams i|returns 01 urns i|yearns x urns i|turns x urns i
+departs 01 arts i|starts x arts i|parts x arts i|sighs x ies i|dies x ies i|flies x ies i|cries x ies i
+wanders 10 - i|whispers 10 - i|trembles 10 - i|lingers 10 - i
+in 0 - p|through 0 - p|by 0 - p|from 0 - p|on 0 - p|with 0 - p|to 0 - p|beneath 01 - p|above 01 - p
+across 01 - p|between 01 - p|among 01 - p|upon 01 - p|along 01 - p|within 01 - p|beyond 01 - p
+against 01 - p|under 10 - p|over 10 - p
+alone 01 one v|below 01 ow v|before 01 ore v|evermore 101 ore v|tonight 01 ight v|away 01 ay v
+today 01 ay v|astray 01 ay v|apart 01 art v|afar 01 ar v|aglow 01 ow v|asleep 01 eep v|ashore 01 ore v
+aside 01 ide v|high x y v|forever 010 - v|slowly 10 - v|softly 10 - v
+"""
+
+VERSE_TEMPLATES = ["dantdan", "dntdan", "danipdn", "pdandni", "dnipdan", "cdaniv", "antdn", "daniv",
+                   "dntdn", "anipdn", "dantdn", "cdnipdn", "dan", "ani", "dni", "dnipdn"]
+
+VERSE_FORMS = {
+    "couplet": {"scheme": "AABB", "meter": ["01010101"] * 4},
+    "quatrain": {"scheme": "ABAB", "meter": ["0101010101"] * 4},
+    "trochaic": {"scheme": "AABB", "meter": ["1010101"] * 4},
+    "limerick": {"scheme": "AABBA", "meter": ["01001001", "01001001", "01001", "01001", "01001001"]},
+    "sonnet": {"scheme": "ABAB CDCD EFEF GG", "meter": ["0101010101"] * 14},
+    "haiku": {"scheme": "XYZ", "syllables": [5, 7, 5]},
+}
+
+
+def verse_lexicon(rows=None):
+    """Parse lexicon rows (string or list) into {word: {stress, rhyme, pos}}; reject bad or duplicate rows."""
+    if rows is None:
+        rows = VERSE_LEXICON
+    if isinstance(rows, str):
+        rows = [r for line in rows.splitlines() for r in line.split("|")]
+    lex = {}
+    for r in rows:
+        r = str(r).strip()
+        if not r:
+            continue
+        parts = r.split()
+        if len(parts) != 4 or not parts[1] or set(parts[1]) - set("01x") or set(parts[3]) - set("dantipvc"):
+            raise ValueError("bad lexicon row %r (want 'word stress rhyme pos')" % r)
+        w = parts[0].lower()
+        if w in lex:
+            raise ValueError("word %r listed twice" % w)
+        lex[w] = {"stress": parts[1], "rhyme": parts[2], "pos": parts[3]}
+    return lex
+
+
+def _verse_fits(stress, meter, at):
+    if at + len(stress) > len(meter):
+        return False
+    return all(s == "x" or s == meter[at + i] for i, s in enumerate(stress))
+
+
+def _verse_fams(lex):
+    """Rhyme key -> set of words that can end a line (noun, intransitive verb, adverb)."""
+    fams = {}
+    for w, e in lex.items():
+        if e["rhyme"] != "-" and set(e["pos"]) & set("niv"):
+            fams.setdefault(e["rhyme"], set()).add(w)
+    return fams
+
+
+def verse_line(rng, lex, bypos, meter=None, syllables=None, rhyme=None, avoid_rhymes=(), used=(), need=1, budget=400, fams=None):
+    """Fill one line: pick a template, then an end word that fits the line's tail (rhyme key, or a fresh key
+    with `need` unused words), then fill the rest left to right by depth-first search so stress fits the
+    meter (or the syllable count matches exactly)."""
+    total = len(meter) if meter else syllables
+    if fams is None:
+        fams = _verse_fams(lex)
+
+    def end_ok(w):
+        if need == 0:
+            return True
+        k = lex[w]["rhyme"]
+        if k == "-":
+            return False
+        if rhyme is not None:
+            return k == rhyme
+        return k not in avoid_rhymes and len(fams[k] - used) >= need
+
+    def fits(st, at):
+        if at < 0:
+            return False
+        return _verse_fits(st, meter, at) if meter else at + len(st) <= total
+
+    def go(t, i, at, end, words, count):
+        count[0] += 1
+        if count[0] > budget:
+            return None
+        if i == len(t):
+            return list(words) if at == end else None
+        if end - at < len(t) - i:
+            return None
+        for w in rng.shuffle(bypos.get(t[i], ())):
+            st = lex[w]["stress"]
+            if w in words or (w in used and st != "0") or not fits(st, at):
+                continue
+            words.append(w)
+            r = go(t, i + 1, at + len(st), end, words, count)
+            words.pop()
+            if r:
+                return r
+        return None
+
+    for t in rng.shuffle(VERSE_TEMPLATES):
+        ends = [w for w in bypos.get(t[-1], ()) if w not in used and end_ok(w)
+                and fits(lex[w]["stress"], total - len(lex[w]["stress"]))]
+        for e in rng.shuffle(ends)[:6]:
+            r = go(t[:-1], 0, 0, total - len(lex[e]["stress"]), [e], [0])
+            if r:
+                return r[1:] + [e], t
+    return None, None
+
+
+def verse(seed, form="quatrain", lexicon=None, scheme=None, meter=None, tries=40):
+    """A poem per seed: lines in the form's meter, end words rhyming by the scheme (same letter, same key;
+    different letters, different keys; no end word repeats). Haiku counts syllables and does not rhyme."""
+    lex = verse_lexicon(lexicon)
+    if form not in VERSE_FORMS:
+        raise ValueError("unknown form %r (have %s)" % (form, ", ".join(sorted(VERSE_FORMS))))
+    f = dict(VERSE_FORMS[form])
+    if scheme:
+        if set(scheme) - set("ABCDEFGHIJKLMNOPQRSTUVWXYZ "):
+            raise ValueError("--scheme takes capital letters and spaces")
+        f = {"scheme": scheme.strip(), "meter": [meter or "0101010101"] * len(scheme.replace(" ", ""))}
+    elif meter:
+        f["meter"] = [meter] * len(f["scheme"].replace(" ", ""))
+        f.pop("syllables", None)
+    letters = f["scheme"].replace(" ", "")
+    stanza_ends, k = set(), 0
+    for ch in f["scheme"]:
+        if ch == " ":
+            stanza_ends.add(k - 1)
+        else:
+            k += 1
+    bypos = {}
+    for w in sorted(lex):
+        for c in lex[w]["pos"]:
+            bypos.setdefault(c, []).append(w)
+    rhymed = "syllables" not in f
+    fams = _verse_fams(lex)
+    rng = Rng(seed, "verse", f["scheme"], "/".join(f.get("meter") or []))
+    for attempt in range(tries):
+        keys, used, lines = {}, set(), []
+        for li, ch in enumerate(letters):
+            need = (letters[li:].count(ch) if ch not in keys else 1) if rhymed else 0
+            words, t = verse_line(rng, lex, bypos,
+                                  meter=f["meter"][li] if rhymed else None,
+                                  syllables=None if rhymed else f["syllables"][li],
+                                  rhyme=keys.get(ch), avoid_rhymes=set(keys.values()), used=used, need=need, fams=fams)
+            if not words:
+                break
+            if rhymed:
+                keys.setdefault(ch, lex[words[-1]]["rhyme"])
+            used.update(words)
+            text = " ".join(words)
+            text = text[0].upper() + text[1:] + ("." if li == len(letters) - 1 or li in stanza_ends else ",")
+            lines.append({"text": text, "letter": ch, "template": t,
+                          "stress": "".join(lex[w]["stress"] for w in words)})
+        else:
+            return {"seed": str(seed), "form": form, "scheme": f["scheme"], "meter": f.get("meter"),
+                    "syllables": f.get("syllables"), "rhymes": keys, "lines": lines,
+                    "stanza_ends": sorted(stanza_ends), "attempts": attempt + 1}
+    raise ValueError("no %s found in %d tries; the lexicon may lack rhyme families or words for that meter" % (form, tries))
+
+
+def _verse_words(text):
+    return [w.strip(".,;:!?").lower() for w in text.split()]
+
+
+def verse_stats(v, lexicon=None):
+    """Independent re-scan of the printed text: every word in the lexicon, each line parses as a template,
+    stress fits the meter (or syllables match), same letters rhyme, different letters do not, no end word repeats."""
+    lex = verse_lexicon(lexicon)
+    breaks, ends = [], {}
+    letters = v["scheme"].replace(" ", "")
+    if len(v["lines"]) != len(letters):
+        breaks.append("line count %d != scheme %d" % (len(v["lines"]), len(letters)))
+    for li, ln in enumerate(v["lines"][:len(letters)]):
+        ws = _verse_words(ln["text"])
+        miss = [w for w in ws if w not in lex]
+        if miss:
+            breaks.append("line %d unknown words %s" % (li + 1, miss))
+            continue
+        if not any(len(t) == len(ws) and all(c in lex[w]["pos"] for c, w in zip(t, ws)) for t in VERSE_TEMPLATES):
+            breaks.append("line %d matches no template" % (li + 1))
+        stress = "".join(lex[w]["stress"] for w in ws)
+        if v.get("meter"):
+            m = v["meter"][li]
+            if len(stress) != len(m) or any(s != "x" and s != c for s, c in zip(stress, m)):
+                breaks.append("line %d stress %s off meter %s" % (li + 1, stress, m))
+            ends.setdefault(letters[li], []).append(ws[-1])
+        elif len(stress) != v["syllables"][li]:
+            breaks.append("line %d has %d syllables, want %d" % (li + 1, len(stress), v["syllables"][li]))
+    keyof = {}
+    for ch, ws in ends.items():
+        ks = {lex[w]["rhyme"] for w in ws}
+        if "-" in ks or len(ks) != 1:
+            breaks.append("letter %s end words %s do not rhyme" % (ch, ws))
+        if len(set(ws)) != len(ws):
+            breaks.append("letter %s repeats an end word" % ch)
+        keyof[ch] = lex[ws[0]]["rhyme"]
+    if len(set(keyof.values())) != len(keyof):
+        breaks.append("two scheme letters share a rhyme")
+    content = [w for ln in v["lines"] for w in _verse_words(ln["text"]) if w in lex and lex[w]["stress"] != "0"]
+    return {"form": v["form"], "lines": len(v["lines"]), "templates": len({ln["template"] for ln in v["lines"]}),
+            "content_words": len(content), "repeated_content": len(content) - len(set(content)), "rule_breaks": breaks}
+
+
+def verse_range(n, form="quatrain", lexicon=None):
+    poems, fails = [], 0
+    for s in range(1, n + 1):
+        try:
+            poems.append(verse(s, form, lexicon))
+        except ValueError:
+            fails += 1
+    breaks = sum(len(verse_stats(p, lexicon)["rule_breaks"]) for p in poems)
+    ends = [_verse_words(ln["text"])[-1] for p in poems for ln in p["lines"]]
+    words = [w for p in poems for ln in p["lines"] for w in _verse_words(ln["text"])]
+    return {"form": form, "poems": len(poems), "fails": fails, "rule_breaks": breaks,
+            "distinct": len({tuple(ln["text"] for ln in p["lines"]) for p in poems}),
+            "rhyme_families": len({k for p in poems for k in p["rhymes"].values()}),
+            "templates": len({ln["template"] for p in poems for ln in p["lines"]}),
+            "distinct_end_words": len(set(ends)), "vocab_used": len(set(words)),
+            "attempts_max": max([p["attempts"] for p in poems] or [0])}
+
+
+def verse_text(v):
+    out = []
+    for i, ln in enumerate(v["lines"]):
+        out.append(ln["text"])
+        if i in v["stanza_ends"]:
+            out.append("")
+    return out
+
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -5891,6 +6157,17 @@ def main(argv=None):
     s.add_argument("--window", type=int, default=3, help="k for the k x k window-match check")
     s.add_argument("--stats", action="store_true")
     s.add_argument("--range", type=int, default=0)
+    s.add_argument("--out")
+
+    s = sub.add_parser("verse", help="poems in meter and rhyme: couplet, quatrain, trochaic, limerick, sonnet, haiku from a stress-and-rhyme lexicon, re-scanned by an independent checker")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--form", default="quatrain", choices=sorted(VERSE_FORMS))
+    s.add_argument("--scheme", help="custom rhyme scheme like AABBA (space = stanza break); uses --meter")
+    s.add_argument("--meter", help="stress pattern per line like 01010101 (iambic tetrameter)")
+    s.add_argument("--lexicon", help="JSON list of 'word stress rhyme pos' rows replacing the built-in lexicon")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--stats", action="store_true", help="meter, rhyme and grammar re-scan only")
+    s.add_argument("--range", type=int, default=0, help="checks and variety over seeds 1..N")
     s.add_argument("--out")
 
     s = sub.add_parser("conlang", help="constructed language: phoneme inventory, syllable structure, bans, spelling; lexicon, place and person names checked against the phonotactics")
@@ -6134,6 +6411,33 @@ def main(argv=None):
             texsynth_emit(r["out"], rgb, a.out)
         except (OSError, ValueError, UnicodeDecodeError) as e:
             p.error(f"texsynth: {e}")
+    elif a.cmd == "verse":
+        try:
+            lexicon = None
+            if a.lexicon:
+                with open(a.lexicon, encoding="utf-8") as f:
+                    lexicon = json.load(f)
+                if not isinstance(lexicon, list):
+                    raise ValueError("lexicon must be a JSON list of 'word stress rhyme pos' strings")
+            if a.meter is not None and (not a.meter or set(a.meter) - set("01")):
+                raise ValueError("--meter must be 0s and 1s")
+            if a.range:
+                res = verse_range(a.range, a.form, lexicon)
+                print(json.dumps(res))
+                return 0 if res["rule_breaks"] == 0 and res["fails"] == 0 else 1
+            v = verse(a.seed, a.form, lexicon, a.scheme, a.meter)
+        except (OSError, ValueError) as e:
+            p.error(f"verse: {e}")
+        if a.stats:
+            st = verse_stats(v, lexicon)
+            print(json.dumps(st))
+            return 0 if not st["rule_breaks"] else 1
+        text = json.dumps(v) if a.json else "\n".join(verse_text(v))
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+        else:
+            print(text)
     elif a.cmd == "conlang":
         if a.words < 1 or a.places < 0 or a.people < 0:
             p.error("conlang: need --words >= 1, --places >= 0, --people >= 0")

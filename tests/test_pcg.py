@@ -504,6 +504,37 @@ class TestGrids(unittest.TestCase):
                              capture_output=True, text=True)
         self.assertEqual(bad.returncode, 2)
 
+    def test_verse_meter_rhyme_and_checker(self):
+        x = pcg.verse(1, "sonnet")
+        self.assertEqual(x, pcg.verse(1, "sonnet"))
+        digest = hashlib.sha256(json.dumps(x).encode()).hexdigest()[:16]
+        self.assertEqual(digest, "4de3a08d6b256526")
+        self.assertEqual(len(x["lines"]), 14)
+        self.assertEqual(pcg.verse_stats(x)["rule_breaks"], [])
+        # a broken rhyme, an off-meter line and an unknown word are all caught from the text alone
+        bad = json.loads(json.dumps(x))
+        bad["lines"][2]["text"] = bad["lines"][0]["text"]
+        self.assertTrue(pcg.verse_stats(bad)["rule_breaks"])
+        bad = json.loads(json.dumps(x))
+        bad["lines"][0]["text"] = "The silver river holds the stone."
+        self.assertTrue(any("meter" in b for b in pcg.verse_stats(bad)["rule_breaks"]))
+        bad["lines"][0]["text"] = "Zorp."
+        self.assertTrue(any("unknown" in b for b in pcg.verse_stats(bad)["rule_breaks"]))
+        h = pcg.verse(3, "haiku")
+        self.assertEqual([len(l["stress"]) for l in h["lines"]], [5, 7, 5])
+        for form in ("couplet", "limerick", "haiku", "trochaic"):
+            r = pcg.verse_range(15, form)
+            self.assertEqual((r["fails"], r["rule_breaks"], r["distinct"]), (0, 0, 15), form)
+        c = pcg.verse(2, scheme="AAB", meter="01010101")
+        self.assertEqual(pcg.verse_stats(c)["rule_breaks"], [])
+        with self.assertRaises(ValueError):
+            pcg.verse_lexicon(["moon x oon"])
+        out = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "verse", "--form", "limerick", "--seed", "4", "--stats"],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        bad = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "verse", "--meter", "01a"], capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2)
+
     def test_conlang_phonotactics_and_distinct(self):
         x = pcg.conlang(1)
         self.assertEqual(x, pcg.conlang(1))

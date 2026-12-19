@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.44.0] · 2026-12-19
+- C-20261219-verse · `verse` command: poems under meter and rhyme constraints from a built-in stress-and-rhyme lexicon (about 230 words) and 16 part-of-speech templates; forms couplet, quatrain, trochaic, limerick, sonnet, haiku, plus `--scheme`/`--meter` custom forms and `--lexicon` your own words. Each line picks an end word that fits the meter tail and rhyme first, then fills the rest by depth-first search. `verse_stats` re-scans the printed text (lexicon, template parse, meter, rhyme per letter, distinct keys across letters, no repeated end word). `--range 30` 0 fails, 0 rule breaks, 30 distinct for all six forms. SKILL.md description: added rhyming metered verse, trimmed two phrases (1018 chars). Other outputs unchanged. Reason: new generator concept (poetry grammars) from the chain.
+- T-20261219-verse · test_verse_meter_rhyme_and_checker: sonnet digest, tampered rhyme, off-meter line and unknown word caught, haiku 5-7-5, range 15 for four forms, custom scheme, bad lexicon row, CLI exit codes. Eval trigger-30.
+
 ## [0.43.0] · 2026-12-19
 - C-20261219-wang16 · `autotile --set 16` (Wang edge set, N/E/S/W bits) and `--set corner` (Wang corner / marching-squares set on the dual grid, one tile per vertex), plus `--terrain "~,.,^#"` for multi-terrain transitions: each vertex tile is a 4-tuple of terrain classes, layered 16-indices per class. Checks: every bit re-derived, shared edges and shared corners between all neighbours, corners against the cells they cover. `--range`, `--out`, `--png` for both. Blob-47 output unchanged. Reason: HANDOFF autotile follow-ups.
 - T-20261219-wang16 · test_wang_edge, test_wang_corner_terrains, test_wang_cli: small cases, 16/16 edge coverage over cave/ruin/maze, rule_breaks 0, tampered tiles caught, transition counts on a 3-terrain grid.
