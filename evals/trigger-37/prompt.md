@@ -1,0 +1,1 @@
+I want my puzzle app to make fresh picross (nonogram) puzzles every day from a date seed. Each one has to have exactly one solution and be solvable without guessing. How should I generate them and prove the uniqueness?

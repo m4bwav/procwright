@@ -1,5 +1,8 @@
 # Harvest first pass for procwright (2026-12-18)
 
+## Summary
+First harvestwright pass over procedural-generation repos: 15 GitHub repos shortlisted, none adopted (mostly 3D rendering for threewright or world maps for mapwright); awesome lists too small; Reddit left to the everscout procgen beat.
+
 Tool: harvestwright hw.py 0.32.1, config at ai-docs/harvest/harvest.config.json (target: skills/, subreddit proceduralgeneration).
 
 ## What ran
