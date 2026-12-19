@@ -7,3 +7,7 @@
 - **Readable systems** under random layouts; a few fixed secrets make the world feel real.
 - **Constructive vs generate-and-test vs search**: constructive is fast and needs guarantees by design; generate-and-test is valid but needs a retry cap; search-based (Togelius) and MAP-Elites optimise a fitness, so ask how the optimiser would cheat each metric.
 - **Whether to generate at all** belongs to ludowright's procgen kb.
+
+## Production lesson (scan 2026-12-18)
+
+Alexander Birke (Sea of Rifts) at an 80.lv write-up: how long a generator takes to build and how easily non-programmers can add content to it matter as much as the algorithm. Prefer data-driven inputs (JSON tiles, grammars, loot tables, as procwright's `wfc`, `grammar`, `loot` take) over hard-coded rules. https://80.lv/articles/game-developer-on-best-practices-for-procgen-in-commercial-games
