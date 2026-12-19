@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.59.0] · 2026-12-19
+- C-20261219-slitherlink · New `slitherlink` command: loop puzzles. A grown cell region (outside kept connected, no diagonal 2x2) gives one simple boundary loop; every cell's edge count is a clue; clues are removed in seeded order while the shared `search_count` (propagate: cell counts, vertex degree 0/2, single-loop rule; branch on a path end) still finds exactly one loop. Graded easy/medium/hard by whether propagation alone solves it and search nodes per cell. `slitherlink_stats` re-checks; `--solve`, `--range`, `--blank`, `--json`. 7x7 `--range 10`: 10/10, 0 breaks, givens p50 17. No existing seeded output moved. because: Next candidate (puzzle generators on search_count).
+- T-20261219-slitherlink · TestSlitherlink: loop count equals brute force over all edge subsets on 2x2 (13 loops empty) and 3x2 with random partial clues, generator unique and deterministic in two settings, checker catches a wrong clue and two loops, CLI solve round trip; trigger-43 eval case.
+
 ## [0.58.0] · 2026-12-19
 - C-20261219-racetrack · New `racetrack` command: closed racing circuits. Random points, convex hull (monotone chain), a displaced midpoint per hull edge, control points pushed apart, sharp control corners eased, closed Catmull-Rom spline; re-rolled (up to 40 tries) until the sampled loop is simple and inside the box. `racetrack_stats` re-checks from the path (brute-force crossings, box, counter-clockwise, total turning 360) and gives corners, left/right, tightest radius, longest straight. `--range 50`: 0 rule breaks, 50 distinct, corners p50 10. No existing output moved.
 - T-20261219-racetrack · TestRacetrack: deterministic, simple and valid over 30 seeds in two settings, checker catches a figure-eight and a clockwise loop, hand square stats, bad args; trigger-42 eval case.
