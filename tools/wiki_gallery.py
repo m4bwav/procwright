@@ -622,6 +622,8 @@ def render_audio(outdir, only):
         if ok and shutil.which("ffmpeg"):
             ok = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", wav, "-b:a", "96k",
                                  os.path.join(outdir, stem + ".mp3")]).returncode == 0
+            if ok:
+                os.remove(wav)   # the wiki commits MP3s only
         bad += not ok
         print(("ok  " if ok else "FAIL") + " audio/" + stem + ("" if ok else " " + r.stderr[-300:]))
     return bad
