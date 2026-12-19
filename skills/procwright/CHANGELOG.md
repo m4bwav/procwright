@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.31.0] · 2026-12-19
+- C-20261219-streets · added the `streets` command (`pcg.streets`, `pcg.streets_stats`, `pcg.street_faces`, `pcg.streets_png`): a city street network grown Parish-Mueller style from a priority queue of proposed segments (highways long and gently bending, streets at right angles inside a seeded city radius) through local constraints (snap to a node within 10, cut at the first crossing and split both roads, extend onto a road within 10, drop joins under 30 degrees), kept in a bucket grid. Blocks are the bounded faces of the planar graph by half-edge walk. `streets_stats` checks crossings, components, near-duplicate nodes, bounds and Euler V - E + blocks = components. `--range 30 --segments 1200` gives 0 rule breaks at branch 10/35/70. `--out` PNG, `--json`, `--range N`. Reason: a new generator concept (chain steering suggestion). No existing output moved.
+
 ## [0.30.0] · 2026-12-19
 - C-20261219-creature · added the `creature` command (`pcg.creature`, `pcg.creature_stats`, `pcg.creature_text`, `pcg.CREATURE_PARTS`, example examples/creature_parts.json): body-plan part assembly. A root torso offers typed sockets (neck, limb, back, tail, hand, crest); each socket takes a part whose `fits` lists that type, chosen by weight within the cost budget and depth limit and without a tag `clash` pair (avian/aquatic, avian/insect, beast/insect), else a cap part (stump, blank_head). `mirror` sockets grow one subtree and copy it to L and R, costed twice. `creature_stats` checks open sockets, bad fits, asymmetric mirror pairs, over budget and clashes; `--range 200`: 0 rule breaks, parts p50 10, 191 distinct shapes, all four roots used. Reason: a new generator concept from the Next list. No existing output moved.
 

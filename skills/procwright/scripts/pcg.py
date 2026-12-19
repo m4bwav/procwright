@@ -19,6 +19,7 @@ Commands (run `pcg.py <cmd> -h`):
   rhythm    Euclidean (Bjorklund) drum rhythms + scale-constrained Markov melody -> note list
   quest     Doran-Parberry quest grammar: NPC motivation -> strategy -> action tree, with completability checks
   creature  body-plan part assembly: typed sockets filled or capped, mirrored limbs, part budget
+  streets   city road network: Parish-Mueller growth with snapping, planar graph, blocks from faces
   galaxy    spiral-arm star placement + per-star planetary systems (orbit ratios, frost line, habitable zone)
   loot      weighted loot rolls: independent, shuffle bag or pseudo-random distribution
   connect   connectivity and start-exit path check on a grid file
@@ -42,7 +43,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.30.0"
+VERSION = "0.31.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2144,6 +2145,335 @@ def galaxy_png(path, g, size=512):
     write_png(path, size, size, px, rgb=True)
 
 
+# ---------------------------------------------------------------- streets / city road network
+# Parish and Mueller 2001 road growth, as simplified in Kelly and McCabe's
+# Citygen: a priority queue of proposed segments, each run through local
+# constraints before it is kept: (1) an end within `snap` of a node joins it,
+# (2) a segment that crosses a road is cut at the crossing (both split there),
+# (3) an end within `snap` of a road is extended onto it; anything making an
+# angle under 30 degrees with a road at either end is dropped. Highways run
+# long and bend a little, branch rarely; streets branch at right angles and
+# stop at the city radius. The graph stays planar, so blocks are its faces,
+# found by walking half-edges (turn to the next edge clockwise at each node).
+STREET_MIN_ANGLE = math.radians(30)
+
+
+def _seg_cross(p, q, r, s):
+    """Proper crossing of pq and rs: (t along pq, u along rs) or None."""
+    dx, dy, ex, ey = q[0] - p[0], q[1] - p[1], s[0] - r[0], s[1] - r[1]
+    den = dx * ey - dy * ex
+    if abs(den) < 1e-12:
+        return None
+    fx, fy = r[0] - p[0], r[1] - p[1]
+    t = (fx * ey - fy * ex) / den
+    u = (fx * dy - fy * dx) / den
+    if 1e-9 < t < 1 - 1e-9 and 1e-9 < u < 1 - 1e-9:
+        return t, u
+    return None
+
+
+def streets(seed, segments=400, size=1000.0, highway=60.0, street=30.0, snap=10.0, branch=35):
+    """Planar road graph grown from the centre: nodes [[x, y]], edges [[u, v, highway]]."""
+    if not 10 <= segments <= 20000:
+        raise ValueError("segments must be 10-20000")
+    if not 0 <= branch <= 100:
+        raise ValueError("branch must be 0-100")
+    r = Rng(seed, "streets")
+    nodes, adj, edges = [], [], {}
+    cell = max(highway, 32.0)
+    buckets = collections.defaultdict(set)
+    radius = size * (0.32 + 0.1 * r.unit())
+
+    def cells(a, b):
+        (x0, y0), (x1, y1) = nodes[a], nodes[b]
+        for cx in range(int(math.floor(min(x0, x1) / cell)), int(math.floor(max(x0, x1) / cell)) + 1):
+            for cy in range(int(math.floor(min(y0, y1) / cell)), int(math.floor(max(y0, y1) / cell)) + 1):
+                yield cx, cy
+
+    def near(x0, y0, x1, y1):
+        out = set()
+        for cx in range(int(math.floor(min(x0, x1) / cell)) - 1, int(math.floor(max(x0, x1) / cell)) + 2):
+            for cy in range(int(math.floor(min(y0, y1) / cell)) - 1, int(math.floor(max(y0, y1) / cell)) + 2):
+                out |= buckets.get((cx, cy), set())
+        return sorted(out)
+
+    def add_node(x, y):
+        nodes.append((round(x, 2), round(y, 2)))
+        adj.append([])
+        return len(nodes) - 1
+
+    def add_edge(a, b, hw):
+        k = (min(a, b), max(a, b))
+        edges[k] = hw
+        adj[a].append(b)
+        adj[b].append(a)
+        for c in cells(*k):
+            buckets[c].add(k)
+
+    def del_edge(k):
+        for c in cells(*k):
+            buckets[c].discard(k)
+        del edges[k]
+        adj[k[0]].remove(k[1])
+        adj[k[1]].remove(k[0])
+
+    def split(k, x, y):
+        hw = edges[k]
+        del_edge(k)
+        n = add_node(x, y)
+        add_edge(k[0], n, hw)
+        add_edge(n, k[1], hw)
+        return n
+
+    def angle_ok(n, x, y):
+        ax, ay = nodes[n]
+        h = math.atan2(y - ay, x - ax)
+        for m in adj[n]:
+            d = abs((math.atan2(nodes[m][1] - ay, nodes[m][0] - ax) - h + math.pi) % (2 * math.pi) - math.pi)
+            if d < STREET_MIN_ANGLE:
+                return False
+        return True
+
+    def heading(a, b):
+        return math.atan2(nodes[b][1] - nodes[a][1], nodes[b][0] - nodes[a][0])
+
+    half = size / 2.0
+    c0 = add_node(0.0, 0.0)
+    q, tick = [], 0
+    th0 = 2 * math.pi * r.unit()
+    for th in (th0, th0 + math.pi):
+        heapq.heappush(q, (0, tick, c0, th, True))
+        tick += 1
+    while q and len(edges) < segments:
+        t, _, a, th, hw = heapq.heappop(q)
+        ln = highway if hw else street
+        ax, ay = nodes[a]
+        bx, by = ax + ln * math.cos(th), ay + ln * math.sin(th)
+        if not (-half <= bx <= half and -half <= by <= half):
+            continue
+        if not hw and math.hypot(bx, by) > radius:
+            continue
+        # (2) nearest crossing along the proposal
+        best = None
+        for k in near(ax, ay, bx, by):
+            if a in k:
+                continue
+            hit = _seg_cross((ax, ay), (bx, by), nodes[k[0]], nodes[k[1]])
+            if hit and (best is None or hit[0] < best[0]):
+                best = (hit[0], k)
+        end, grow = None, True
+        if best:
+            px, py = ax + (bx - ax) * best[0], ay + (by - ay) * best[0]
+            if math.hypot(px - ax, py - ay) < snap:
+                continue
+            k = best[1]
+            for m in k:  # a crossing next to a node: join the node instead
+                if math.hypot(nodes[m][0] - px, nodes[m][1] - py) < snap:
+                    end = m
+            if end is None:
+                rd = heading(k[0], k[1])
+                d = abs((th - rd + math.pi) % math.pi)
+                if min(d, math.pi - d) < STREET_MIN_ANGLE:
+                    continue
+                end = ("split", k, px, py)
+            grow = False
+        else:
+            # (1) node within snap
+            cand = None
+            for k in near(bx, by, bx, by):
+                for m in k:
+                    dd = math.hypot(nodes[m][0] - bx, nodes[m][1] - by)
+                    if m != a and dd < snap and (cand is None or dd < cand[0]):
+                        cand = (dd, m)
+            if cand:
+                end, grow = cand[1], False
+            else:
+                # (3) road within snap: extend onto it
+                proj = None
+                for k in near(bx, by, bx, by):
+                    if a in k:
+                        continue
+                    (x0, y0), (x1, y1) = nodes[k[0]], nodes[k[1]]
+                    vx, vy = x1 - x0, y1 - y0
+                    L2 = vx * vx + vy * vy
+                    s = ((bx - x0) * vx + (by - y0) * vy) / L2
+                    if 0.05 < s < 0.95:
+                        px, py = x0 + s * vx, y0 + s * vy
+                        dd = math.hypot(px - bx, py - by)
+                        if dd < snap and (proj is None or dd < proj[0]):
+                            proj = (dd, k, px, py)
+                if proj:
+                    _, k, px, py = proj
+                    if any(_seg_cross((ax, ay), (px, py), nodes[j[0]], nodes[j[1]])
+                           for j in near(ax, ay, px, py) if a not in j and j != k):
+                        continue
+                    end, grow = ("split", k, px, py), False
+        if end is None:
+            if not angle_ok(a, bx, by):
+                continue
+            b = add_node(bx, by)
+            add_edge(a, b, hw)
+        elif isinstance(end, tuple):
+            _, k, px, py = end
+            rd = heading(k[0], k[1])
+            d = abs((math.atan2(py - ay, px - ax) - rd) % math.pi)
+            if min(d, math.pi - d) < STREET_MIN_ANGLE or not angle_ok(a, px, py):
+                continue
+            b = split(k, px, py)
+            add_edge(a, b, hw)
+        else:
+            b = end
+            if b == a or (min(a, b), max(a, b)) in edges or not angle_ok(a, *nodes[b]) or not angle_ok(b, ax, ay):
+                continue
+            # the straight join must not cross anything either
+            if any(_seg_cross((ax, ay), nodes[b], nodes[j[0]], nodes[j[1]])
+                   for j in near(ax, ay, *nodes[b]) if a not in j and b not in j):
+                continue
+            add_edge(a, b, hw)
+        if not grow:
+            continue
+        if hw:
+            heapq.heappush(q, (t + 1, tick, b, th + _gauss(r) * 0.08, True))
+            tick += 1
+            if r.below(100) < 6:
+                heapq.heappush(q, (t + 1, tick, b, th + r.pick([-1, 1]) * math.pi / 2, True))
+                tick += 1
+            for side in (-1, 1):
+                if r.below(100) < branch:
+                    heapq.heappush(q, (t + 4, tick, b, th + side * math.pi / 2, False))
+                    tick += 1
+        else:
+            if r.below(100) < 90:
+                heapq.heappush(q, (t + 1, tick, b, th, False))
+                tick += 1
+            for side in (-1, 1):
+                if r.below(100) < branch:
+                    heapq.heappush(q, (t + 2, tick, b, th + side * math.pi / 2, False))
+                    tick += 1
+    return {"seed": str(seed), "size": size, "nodes": [list(n) for n in nodes],
+            "edges": [[u, v, hw] for (u, v), hw in sorted(edges.items())]}
+
+
+def street_faces(g):
+    """Faces of the planar road graph by half-edge walk; returns (blocks, outer) as (area, node cycle)."""
+    nodes = g["nodes"]
+    adj = collections.defaultdict(list)
+    for u, v, _ in g["edges"]:
+        adj[u].append(v)
+        adj[v].append(u)
+    ang = lambda a, b: math.atan2(nodes[b][1] - nodes[a][1], nodes[b][0] - nodes[a][0])
+    order = {n: sorted(adj[n], key=lambda m: ang(n, m)) for n in adj}
+    seen, blocks, outer = set(), [], []
+    for u, v, _ in g["edges"]:
+        for he in ((u, v), (v, u)):
+            if he in seen:
+                continue
+            cyc, (a, b) = [], he
+            while (a, b) not in seen:
+                seen.add((a, b))
+                cyc.append(a)
+                ring = order[b]
+                i = ring.index(a)
+                a, b = b, ring[(i - 1) % len(ring)]  # next edge clockwise from the one we came in on
+            area = 0.0
+            for i in range(len(cyc)):
+                x0, y0 = nodes[cyc[i]]
+                x1, y1 = nodes[cyc[(i + 1) % len(cyc)]]
+                area += x0 * y1 - x1 * y0
+            (blocks if area > 1e-6 else outer).append((round(abs(area) / 2, 1), cyc))
+    return blocks, outer
+
+
+def streets_stats(g):
+    """Rule checks: crossings 0, one component, Euler V - E + blocks = components, no near-duplicate nodes."""
+    nodes, edges = g["nodes"], g["edges"]
+    half = g["size"] / 2.0
+    crossings = 0
+    for i in range(len(edges)):
+        u, v, _ = edges[i]
+        p, q = nodes[u], nodes[v]
+        for j in range(i + 1, len(edges)):
+            a, b, _ = edges[j]
+            if len({u, v, a, b}) < 4:
+                continue
+            r_, s_ = nodes[a], nodes[b]
+            if (max(p[0], q[0]) < min(r_[0], s_[0]) or max(r_[0], s_[0]) < min(p[0], q[0])
+                    or max(p[1], q[1]) < min(r_[1], s_[1]) or max(r_[1], s_[1]) < min(p[1], q[1])):
+                continue
+            if _seg_cross(p, q, r_, s_):
+                crossings += 1
+    used = sorted({n for e in edges for n in e[:2]})
+    parent = {n: n for n in used}
+
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    for u, v, _ in edges:
+        parent[find(u)] = find(v)
+    comps = len({find(n) for n in used})
+    deg = collections.Counter(n for e in edges for n in e[:2])
+    grid = collections.defaultdict(list)
+    dup = 0
+    for n in used:
+        x, y = nodes[n]
+        cx, cy = int(x // 4), int(y // 4)
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for m in grid[(cx + dx, cy + dy)]:
+                    if math.hypot(nodes[m][0] - x, nodes[m][1] - y) < 1.0:
+                        dup += 1
+        grid[(cx, cy)].append(n)
+    blocks, outer = street_faces(g)
+    areas = sorted(b[0] for b in blocks)
+    lens = sorted(math.hypot(nodes[u][0] - nodes[v][0], nodes[u][1] - nodes[v][1]) for u, v, _ in edges)
+    return {"nodes": len(used), "edges": len(edges), "highway_edges": sum(1 for e in edges if e[2]),
+            "components": comps, "crossings": crossings, "near_duplicate_nodes": dup,
+            "euler_ok": len(used) - len(edges) + len(blocks) == comps,
+            "out_of_bounds": sum(1 for n in used if abs(nodes[n][0]) > half or abs(nodes[n][1]) > half),
+            "dead_ends": sum(1 for n in used if deg[n] == 1),
+            "junctions": sum(1 for n in used if deg[n] >= 3),
+            "blocks": len(blocks), "block_area_p50": areas[len(areas) // 2] if areas else 0.0,
+            "edge_len_min": round(lens[0], 2) if lens else 0.0,
+            "total_length": round(sum(lens), 1)}
+
+
+def streets_png(path, g, size=512, blocks=True):
+    """Map: blocks tinted by a hash of their nodes, highways yellow, streets white."""
+    px = [[20, 22, 28] * size for _ in range(size)]
+    sc = size / g["size"]
+    half = g["size"] / 2.0
+    to = lambda p: (int((p[0] + half) * sc), int((p[1] + half) * sc))
+    nodes = g["nodes"]
+    if blocks:
+        for area, cyc in street_faces(g)[0]:
+            pts = [to(nodes[n]) for n in cyc]
+            h = seed_int("block", *sorted(cyc))
+            col = [60 + h % 70, 60 + (h >> 8) % 70, 60 + (h >> 16) % 70]
+            ys = [p[1] for p in pts]
+            for y in range(max(min(ys), 0), min(max(ys), size - 1) + 1):
+                xs = []
+                for i in range(len(pts)):
+                    (x0, y0), (x1, y1) = pts[i], pts[(i + 1) % len(pts)]
+                    if (y0 <= y < y1) or (y1 <= y < y0):
+                        xs.append(x0 + (y - y0) * (x1 - x0) / (y1 - y0))
+                xs.sort()
+                for i in range(0, len(xs) - 1, 2):
+                    for x in range(max(int(xs[i]) + 1, 0), min(int(xs[i + 1]), size - 1) + 1):
+                        px[y][3 * x:3 * x + 3] = col
+    for u, v, hw in g["edges"]:
+        (x0, y0), (x1, y1) = to(nodes[u]), to(nodes[v])
+        col = [255, 210, 60] if hw else [235, 235, 235]
+        n = max(abs(x1 - x0), abs(y1 - y0), 1)
+        for i in range(n + 1):
+            x, y = x0 + (x1 - x0) * i // n, y0 + (y1 - y0) * i // n
+            for ox, oy in ((0, 0), (1, 0), (0, 1)) if hw else ((0, 0),):
+                if 0 <= x + ox < size and 0 <= y + oy < size:
+                    px[y + oy][3 * (x + ox):3 * (x + ox) + 3] = col
+    write_png(path, size, size, px, rgb=True)
+
+
 # ---------------------------------------------------------------- grammar / markov
 def expand(grammar, symbol, rng, depth=0):
     if depth > 40:
@@ -3166,6 +3496,15 @@ def main(argv=None):
     s.add_argument("--json", action="store_true", help="print the whole galaxy as JSON")
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one galaxy")
 
+    s = sub.add_parser("streets", help="city street network: Parish-Mueller road growth, snapping, planar graph, blocks from faces")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--segments", type=int, default=400)
+    s.add_argument("--size", type=float, default=1000.0)
+    s.add_argument("--branch", type=int, default=35, help="percent chance per side that a road sprouts a street")
+    s.add_argument("--out", help="write a map PNG (blocks tinted, highways yellow)")
+    s.add_argument("--json", action="store_true", help="print nodes, edges and blocks as JSON")
+    s.add_argument("--range", type=int, metavar="N", help="rule checks and variety over seeds 1..N")
+
     s = sub.add_parser("affix", help="items with rarity tiers and affixes: exclusion groups, weighted rolls, value budget")
     s.add_argument("file", help="JSON {rarities: {name: {weight, affixes: [lo, hi], budget}}, bases: {name: {weight, value}}, affixes: [{name, kind, group, weight, cost, min, max, stat, min_rarity}]}")
     s.add_argument("--seed", default="0")
@@ -3438,6 +3777,28 @@ def main(argv=None):
                     print(json.dumps(galaxy_stats(g)))
         except ValueError as e:
             p.error("galaxy: %s" % e)
+    elif a.cmd == "streets":
+        try:
+            if a.range:
+                rows = [streets_stats(streets(sd, a.segments, a.size, branch=a.branch)) for sd in range(1, a.range + 1)]
+                med = lambda k: sorted(x[k] for x in rows)[len(rows) // 2]
+                print(json.dumps({"seeds": a.range, "edges_p50": med("edges"), "blocks_p50": med("blocks"),
+                                  "blocks_min": min(x["blocks"] for x in rows),
+                                  "dead_ends_p50": med("dead_ends"), "junctions_p50": med("junctions"),
+                                  "block_area_p50": med("block_area_p50"),
+                                  "distinct_lengths": len({x["total_length"] for x in rows}),
+                                  "rule_breaks": sum(x["crossings"] + x["near_duplicate_nodes"] + x["out_of_bounds"]
+                                                     + (x["components"] != 1) + (not x["euler_ok"]) for x in rows)}))
+            else:
+                g = streets(a.seed, a.segments, a.size, branch=a.branch)
+                if a.out:
+                    streets_png(a.out, g)
+                if a.json:
+                    print(json.dumps(dict(g, blocks=[c for _, c in street_faces(g)[0]])))
+                else:
+                    print(json.dumps(streets_stats(g)))
+        except ValueError as e:
+            p.error("streets: %s" % e)
     elif a.cmd == "affix":
         spec = read_json(a.file, p, "affix spec")
         try:
