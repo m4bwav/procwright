@@ -1,5 +1,8 @@
 # GitHub wiki (2026-12-18)
 
+## Summary
+The procwright GitHub wiki: where it lives, its pages and how its examples were verified. Later version updates are listed in HANDOFF.md and the wiki's Versions page (0.53.0 on 2026-12-19).
+
 Wiki: https://github.com/m4bwav/procwright/wiki, describes 0.2.0. Working copy: `../procwright.wiki` (sibling clone, pre-push hook runs wikiwright `check --partial`).
 
 Pages: Home, Getting-Started, Commands, Determinism, Evaluation, Versions, _Sidebar, _Footer. First page was saved through the browser (no API makes the wiki repo).
