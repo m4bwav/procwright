@@ -28,6 +28,31 @@ class TestPlanet(unittest.TestCase):
     def test_crater_sfd_slope(self):
         st = planet.stats(planet.generate("moon", 1, 512, log=self.quiet))
         self.assertTrue(-2.6 < st["sfd_slope"] < -1.5, st)
+        self.assertLess(st["sfd_slope_se"], 0.2, st)
+
+    def test_sfd_mle_steady_on_small_bodies(self):
+        # enceladus has ~80 craters at 512: the MLE slope stays inside the widened check band
+        for seed in (1, 2):
+            st = planet.stats(planet.generate("enceladus", seed, 512, log=self.quiet))
+            self.assertLess(abs(st["sfd_slope"] + 2), max(0.5, 3 * st["sfd_slope_se"]), st)
+
+    def test_colony_profile(self):
+        a = planet.colony_profile("mars", 3, 256)
+        b = planet.colony_profile("mars", 3, 256)
+        self.assertEqual(a, b)
+        for k in ("skyTop", "skyBottom", "surfaceTop", "surfaceBottom", "horizonGlow", "rockTint",
+                  "mountainColor", "mountainFarColor"):
+            self.assertEqual(len(a[k]), 4, k)
+            self.assertTrue(all(0 <= x <= 1 for x in a[k]), k)
+        self.assertTrue(0 <= a["hillAmplitude"] <= 0.15 and 1 <= a["hillFrequency"] <= 20)
+        self.assertTrue(0 <= a["craterDensity"] <= 0.01 and 0.5 <= a["mountainHeight"] <= 5)
+        self.assertEqual(len(a["heightSlice"]), 256)
+        self.assertAlmostEqual(min(a["heightSlice"]), 0.0); self.assertAlmostEqual(max(a["heightSlice"]), 1.0)
+        moon = planet.colony_profile("moon", 3, 256)
+        self.assertGreater(moon["starDensity"], a["starDensity"])  # airless sky shows more stars
+        self.assertEqual(moon["horizonGlow"][3], 0.0)
+        with self.assertRaises(ValueError):
+            planet.colony_profile("jupiter", 1, 128)
 
     def test_plates_bimodal_and_relief_scales_with_gravity(self):
         e = planet.stats(planet.generate("earthlike", 1, 256, erosion=False, log=self.quiet))

@@ -5,6 +5,11 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.51.0] · 2026-12-19
+- C-20261219-planetprofile · planet.py 0.3.0: `profile ARCH --seed N [--lat --lon] [--out]` writes ColonyTerrainProfile JSON for a 2D colony backdrop (sky, stars, surface and rock colours, hills, horizon glow, craters, mountains, a 256-sample height slice). Reason: SpaceDeckBuilder2 colony backdrops from the real planet (plan step 4 of the terrain harvest).
+- C-20261219-sfdmle · `stats` crater slope is now the maximum-likelihood estimate with a standard error (`sfd_slope_se`); `check` accepts |slope + 2| < max(0.5, 3 SE). Enceladus (78 craters at 512) failed on a least-squares slope of −3.3 for seed 1 although its craters are drawn from the same D^-2 law; all 26 archetypes now pass. Outputs that moved: `check` and `stats` JSON (`sfd_slope` value, new `sfd_slope_se`); images unchanged.
+- T-20261219-planetprofile · test_colony_profile, test_sfd_mle_steady_on_small_bodies.
+
 ## [0.50.0] · 2026-12-19
 - C-20261219-voxcave · new `scripts/voxcave.py` (stdlib): 3D voxel caves by CA smoothing on the 26-neighbourhood (separable 3x3x3 box sums, tested against brute force) or branching Perlin worms; 6-connected region stats, `--connect keep|tunnel`, Z-slice contact sheet, `range`. ca 48x48x16 0.4 s; `range --seeds 8` ca connected 1/8 raw (largest p50 0.99), worms 8/8. pcg.py outputs unchanged. Reason: new generator concept (3D caves).
 

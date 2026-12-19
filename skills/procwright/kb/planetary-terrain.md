@@ -15,7 +15,7 @@ Load for: a whole planet or moon, alien worlds (airless, lava, super-Earth, ice 
 | Rule | Value | What it does to the look |
 |---|---|---|
 | Relief limit scales with 1/g | max mountain ~ 9 km × (9.81/g), cap ~26 km | super-Earths are flat; Mars and small moons carry giant shields and deep basins |
-| Crater size-frequency | cumulative N(>D) ∝ D^-2 (fitted slope −1.9 to −2.2 in our runs) | many small, few large; same law continues below the grid in close-ups |
+| Crater size-frequency | cumulative N(>D) ∝ D^-2 (maximum-likelihood slope, Clauset et al. 2009: −1.9 to −2.2 on large bodies; the check band widens to ±3 standard errors when a small moon has under ~100 craters, since a least-squares fit to the cumulative curve swung from −1.5 to −3.3 between Enceladus seeds) | many small, few large; same law continues below the grid in close-ups |
 | Simple bowl | depth/diameter ≈ 0.2, rim ≈ 0.036 D, ejecta thickness ∝ (r/R)^-3 | small craters are crisp parabolic bowls |
 | Simple→complex transition | D_t ≈ 18 km on the Moon, ∝ 1/g (Mars ~8 km, Earth ~3 km) | flat floors, terraced walls, central peak; peak ring above ~7 D_t |
 | Crater density = surface age | saturated on old airless crusts; ~1000 total on Venus (resurfaced ~0.5 Gyr); near zero where plates and rivers renew the crust | crater count tells the story of the world |
@@ -51,7 +51,8 @@ Load for: a whole planet or moon, alien worlds (airless, lava, super-Earth, ice 
 - `ground ARCH --views N`: base sites on land, shore or open ocean (floating base); eye height 3 m (`--eye 30` for a tower). `--pano --w 2880 --h 540` gives a 150° cylindrical strip for side-view backdrops (voxel-space columns map to azimuths for free).
 - `orbit ARCH`: a low-orbit station's window, 12% of the radius up, looking past a coastline or the roughest region to the curved limb.
 - `space ARCH --phase P --moon M --star M|K|G|F|A`: the ship's view; phase 0 is full, 150 a thin crescent with the star in frame.
-Each writes a PNG and a JSON sidecar (sun direction, site, seed) so the game can light its own sprites to match.
+- `profile ARCH --seed N [--lat --lon] --out f.json`: the numbers for a 2D side-view colony backdrop (Unity ColonyTerrainProfile field names): sky top and bottom from the archetype optics, star density falling with optical depth, surface and rock colours from the albedo at the site, hill amplitude and frequency from a ~400 km east-west slice (relief already scales with 1/g), crater density from the archetype, and the 256-sample slice itself (0..1) for a foreground ridge. At `--width 1024` a pixel on an Earth-size world is ~39 km, so the slice floors at 32 px; raise `--width` for a truer local slice.
+Each image command writes a PNG and a JSON sidecar (sun direction, site, seed) so the game can light its own sprites to match.
 
 ## Close-ups that stay consistent with the globe (0.1, kept for reference)
 
