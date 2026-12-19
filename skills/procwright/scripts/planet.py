@@ -1746,6 +1746,34 @@ def site_spot(pl, ocean, kind="auto", n=1):
     return lat, lon, az
 
 
+STRATA = {"mars": 9.0, "deadworld": 7.0, "desert": 11.0}  # mean layer thickness, metres
+
+
+def strata(hm, sl, X, Y, nz, T, strength=0.8, px=None):
+    """Layered cliffs (after Hesiod's Strata/StrataTerrace node, method only): where the ground
+    climbs several beds within a short run, the height snaps to a staircase of beds of mean
+    thickness T. Each bed is a flat tread and a short riser; bed boundaries wobble with
+    low-frequency noise so layers dip and pinch out. The staircase is centred on the original
+    surface (no net lowering), and mounds or craters smaller than about three beds are left
+    alone: the cliff test reads the slope and relief of the surface smoothed over 4 T.
+    Returns (height, bed index)."""
+    if px is not None:
+        hs = ndimage.gaussian_filter(hm, max(4 * T / px, 1.0))
+        gy, gx = np.gradient(hs, px)
+        sl = np.hypot(gx, gy)
+        relief = ndimage.maximum_filter(hs, int(max(8 * T / px, 3))) - ndimage.minimum_filter(hs, int(max(8 * T / px, 3)))
+        big = smoothstep(2 * T, 4 * T, relief)
+    else:
+        big = 1.0
+    warp = T * 0.6 * nz.perlin(X / (T * 40), Y / (T * 40), np.full_like(X, 12.7))
+    z = (hm + warp) / T
+    bed = np.floor(z)
+    f = z - bed
+    stair = (bed + smoothstep(0.78, 1.0, f) + 0.5 - 0.11) * T - warp  # 0.11 = mean of the riser term
+    w = strength * smoothstep(0.35, 0.8, sl) * big
+    return hm + (stair - hm) * w, bed
+
+
 def ground_levels(pl, col, ocean, lat_c, lon_c, az, n=384, px0=0.08, nlev=13, seed=0, em=None):
     """Nested height/colour grids around a camera at (lat_c, lon_c) looking along az (deg from
     north). Level k has n x n cells of px0*2^k metres; each level = cubic upsample of the coarser
@@ -1820,6 +1848,10 @@ def ground_levels(pl, col, ocean, lat_c, lon_c, az, n=384, px0=0.08, nlev=13, se
                     fresh = rng.uniform(0.1, 1.0) ** (1.5 if A["atm"] > 0.001 else 0.8)  # infill, erosion
                     hp = before + (hp - before) * fresh
                 hm = hp * px
+        T = STRATA.get(A["name"])
+        bed = None
+        if T and px <= T / 2:  # beds only where a cell is finer than half a bed
+            hm, bed = strata(hm, None, X, Y, nz, T, px=px)
         rockd = ROCKS.get(A["name"], 0.3)
         rocks = None
         if px <= 1.6 and rockd > 0:  # rocks and boulders, cumulative N(>D) ~ D^-2.5 per m^2
@@ -1843,6 +1875,9 @@ def ground_levels(pl, col, ocean, lat_c, lon_c, az, n=384, px0=0.08, nlev=13, se
         gyy, gxx = np.gradient(hm, px)
         sl = np.hypot(gxx, gyy)
         cl = ground_material(A, cl, hm, sl, X, Y, nz, px) * tex[..., None]
+        if bed is not None:  # alternate bed albedo on exposed faces: hashed per bed, +-15 %
+            band = 0.85 + 0.3 * ((np.sin(bed * 12.9898) * 43758.5453) % 1.0)
+            cl = cl * (1 + (band - 1) * smoothstep(0.25, 0.7, sl))[..., None]
         hb = hm.copy()  # bare ground: what finer levels inherit (the canopy is a layer, not terrain)
         if A["name"] in ("earthlike", "superearth", "ocean"):  # forest canopy, same at every level
             fmask = smoothstep(0.05, 0.3, nz.perlin(E / 1500, Nn / 1500, np.full_like(E, 1.7))

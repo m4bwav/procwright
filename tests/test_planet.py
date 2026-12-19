@@ -201,6 +201,19 @@ class TestPlanet(unittest.TestCase):
         a_gap, _ = planet.ring_alpha("saturn", np.array([1.99]))
         self.assertGreater(a_b[0], a_gap[0])  # Cassini division is thin
 
+    def test_strata_cliffs_only(self):
+        nz = planet.Noise(5)
+        jj, ii = np.mgrid[0:256, 0:256].astype(float)
+        X, Y = jj * 0.5, ii * 0.5
+        cliff = X * 1.5
+        flat = X * 0.02
+        hc, bed = planet.strata(cliff, None, X, Y, nz, 8.0, px=0.5)
+        hf, _ = planet.strata(flat, None, X, Y, nz, 8.0, px=0.5)
+        self.assertTrue(np.allclose(hf, flat))
+        self.assertGreater(len(np.unique(bed)), 5)
+        self.assertLess(abs(float((hc - cliff)[:, 64:-64].mean())), 1.5)
+        self.assertLess(np.abs(hc - cliff).max(), 8.0 * 1.6)
+
     def test_ground_view_small(self):
         pl = planet.generate("mars", 1, 256, log=self.quiet)
         col, em, oc = planet.colorize(pl)
