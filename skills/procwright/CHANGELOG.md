@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.9.2] · 2026-12-18
+- C-20261218-12 · fixed `wfc`, `grammar`, `loot` and `markov` with a missing, unreadable or non-JSON input file: they printed a raw traceback; new `read_text`/`read_json` helpers exit 2 with `cannot read <kind> file ...` or `... is not valid JSON`. `range` takes no input file. No seeded output moved. 35 unit tests. because: HANDOFF Next item.
+
 ## [0.9.1] · 2026-12-18
 - C-20261218-11 · fixed `dmap`, `path` and `keylock` with a missing or unreadable grid file: they printed a raw traceback; `read_grid` now takes the parser and exits 2 with `cannot read grid file ...`. No seeded output moved. 34 unit tests. because: HANDOFF Next item.
 

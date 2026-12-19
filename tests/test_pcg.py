@@ -89,6 +89,18 @@ class TestGrids(unittest.TestCase):
             self.assertIn("cannot read grid file", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
+    def test_missing_or_bad_input_file_is_clean_error(self):
+        bad = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_pcg.py")
+        for cmd in (["wfc"], ["grammar"], ["loot"], ["markov"]):
+            for path, msg in (("no-such-file.json", "cannot read"), (bad, "not valid JSON")):
+                if cmd == ["markov"] and path == bad:
+                    continue
+                r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py")] + cmd + [path],
+                                   capture_output=True, text=True)
+                self.assertEqual(r.returncode, 2, (cmd, path, r.stderr))
+                self.assertIn(msg, r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+
     def test_dijkstra_map(self):
         g = ["#######", "#.....#", "#.###.#", "#.....#", "###.###", "#.....#", "#######"]
         d = pcg.dijkstra_map(g, [(1, 1)])
