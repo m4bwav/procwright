@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -624,6 +624,37 @@ def sieve(seed, w, h, share=55, cell=4):
     return ["".join(r) for r in g]
 
 
+def weather(grid, seed, passes=3, strength=35):
+    """Grid weathering pass (phase-style decay, after rhinoc/xprite-phase): each
+    pass, an inner wall tile crumbles to floor with chance strength% times the
+    share of its 8 neighbours that are floor, so exposed corners and thin walls
+    go first and solid rock stays; a tile only
+    crumbles if it touches floor orthogonally, so no sealed pockets. Floor never turns to wall, so connectivity
+    can only grow; the map border is never touched. Returns a new grid."""
+    g = [list(r) for r in grid]
+    h, w = len(g), len(g[0]) if g else 0
+    for p in range(passes):
+        rng = Rng(seed, "weather", p)
+        nxt = [r[:] for r in g]
+        for y in range(1, h - 1):
+            for x in range(1, w - 1):
+                if g[y][x] != WALL:
+                    rng.below(100)
+                    continue
+                n = sum(g[y + j][x + i] == FLOOR for j in (-1, 0, 1) for i in (-1, 0, 1) if i or j)
+                ortho = any(g[y + j][x + i] == FLOOR for i, j in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+                if rng.below(800) < strength * n and ortho:
+                    nxt[y][x] = FLOOR
+        g = nxt
+    return ["".join(r) for r in g]
+
+
+def ruin(seed, w, h, passes=3, strength=35):
+    """Ruined dungeon: a `sieve` room layout, then `weather` decay passes that
+    break walls and open rooms into each other. One region by construction."""
+    return weather(sieve(seed, w, h), Rng(seed, "ruin").below(1 << 30), passes, strength)
+
+
 GENERATORS = {
     "cave": lambda s, w, h: cave(s, w, h),
     "bsp": lambda s, w, h: bsp(s, w, h),
@@ -634,6 +665,7 @@ GENERATORS = {
     "spacecol": lambda s, w, h: spacecol(s, w, h),
     "rogue": lambda s, w, h: rogue(s, w, h),
     "sieve": lambda s, w, h: sieve(s, w, h),
+    "ruin": lambda s, w, h: ruin(s, w, h),
 }
 
 

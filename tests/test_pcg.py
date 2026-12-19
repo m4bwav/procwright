@@ -146,6 +146,20 @@ class TestGrids(unittest.TestCase):
         self.assertNotEqual(h(pcg.sieve(3, 61, 33)), h(pcg.sieve(4, 61, 33)))
         self.assertEqual(pcg.sieve(1, 8, 8), ["#" * 8] * 8)
 
+    def test_ruin_weathered_one_region(self):
+        for s in range(1, 8):
+            base, g = pcg.sieve(s, 61, 33), pcg.ruin(s, 61, 33)
+            self.assertEqual(pcg.grid_metrics(g)["regions"], 1, s)
+            fb, fg = sum(r.count(pcg.FLOOR) for r in base), sum(r.count(pcg.FLOOR) for r in g)
+            self.assertGreater(fg, fb, s)
+            self.assertTrue(all(cg == pcg.FLOOR for rb, rg in zip(base, g) for cb, cg in zip(rb, rg) if cb == pcg.FLOOR), s)
+            self.assertEqual(g[0], "#" * 61)
+            self.assertEqual(g[-1], "#" * 61)
+        self.assertEqual(h(pcg.ruin(3, 61, 33)), h(pcg.ruin(3, 61, 33)))
+        self.assertNotEqual(h(pcg.ruin(3, 61, 33)), h(pcg.ruin(4, 61, 33)))
+        self.assertEqual(pcg.weather(["#" * 5] * 5, 1), ["#" * 5] * 5)
+        self.assertEqual(pcg.weather(pcg.sieve(2, 61, 33), 9, passes=0), pcg.sieve(2, 61, 33))
+
     def test_prim_perfect_maze(self):
         for s in range(1, 8):
             g = pcg.prim(s, 41, 21)
