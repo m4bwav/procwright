@@ -447,6 +447,35 @@ class TestGrids(unittest.TestCase):
         self.assertTrue(d["keylock"]["solvable"])
         self.assertIn("valve", d["graph"]["rules"])
 
+    def test_life_rules_and_periods(self):
+        self.assertEqual(pcg.life_rule("B3/S23"), pcg.life_rule("23/3"))
+        self.assertEqual(pcg.life_rule("S23/B3"), pcg.life_rule("life"))
+        self.assertEqual(pcg.life_rule("/2/3"), pcg.life_rule("brian"))
+        self.assertEqual(pcg.rule_text(pcg.life_rule("brian")), "B2/S/C3")
+        for bad in ("B9/S2", "X3", "B3/S23/C1", "1/2/3/4"):
+            with self.assertRaises(ValueError):
+                pcg.life_rule(bad)
+        blinker = pcg.life_parse([".....", "..#..", "..#..", "..#..", "....."])
+        self.assertEqual(pcg.life(0, 0, 0, "life", grid=blinker)[1]["period"], 2)
+        block = pcg.life_parse(["....", ".##.", ".##.", "...."])
+        self.assertEqual(pcg.life(0, 0, 0, "life", grid=block)[1]["period"], 1)
+        self.assertEqual(pcg.life(0, 0, 0, "life", grid=pcg.life_parse(["...", ".#.", "..."]))[1]["period"], 0)
+        glider = pcg.life_parse([".#......", "..#.....", "###.....", "........", "........", "........", "........", "........"])
+        st = pcg.life(0, 0, 0, "life", steps=100, wrap=True, grid=glider)[1]
+        self.assertEqual((st["period"], st["population"]), (32, 5))  # 8x8 torus: back home after 32 steps
+        r = pcg.life_rule("brian")
+        g = pcg.life_soup(5, 30, 20)
+        for _ in range(6):
+            n = pcg.life_step(g, r, True)
+            self.assertEqual(pcg.life_check(g, n, r, True), 0)
+            self.assertTrue(all(v != 1 or g[y][x] == 0 for y, row in enumerate(n) for x, v in enumerate(row)))  # brian: no survival
+            g = n
+        res = pcg.life_range(12, 32, 20, "highlife", wrap=True, steps=60)
+        self.assertEqual(res["rule_breaks"], 0)
+        self.assertGreater(res["distinct_finals"], 8)
+        self.assertEqual(h(pcg.life_text(pcg.life(7, 40, 20)[0])), h(pcg.life_text(pcg.life(7, 40, 20)[0])))
+        self.assertEqual(h(pcg.life_text(pcg.life(7, 40, 20, "B2/S/C3", steps=20)[0])), "30c53c8d7a9044c6")
+
     def test_version_matches_plugin(self):
         with open(os.path.join(SK, "..", "..", "plugin.json"), encoding="utf-8") as f:
             self.assertEqual(json.load(f)["version"], pcg.VERSION)
