@@ -93,6 +93,39 @@ class TestGrids(unittest.TestCase):
         golden = hashlib.sha256(json.dumps(pcg.affixes(7, sp, 50), sort_keys=True).encode()).hexdigest()[:16]
         self.assertEqual(golden, "fb8eab21170bb564")
 
+    def test_rhythm_euclid_and_melody_rules(self):
+        self.assertEqual(pcg.euclid(3, 8), "x..x..x.")
+        self.assertEqual(pcg.euclid(5, 8), "x.xx.xx.")
+        self.assertEqual(pcg.euclid(7, 16), "x..x.x.x..x.x.x.")
+        self.assertEqual(pcg.euclid(3, 8, 1), "..x..x.x")
+        for n in range(1, 25):
+            for k in range(0, n + 1):
+                e = pcg.euclid(k, n)
+                self.assertEqual(e.count("x"), k)
+                on = [i for i, c in enumerate(e) if c == "x"]
+                gaps = [(on[(i + 1) % k] - on[i]) % n or n for i in range(k)] if k else []
+                if gaps:
+                    self.assertLessEqual(max(gaps) - min(gaps), 1)  # maximally even
+        for sd in range(1, 41):
+            for sc in ("major", "minor", "pentatonic", "blues"):
+                r = pcg.rhythm(sd, scale=sc, bars=4)
+                st = pcg.rhythm_stats(r, 55, 79)
+                self.assertEqual((st["out_of_range"], st["out_of_scale"]), (0, 0))
+                self.assertTrue(st["ends_on_tonic"])
+                self.assertEqual(sum(n["dur"] for n in r["notes"]), 64 - r["notes"][0]["step"])
+        self.assertEqual(pcg.rhythm(5), pcg.rhythm(5))
+        self.assertNotEqual(pcg.rhythm(5)["notes"], pcg.rhythm(6)["notes"])
+        golden = hashlib.sha256(json.dumps(pcg.rhythm(7, bars=4), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "4fa6103f5aad78ac")
+
+    def test_rhythm_bad_args_are_clean_errors(self):
+        for extra in (["--scale", "nope"], ["--voices", "kick:9"], ["--low", "60", "--high", "61"]):
+            r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "rhythm", "--steps", "8"] + extra,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, extra)
+            self.assertIn("rhythm:", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
     def test_affix_bad_spec_is_clean_error(self):
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as t:

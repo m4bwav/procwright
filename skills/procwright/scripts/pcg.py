@@ -16,6 +16,7 @@ Commands (run `pcg.py <cmd> -h`):
   lsys      expand an L-system; optional turtle SVG
   grammar   expand a Tracery-style JSON grammar
   markov    names from a word list (order-n Markov) with a novelty filter
+  rhythm    Euclidean (Bjorklund) drum rhythms + scale-constrained Markov melody -> note list
   loot      weighted loot rolls: independent, shuffle bag or pseudo-random distribution
   connect   connectivity and start-exit path check on a grid file
   range     expressive range: metrics over many seeds -> CSV + histograms
@@ -38,7 +39,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.26.0"
+VERSION = "0.27.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1573,6 +1574,108 @@ def affix_stats(items):
             "group_clashes": clash, "over_budget": over}
 
 
+# ---------------------------------------------------------------- rhythm / melody
+def euclid(k, n, rot=0):
+    """Bjorklund's algorithm: k onsets spread as evenly as possible over n
+    steps (Toussaint's Euclidean rhythms), as a string of x and '.', rotated
+    left by rot. E(3,8) = x..x..x."""
+    if n <= 0 or not 0 <= k <= n:
+        raise ValueError("euclid needs 0 <= k <= n and n > 0, got k=%s n=%s" % (k, n))
+    if k == 0:
+        return "." * n
+    a, b = [["x"]] * k, [["."]] * (n - k)
+    while len(b) > 1:
+        m = min(len(a), len(b))
+        a, b = [a[i] + b[i] for i in range(m)], (a[m:] if len(a) > m else b[m:])
+    s = "".join("".join(p) for p in a + b)
+    rot %= n
+    return s[rot:] + s[:rot]
+
+
+SCALES = {
+    "major": [0, 2, 4, 5, 7, 9, 11], "minor": [0, 2, 3, 5, 7, 8, 10],
+    "dorian": [0, 2, 3, 5, 7, 9, 10], "phrygian": [0, 1, 3, 5, 7, 8, 10],
+    "mixolydian": [0, 2, 4, 5, 7, 9, 10], "harmonic": [0, 2, 3, 5, 7, 8, 11],
+    "pentatonic": [0, 2, 4, 7, 9], "minpent": [0, 3, 5, 7, 10], "blues": [0, 3, 5, 6, 7, 10],
+}
+NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+# Markov step weights over scale-degree moves: steps beat leaps, big leaps rare.
+MELODY_MOVES = {-4: 1, -3: 1, -2: 3, -1: 6, 0: 2, 1: 6, 2: 3, 3: 1, 4: 1}
+
+
+def note_name(m):
+    return "%s%d" % (NOTE_NAMES[m % 12], m // 12 - 1)
+
+
+def parse_voices(text):
+    """'kick:4,snare:2:4,hat:7' -> [(name, k, rot)]."""
+    out = []
+    for part in text.split(","):
+        bits = part.strip().split(":")
+        if len(bits) not in (2, 3) or not bits[0]:
+            raise ValueError("voice must be name:hits[:rotation], got %r" % part)
+        out.append((bits[0], int(bits[1]), int(bits[2]) if len(bits) == 3 else 0))
+    return out
+
+
+def rhythm(seed, steps=16, bars=2, voices="kick:4,snare:2:4,hat:7:1", scale="minor", root=57,
+           low=55, high=79, hits=None):
+    """Euclidean drum voices plus a scale-constrained Markov melody.
+    The melody rides its own Euclidean rhythm (hits per bar, default chosen by
+    the seed in [steps/4, steps/2]); each note lasts until the next onset; pitch
+    walks scale degrees by MELODY_MOVES, reflected back inside [low, high], and
+    the last note lands on the tonic nearest the previous note. Returns a dict
+    with patterns and a note list {step, midi, note, dur}."""
+    if scale not in SCALES:
+        raise ValueError("unknown scale %r (choose from %s)" % (scale, ", ".join(sorted(SCALES))))
+    if not 4 <= steps <= 64 or not 1 <= bars <= 64:
+        raise ValueError("steps must be 4-64 and bars 1-64")
+    sc = SCALES[scale]
+    pitches = [root + 12 * o + d for o in range(-5, 6) for d in sc]
+    pitches = sorted(p for p in pitches if low <= p <= high and 0 <= p <= 127)
+    if len(pitches) < 3:
+        raise ValueError("range %d-%d holds fewer than 3 scale notes" % (low, high))
+    pats = {name: euclid(k, steps, rot) * bars for name, k, rot in parse_voices(voices)}
+    r = Rng(seed, "rhythm")
+    k = hits if hits is not None else r.range(max(1, steps // 4), max(1, steps // 2))
+    mel = euclid(k, steps, r.below(steps)) * bars
+    onsets = [i for i, c in enumerate(mel) if c == "x"]
+    tonics = [i for i, p in enumerate(pitches) if (p - root) % 12 == 0]
+    cur = tonics[len(tonics) // 2] if tonics else len(pitches) // 2
+    moves = sorted(MELODY_MOVES)
+    notes = []
+    for j, st in enumerate(onsets):
+        if j == len(onsets) - 1 and tonics and j > 0:
+            cur = min(tonics, key=lambda t: (abs(t - cur), t))
+        elif j > 0:
+            mv = moves[r.weighted([MELODY_MOVES[m] for m in moves])]
+            nxt = cur + mv
+            if not 0 <= nxt < len(pitches):
+                nxt = cur - mv
+            cur = max(0, min(len(pitches) - 1, nxt))
+        end = onsets[j + 1] if j + 1 < len(onsets) else len(mel)
+        notes.append({"step": st, "midi": pitches[cur], "note": note_name(pitches[cur]), "dur": end - st})
+    pats["melody"] = mel
+    return {"steps": steps, "bars": bars, "scale": scale, "root": note_name(root), "root_midi": root,
+            "patterns": pats, "notes": notes}
+
+
+def rhythm_stats(res, low, high):
+    """Rule checks and shape of one rhythm: out-of-range and out-of-scale notes
+    (both must be 0), ends on tonic, largest leap, step share, pitch span."""
+    sc = SCALES[res["scale"]]
+    root = res["root_midi"]
+    ms = [n["midi"] for n in res["notes"]]
+    leaps = [abs(b - a) for a, b in zip(ms, ms[1:])]
+    return {"notes": len(ms),
+            "out_of_range": sum(1 for m in ms if not low <= m <= high),
+            "out_of_scale": sum(1 for m in ms if (m - root) % 12 not in sc),
+            "ends_on_tonic": bool(ms) and (ms[-1] - root) % 12 == 0,
+            "max_leap": max(leaps) if leaps else 0,
+            "step_share": round(sum(1 for l in leaps if l <= 2) / len(leaps), 3) if leaps else 1.0,
+            "span": (max(ms) - min(ms)) if ms else 0}
+
+
 # ---------------------------------------------------------------- grammar / markov
 def expand(grammar, symbol, rng, depth=0):
     if depth > 40:
@@ -2559,6 +2662,18 @@ def main(argv=None):
     s.add_argument("--mode", choices=["roll", "bag", "prd"], default="roll")
     s.add_argument("--stats", action="store_true", help="print counts and longest droughts only")
 
+    s = sub.add_parser("rhythm", help="Euclidean drum rhythms + scale-constrained Markov melody as a note list")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--steps", type=int, default=16, help="steps per bar")
+    s.add_argument("--bars", type=int, default=2)
+    s.add_argument("--voices", default="kick:4,snare:2:4,hat:7:1", help="name:hits[:rotation],...")
+    s.add_argument("--scale", default="minor", help="|".join(sorted(SCALES)))
+    s.add_argument("--root", type=int, default=57, help="tonic MIDI note (57 = A3)")
+    s.add_argument("--low", type=int, default=55)
+    s.add_argument("--high", type=int, default=79)
+    s.add_argument("--hits", type=int, help="melody onsets per bar (default: seeded)")
+    s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one rhythm")
+
     s = sub.add_parser("affix", help="items with rarity tiers and affixes: exclusion groups, weighted rolls, value budget")
     s.add_argument("file", help="JSON {rarities: {name: {weight, affixes: [lo, hi], budget}}, bases: {name: {weight, value}}, affixes: [{name, kind, group, weight, cost, min, max, stat, min_rarity}]}")
     s.add_argument("--seed", default="0")
@@ -2738,6 +2853,26 @@ def main(argv=None):
         res = loot_stats(draws, list(table))
         if not a.stats:
             res["draws"] = draws
+        print(json.dumps(res))
+    elif a.cmd == "rhythm":
+        kw = dict(steps=a.steps, bars=a.bars, voices=a.voices, scale=a.scale, root=a.root,
+                  low=a.low, high=a.high, hits=a.hits)
+        try:
+            if a.range:
+                rows = [rhythm_stats(rhythm(sd, **kw), a.low, a.high) for sd in range(1, a.range + 1)]
+                mels = {json.dumps([n["midi"] for n in rhythm(sd, **kw)["notes"]]) for sd in range(1, a.range + 1)}
+                res = {"seeds": a.range, "distinct_melodies": len(mels),
+                       "out_of_range": sum(x["out_of_range"] for x in rows),
+                       "out_of_scale": sum(x["out_of_scale"] for x in rows),
+                       "ends_on_tonic": sum(x["ends_on_tonic"] for x in rows),
+                       "max_leap": max(x["max_leap"] for x in rows),
+                       "step_share_p50": sorted(x["step_share"] for x in rows)[len(rows) // 2],
+                       "span_p50": sorted(x["span"] for x in rows)[len(rows) // 2]}
+            else:
+                res = rhythm(a.seed, **kw)
+                res["stats"] = rhythm_stats(res, a.low, a.high)
+        except ValueError as e:
+            p.error("rhythm: %s" % e)
         print(json.dumps(res))
     elif a.cmd == "affix":
         spec = read_json(a.file, p, "affix spec")

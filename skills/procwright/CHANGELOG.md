@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.27.0] · 2026-12-19
+- C-20261219-rhythm · added the `rhythm` command (`pcg.euclid`, `pcg.rhythm`, `pcg.rhythm_stats`): Euclidean drum rhythms by Bjorklund's algorithm with per-voice rotation, plus a melody on its own seeded Euclidean rhythm whose pitch is a scale-constrained Markov walk over degrees, kept inside a MIDI range and ending on the tonic; 9 scales; JSON note list; `--range N` expressive range with rule checks. Tests: Toussaint reference patterns, maximal evenness for every k<=n<=24, 160 melodies in range and in scale ending on tonic, golden hash, clean CLI errors. Trigger eval trigger-13. No existing output moved. because: chain steering (new generator concept: music/rhythm sequences).
+
 ## [0.26.0] · 2026-12-19
 - C-20261219-floorplan · added the `floorplan` grid generator (`pcg.floorplan`, `pcg._floorplan` with rooms and doors): building interiors by recursive room subdivision with one-tile walls, rooms 3-9 a side, optional L-shaped footprint by cutting a corner room, spanning-tree doors `+` plus one loop door, front entrance on the bottom wall. Works with `range` and `sheet`; pinned in the golden test. Tests: 12 seeds one region, room size bounds, every room has a door, one entrance. Range 20 seeds 61x33: one region, floor p50 0.69, 20 distinct. Trigger eval trigger-12. No existing output moved. because: chain steering (new generator concept: settlement/building layout).
 
