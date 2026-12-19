@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.48.0"
+VERSION = "0.49.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -3744,6 +3744,74 @@ def sokoban_stats(lvl, limit=200000):
     return {"pushes": lvl["pushes"], "boxes": len(bx), "rule_breaks": breaks}
 
 
+def soko_swept(boxes, pushes):
+    """Every cell a box stands on while the pushes are played."""
+    bx, seen = set(boxes), set(boxes)
+    for x, y, dn in pushes:
+        dx, dy = {d[2]: d[:2] for d in SOKO_DIRS}[dn]
+        bx.remove((x, y)); bx.add((x + dx, y + dy)); seen.add((x + dx, y + dy))
+    return seen
+
+
+def sokoban_populate(seed, lvl, enemies=2, treasure=3, limit=200000):
+    """Place enemies (m, block like walls) and treasure (t, walkable pickups) on a solved Sokoban level
+    without changing the puzzle: an enemy is kept only if the level re-solves in the same push count with
+    it as a wall; treasure only on cells the player can walk to at the start. Goals, boxes and the
+    player cell are never used. Own RNG stream. Returns a new level dict with rows and items."""
+    rng = Rng(seed, "sokoban-populate")
+    walls, goals, bx, player = soko_parse(lvl["rows"])
+    w = max(len(r) for r in lvl["rows"])
+    h = len(lvl["rows"])
+    cells = sorted(c for c in soko_reach(walls, set(), player) if c not in goals and c not in bx and c != player)
+    rng.shuffle(cells)
+    foes, tried = [], 0
+    for c in cells:
+        if len(foes) >= enemies:
+            break
+        tried += 1
+        sol, _, _ = soko_solve(walls | set(foes) | {c}, goals, bx, player, limit)
+        if sol is not None and len(sol) == lvl["pushes"]:
+            foes.append(c)
+    block = walls | set(foes)
+    open_ = soko_reach(block, bx, player)
+    sol, _, _ = soko_solve(block, goals, bx, player, limit)
+    swept = soko_swept(bx, sol)
+    loot = [c for c in cells if c not in foes and c in open_ and c not in swept][:treasure]
+    rows = [list(r.ljust(w)) for r in lvl["rows"]]
+    for ch, cs in (("m", foes), ("t", loot)):
+        for x, y in cs:
+            rows[y][x] = ch
+    out = dict(lvl)
+    out["rows"] = ["".join(r).rstrip() for r in rows]
+    out["solution"] = ["%d,%d%s" % m for m in sol]
+    out["items"] = {"m": [list(c) for c in foes], "t": [list(c) for c in loot]}
+    out["enemy_tries"] = tried
+    return out
+
+
+def sokoban_populate_stats(lvl, limit=200000):
+    """Independent check of a populated level: enemies read back from the text as walls, the stored
+    solution replays and the re-solve keeps the push count; every treasure is walkable from the start;
+    no item on a goal, box or the player."""
+    rows = [r.replace("m", "#").replace("t", " ") for r in lvl["rows"]]
+    walls, goals, bx, player = soko_parse(rows)
+    breaks = []
+    mv = [(int(s[:-1].split(",")[0]), int(s[:-1].split(",")[1]), s[-1]) for s in lvl["solution"]]
+    err = soko_replay(walls, goals, bx, player, mv)
+    if err:
+        breaks.append(err)
+    sol, _, _ = soko_solve(walls, goals, bx, player, limit)
+    if sol is None or len(sol) != lvl["pushes"]:
+        breaks.append("with enemies as walls re-solve gives %s pushes, stored %d" % (None if sol is None else len(sol), lvl["pushes"]))
+    reach = soko_reach(walls, bx, player)
+    t = [(x, y) for y, r in enumerate(lvl["rows"]) for x, ch in enumerate(r) if ch == "t"]
+    m = [(x, y) for y, r in enumerate(lvl["rows"]) for x, ch in enumerate(r) if ch == "m"]
+    breaks += ["treasure %d,%d unreachable" % c for c in t if c not in reach]
+    breaks += ["item %d,%d on goal/box/player" % c for c in t + m if c in goals or c in bx or c == player]
+    breaks += ["treasure %d,%d on a box path" % c for c in t if c in soko_swept(bx, mv)]
+    return {"enemies": len(m), "treasure": len(t), "pushes": lvl["pushes"], "rule_breaks": breaks}
+
+
 def sokoban_range(n, w=9, h=8, boxes=3, pulls=300, tries=20, limit=200000):
     pushes, breaks, fails, shapes = [], 0, 0, set()
     for s in range(1, n + 1):
@@ -5641,6 +5709,33 @@ def populate(seed, g, enemies=8, treasure=4, spawns=2, ramp=1.5, safe=0.15, gap=
     return ["".join(r) for r in g], stats
 
 
+def populate_stats(before, after, safe=0.15):
+    """Independent check of a populate pass on any grid (prefab, sokoban-free grids, files): only plain
+    floor changed and only to m/$/P, every placed glyph reachable from S by a fresh 4-connected BFS,
+    no enemy inside the safe depth fraction. Returns {"rule_breaks": [...], "unreachable": n}."""
+    h, w = len(after), len(after[0])
+    breaks = []
+    for y in range(h):
+        for x in range(w):
+            a, b = before[y][x], after[y][x]
+            if a != b and not (a == FLOOR and b in "m$P"):
+                breaks.append("cell %d,%d changed %r -> %r" % (x, y, a, b))
+    s0 = next(((x, y) for y in range(h) for x in range(w) if before[y][x] == "S"),
+              next(((x, y) for y in range(h) for x in range(w) if before[y][x] != WALL), None))
+    if s0 is None:
+        return {"rule_breaks": breaks, "unreachable": 0}
+    dist, q, i = {s0: 0}, [s0], 0
+    while i < len(q):
+        c = q[i]; i += 1
+        for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
+            if 0 <= n[0] < w and 0 <= n[1] < h and n not in dist and after[n[1]][n[0]] != WALL:
+                dist[n] = dist[c] + 1; q.append(n)
+    items = [(x, y) for y in range(h) for x in range(w) if after[y][x] in "m$P" and before[y][x] == FLOOR]
+    bad = [c for c in items if c not in dist]
+    breaks += ["item %d,%d unreachable from S" % c for c in bad]
+    return {"rule_breaks": breaks, "unreachable": len(bad), "items": len(items)}
+
+
 def patrol(seed, g, points=3, leash=8, keep=3):
     """Looped patrol routes for every enemy (m) on a populated grid. Each enemy gets `points`
     waypoints on floor within `leash` path steps of its post, at least `keep` steps from any
@@ -6633,6 +6728,9 @@ def main(argv=None):
     s.add_argument("--solve", help="XSB level file to solve instead of generating")
     s.add_argument("--json", action="store_true")
     s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
+    s.add_argument("--populate", action="store_true", help="add enemies m (block) and treasure t (pickups) without changing the push count")
+    s.add_argument("--enemies", type=int, default=2)
+    s.add_argument("--treasure", type=int, default=3)
     s.add_argument("--out")
 
     s = sub.add_parser("life", help="Life-like and Generations cellular automata from a rule string (B3/S23, B2/S/C3), period detection")
@@ -7004,6 +7102,18 @@ def main(argv=None):
             return 0 if sol is not None else 1
         if a.boxes < 1 or a.width < 5 or a.height < 5:
             p.error("sokoban: need --boxes >= 1 and a map at least 5x5")
+        if a.range and a.populate:
+            en, tr, br, lv = [], [], 0, 0
+            for sd in range(1, a.range + 1):
+                lvl = sokoban(sd, a.width, a.height, a.boxes, a.pulls, a.tries, a.limit)
+                if lvl is None:
+                    continue
+                st = sokoban_populate_stats(sokoban_populate(sd, lvl, a.enemies, a.treasure, a.limit), a.limit)
+                lv += 1; br += len(st["rule_breaks"]); en.append(st["enemies"]); tr.append(st["treasure"])
+            res = {"seeds": a.range, "levels": lv, "rule_breaks": br, "enemies_min": min(en) if en else None,
+                   "enemies_total": sum(en), "treasure_min": min(tr) if tr else None, "treasure_total": sum(tr)}
+            print(json.dumps(res))
+            return 0 if br == 0 else 1
         if a.range:
             res = sokoban_range(a.range, a.width, a.height, a.boxes, a.pulls, a.tries, a.limit)
             print(json.dumps(res))
@@ -7012,6 +7122,9 @@ def main(argv=None):
         if lvl is None:
             print(json.dumps({"error": "no solvable level in %d tries; raise --tries or the map size" % a.tries}))
             return 2
+        if a.populate:
+            lvl = sokoban_populate(a.seed, lvl, a.enemies, a.treasure, a.limit)
+            lvl["rule_breaks"] = sokoban_populate_stats(lvl, a.limit)["rule_breaks"]
         if a.json:
             print(json.dumps(lvl))
         else:
@@ -7461,7 +7574,9 @@ def main(argv=None):
                 p.error("populate: --range needs --gen")
             rows, pats = [], []
             for sd in range(1, a.range + 1):
-                out, st = populate(sd, GENERATORS[a.gen](sd, a.width, a.height), **kw)
+                src = GENERATORS[a.gen](sd, a.width, a.height)
+                out, st = populate(sd, src, **kw)
+                st["rule_breaks"] = len(populate_stats(src, out, a.safe)["rule_breaks"])
                 rows.append(st)
                 if a.patrol:
                     pats.append(patrol(sd, out, a.patrol, a.leash)[1])
@@ -7473,7 +7588,8 @@ def main(argv=None):
                               "enemy_depth_p50": round(dep[len(dep) // 2], 3),
                               "min_enemy_depth": min(r["min_enemy_depth"] or 0 for r in rows),
                               "treasure_dead_end_share": round(sum(r["treasure_dead_ends"] for r in rows) /
-                                                               max(1, sum(r["treasure"] for r in rows)), 3)}
+                                                               max(1, sum(r["treasure"] for r in rows)), 3),
+                   "rule_breaks": sum(r["rule_breaks"] for r in rows)}
             if pats:
                 ln = sorted(q["loop_len_p50"] or 0 for q in pats)
                 res["patrol"] = {"loop_len_p50": ln[len(ln) // 2], "loop_len_min": ln[0], "loop_len_max": ln[-1],
@@ -7483,6 +7599,8 @@ def main(argv=None):
             return 0
         g = GENERATORS[a.gen](a.seed, a.width, a.height) if a.gen else read_grid(a.grid, p)
         out, st = populate(a.seed, g, **kw)
+        if "error" not in st:
+            st["rule_breaks"] = populate_stats(g, out, a.safe)["rule_breaks"]
         if a.patrol and "error" not in st:
             routes, st["patrol"] = patrol(a.seed, out, a.patrol, a.leash)
             st["routes"] = [[list(c) for c in r] for r in routes]
