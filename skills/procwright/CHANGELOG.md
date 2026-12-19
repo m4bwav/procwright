@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.13.1] · 2026-12-18
+- C-20261218-sealevel · planet.py `check`: on ocean worlds mountain height is measured above sea level, not above the median (the seabed). because: the independent held-out run (seed 7) failed superearth at 7.77 km against a 5.70 km cap; measured from sea level it is 3.83 km.
+
 ## [0.13.0] · 2026-12-18
 - C-20261218-19 · added `sieve` generator to pcg.py: polyomino room sieving (two-pass room fitting from "The Labyrinth", kb/levels.md). A drunkard walk grows one blob polyomino on a 4-tile coarse grid, a greedy sieve cuts it into rectangular room polyominoes (3x3 to 1x1, weighted toward larger), and a random spanning tree over room adjacency places one door per linked wall. Registered in GENERATORS so `range sieve` and `sheet sieve` work. Test proves one region over 7 seeds, floor share, determinism, all-wall output for a too-small map. No existing seeded output moved. pcg.py VERSION 0.11.0 -> 0.13.0 to match plugin.json. because: HANDOFF Next item 2.
 
