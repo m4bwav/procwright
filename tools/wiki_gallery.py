@@ -265,10 +265,161 @@ def render_ecosim(out):
     cv.save(out)
 
 
+FONT = dict(DIGITS, **{"0": "111101101101111", "9": "111101111001111", "/": "001001010100100"})
+
+
+def _cli(*args):
+    return subprocess.run([sys.executable, PCG] + list(args), capture_output=True, text=True, check=True).stdout
+
+
+def text_grid(text, colors, s=8):
+    """Draw a glyph grid: mapped chars fill their cell, digits and '/' use a 3x5 font."""
+    rows = text.rstrip("\n").splitlines()
+    w = max(len(r) for r in rows)
+    cv = Canvas(w * s, len(rows) * s)
+    k = max(1, s // 6)
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            if ch in colors:
+                cv.box(x * s, y * s, s, colors[ch])
+            elif ch in FONT:
+                for i, bit in enumerate(FONT[ch]):
+                    if bit == "1":
+                        cv.box(x * s + (s - 3 * k) // 2 + (i % 3) * k, y * s + (s - 5 * k) // 2 + (i // 3) * k, k, INK)
+    return cv
+
+
+def _side(cvs, gap=12):
+    """Lay canvases out left to right on one paper canvas."""
+    out, ox = Canvas(sum(c.w for c in cvs) + gap * (len(cvs) - 1), max(c.h for c in cvs)), 0
+    for c in cvs:
+        for y in range(c.h):
+            out.px[y][ox * 3:(ox + c.w) * 3] = c.px[y]
+        ox += c.w + gap
+    return out
+
+
+def render_racetrack(out):
+    """Seeds 1-4: centre line of each closed track, start point red."""
+    import json
+    s, cvs = 4, []
+    for sd in range(1, 5):
+        pts = json.loads(_cli("racetrack", "--seed", str(sd), "--json"))["path"]
+        cv = Canvas(100 * s, 60 * s)
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]):
+            for d in range(-2, 3):
+                cv.line(round(x0 * s) + d, round(y0 * s), round(x1 * s) + d, round(y1 * s), INK)
+                cv.line(round(x0 * s), round(y0 * s) + d, round(x1 * s), round(y1 * s) + d, INK)
+        cv.box(round(pts[0][0] * s) - 6, round(pts[0][1] * s) - 6, 12, RED)
+        cvs.append(cv)
+    _side(cvs).save(out)
+
+
+SHIP_INK = {"#": INK, ".": PAPER, "+": GOLD, "E": RED, "B": BLUE, "A": (0x80, 0xc0, 0xd0), "C": GREEN,
+            "G": (0xc0, 0x70, 0x30), "L": (0xb0, 0x60, 0xb0), "S": GREY}
+
+
+def render_ship(out):
+    """Seeds 1-3 and seed 1 wrecked: hull ink, doors gold, room tags coloured by role."""
+    def plan(*a):
+        return text_grid(_cli("ship", *a).strip("\n").split("\n\n")[0], SHIP_INK, 6)
+    _side([plan("--seed", "1"), plan("--seed", "2"), plan("--seed", "3"), plan("--seed", "1", "--wreck")]).save(out)
+
+
+def render_sokoban(out):
+    """Seeds 1-4: walls ink, goals gold, boxes brown, box on goal green, player red."""
+    c = {"#": INK, ".": GOLD, "$": (0x90, 0x60, 0x30), "*": GREEN, "@": RED, "+": RED}
+    tmp, cvs = out + ".xsb", []
+    for sd in range(1, 5):
+        _cli("sokoban", "--seed", str(sd), "--out", tmp)
+        with open(tmp) as f:
+            cvs.append(text_grid(f.read(), c, 16))
+    os.remove(tmp)
+    _side(cvs).save(out)
+
+
+def glyphs(cv, x, y, text, k=2, c=INK):
+    """Write digits and '/' at (x, y) in the 3x5 font, k pixels per font dot."""
+    for j, ch in enumerate(text):
+        for i, bit in enumerate(FONT.get(ch, "0" * 15)):
+            if bit == "1":
+                cv.box(x + j * 4 * k + (i % 3) * k, y + (i // 3) * k, k, c)
+
+
+def render_nonogram(out):
+    """Seed 1 solution (15x15) with its row clues left and column clues on top."""
+    import json
+    p, s, m = json.loads(_cli("nonogram", "--seed", "1", "--json")), 16, 64
+    w, h = p["width"], p["height"]
+    cv = Canvas(m + w * s + 1, m + h * s + 1)
+    for y, row in enumerate(p["solution"]):
+        for x, ch in enumerate(row):
+            cv.box(m + x * s, m + y * s, s, GREY)
+            cv.box(m + x * s + 1, m + y * s + 1, s - 1, INK if ch == "#" else PAPER)
+    for y, clue in enumerate(p["rows"]):
+        t = " ".join(map(str, clue)) or "0"
+        glyphs(cv, m - 4 - len(t) * 8, m + y * s + 3, t)
+    for x, clue in enumerate(p["cols"]):
+        for j, n in enumerate(reversed(clue or [0])):
+            glyphs(cv, m + x * s + 5, m - 14 - j * 13, str(n)[-1] if n < 10 else str(n))
+    cv.save(out)
+
+
+def render_kakuro(out):
+    """Seed 4 solved (the roomiest of seeds 1-8): black cells ink, down sum bottom-left, across top-right."""
+    import json
+    p, s = json.loads(_cli("kakuro", "--seed", "4", "--json")), 32
+    cv = Canvas(p["width"] * s + 1, p["height"] * s + 1, GREY)
+    clue = {}
+    for c in p["clues"]:
+        clue.setdefault((c["x"], c["y"]), {})[c["dir"]] = str(c["sum"])
+    for y, row in enumerate(p["solution"]):
+        for x, ch in enumerate(row):
+            cv.box(x * s + 1, y * s + 1, s - 1, INK if ch == "#" else PAPER)
+            if ch != "#":
+                glyphs(cv, x * s + 13, y * s + 11, ch)
+    for (x, y), d in clue.items():
+        cv.line(x * s + 1, y * s + 1, x * s + s, y * s + s, GREY)
+        if "d" in d:
+            glyphs(cv, x * s + 3, y * s + s - 12, d["d"], 2, PAPER)
+        if "a" in d:
+            glyphs(cv, x * s + s - 2 - len(d["a"]) * 8, y * s + 3, d["a"], 2, PAPER)
+    cv.save(out)
+
+
+def render_slitherlink(out):
+    """Seed 1: the single loop (red) over the clue grid."""
+    text_grid(_cli("slitherlink", "--seed", "1"), {"+": GREY, "-": RED, "|": RED}, 10).save(out)
+
+
+REGION_INK = [(0xe0, 0xc8, 0xa0), (0xb8, 0xd8, 0xb0), (0xa8, 0xc8, 0xe0), (0xe0, 0xb0, 0xb8), (0xd0, 0xc0, 0xe8),
+              (0xc8, 0xe0, 0xe0), (0xe8, 0xe0, 0xa8), (0xc0, 0xc0, 0xc0), (0xe8, 0xc8, 0xe0), (0xb0, 0xe0, 0xc8)]
+
+
+def render_starbattle(out):
+    """Seed 1 (8x8, one star): regions tinted, stars red."""
+    rows, s = _cli("starbattle", "--seed", "1").strip().splitlines(), 28
+    cv = Canvas(len(rows[0]) * s, len(rows) * s, INK)
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            cv.box(x * s + 1, y * s + 1, s - 2, PAPER if ch == "*" else REGION_INK[(ord(ch) - 65) % len(REGION_INK)])
+            if ch == "*":
+                cv.box(x * s + 8, y * s + 8, s - 16, RED)
+    cv.save(out)
+
+
+def render_hashi(out):
+    """Seed 1: islands as numbers, single bridges grey, double bridges ink."""
+    text_grid(_cli("hashi", "--seed", "1"), {"-": GREY, "|": GREY, "=": INK, "H": INK}, 14).save(out)
+
+
 RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, "path": render_path,
            "dmap": render_dmap, "populate": render_populate,
            "minesweeper": render_minesweeper, "texsynth": render_texsynth, "platform": render_platform,
-           "constellation": render_constellation, "forest": render_forest, "ecosim": render_ecosim}
+           "constellation": render_constellation, "forest": render_forest, "ecosim": render_ecosim,
+           "racetrack": render_racetrack, "ship": render_ship, "sokoban": render_sokoban,
+           "nonogram": render_nonogram, "kakuro": render_kakuro, "slitherlink": render_slitherlink,
+           "starbattle": render_starbattle, "hashi": render_hashi}
 
 
 def main():
