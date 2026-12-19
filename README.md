@@ -43,6 +43,23 @@ python skills/procwright/scripts/pcg.py range cave --seeds 200 --diversity --hea
 
 Also `seed` (stable sub-seeds) and `poisson` (Bridson scatter with a spacing check).
 
+## planet.py: whole worlds
+
+`skills/procwright/scripts/planet.py` builds whole planets that follow planetary physics: mountain height limited by 1/g, craters on the N(>D) ∝ D^-2 law with simple bowls turning complex above a gravity-scaled diameter, plate tectonics (two crust levels) or a stagnant lid (one), and river erosion only where a liquid exists. It needs numpy, scipy and Pillow.
+
+```
+python planet.py list
+python planet.py make mars --width 2048 --out out/      # height16, albedo, emission, normal, globe and surface renders, stats JSON
+python planet.py sheet --out out/                       # all eight archetypes
+python planet.py check                                  # hypsometry, relief vs gravity, crater SFD slope
+```
+
+![eight planet archetypes](docs/images/planet-sheet.png)
+
+![surface close-ups](docs/images/planet-surfaces.png)
+
+The rules and sources are in [kb/planetary-terrain.md](skills/procwright/kb/planetary-terrain.md).
+
 ## Install
 
 Claude Code:

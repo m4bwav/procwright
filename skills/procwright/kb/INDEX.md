@@ -6,6 +6,7 @@ Load only the file the job needs. Sources: [../RESEARCH.md](../RESEARCH.md) and 
 |---|---|
 | [determinism.md](determinism.md) | any seed, replay, chunk, save-game or cross-platform question; reviewing code that turns a seed into output |
 | [noise-and-terrain.md](noise-and-terrain.md) | heightmaps, textures, biomes, erosion |
+| [planetary-terrain.md](planetary-terrain.md) | whole planets, alien worlds, physical rules (1/g relief, crater laws, plates vs lid), planet.py |
 | [levels.md](levels.md) | caves, dungeons, rooms, lock and key, platformer rooms |
 | [wfc-and-constraints.md](wfc-and-constraints.md) | tile adjacency, WFC, model synthesis, MarkovJunior, ASP |
 | [placement-plants-buildings.md](placement-plants-buildings.md) | scatter, Voronoi, L-systems, trees, shape grammars |

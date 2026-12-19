@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.12.0] · 2026-12-18
+- C-20261218-planet · added `scripts/planet.py` (numpy/scipy/Pillow): whole-planet terrain for 8 archetypes (earthlike, superearth, moon, mars, venus, lava, deadworld, europa) with tectonic plates or stagnant lid, crater SFD N(>D)∝D^-2 with simple/complex transition ∝1/g, relief cap ∝1/g, implicit stream-power and talus erosion, globe and surface renders, height/albedo/emission/normal export, `check` command; kb/planetary-terrain.md; tests/test_planet.py (5). pcg.py unchanged. because: owner's terrain harvest request 2026-12-18 (100 sources + Hesiod), for SpaceDeckBuilder2 planets.
+
 ## [0.11.0] · 2026-12-18
 - C-20261218-14 · added `prim` generator to pcg.py: perfect maze by randomized Prim (open a random frontier wall each step). Same spanning-tree guarantee as `maze`, bushier texture: many short dead ends, shorter start-exit paths (range prim: span_path p50 94 on 41x21-class maps). Registered in GENERATORS so `range prim` and `sheet prim` work. Test proves one region and exact spanning-tree floor count over 7 seeds, determinism, difference from `maze`, all-wall output for a too-small map. No existing seeded output moved. 37 unit tests. because: HANDOFF Next was blocked or taken by sibling sessions; maze texture choice (backtracker vs Prim) is a standard design lever the hub lacked.
 

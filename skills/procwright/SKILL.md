@@ -26,6 +26,7 @@ Ask at most three questions together only if the request leaves them open: what 
 |---|---|---|
 | seeds, replay, chunked or infinite worlds, cross-platform | own PRNG, streams per purpose, coordinate hash | [kb/determinism.md](kb/determinism.md) |
 | terrain, textures, clouds | noise, fBm, domain warp, redistribution, erosion | [kb/noise-and-terrain.md](kb/noise-and-terrain.md) |
+| whole planets and moons (airless, lava, super-Earth, ice, dead, Earth-like) | sphere noise, plates or stagnant lid, crater SFD, 1/g relief, stream power; `scripts/planet.py make`, `sheet`, `check` | [kb/planetary-terrain.md](kb/planetary-terrain.md) |
 | caves, dungeons, levels, lock and key | CA, BSP, walk, maze, DLA, Delaunay+MST, templates, mission graphs | [kb/levels.md](kb/levels.md) |
 | tiles that must fit, towns from a sample | WFC, model synthesis, MarkovJunior | [kb/wfc-and-constraints.md](kb/wfc-and-constraints.md) |
 | scatter, plants, buildings | Poisson-disc, Voronoi/Lloyd, L-systems, space colonisation, shape grammars | [kb/placement-plants-buildings.md](kb/placement-plants-buildings.md) |

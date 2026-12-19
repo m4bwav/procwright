@@ -1,0 +1,46 @@
+# Planetary terrain: whole worlds that obey physics
+
+Load for: a whole planet or moon, alien worlds (airless, lava, super-Earth, ice moon, dead world), planet maps for a space game, "scientifically accurate terrain". Tool: `scripts/planet.py` (needs numpy, scipy, Pillow; the one procwright script that is not standard library). Harvested 2026-12-18 from the terrain harvest (100 sources plus Hesiod); sources at the end.
+
+## Work on the sphere, not the plane
+
+- Sample 3-D noise at unit-sphere points and store an equirectangular map: no seam, no pole pinch in the data (Red Blob Games, sphere maps). Blur and erode with a horizontal kernel widened by 1/cos(latitude).
+- Measure distances as great-circle angles (`acos(p·c)`) for craters, plates and volcanoes.
+- Export: 16-bit height PNG plus min/max in km in JSON, albedo, emission (night lights, magma), normal map. These map straight onto a UV sphere in any engine.
+
+## The physical rules (each one is checked by `planet.py check` or the tests)
+
+| Rule | Value | What it does to the look |
+|---|---|---|
+| Relief limit scales with 1/g | max mountain ~ 9 km × (9.81/g), cap ~26 km | super-Earths are flat; Mars and small moons carry giant shields and deep basins |
+| Crater size-frequency | cumulative N(>D) ∝ D^-2 (fitted slope −1.9 to −2.2 in our runs) | many small, few large; same law continues below the grid in close-ups |
+| Simple bowl | depth/diameter ≈ 0.2, rim ≈ 0.036 D, ejecta thickness ∝ (r/R)^-3 | small craters are crisp parabolic bowls |
+| Simple→complex transition | D_t ≈ 18 km on the Moon, ∝ 1/g (Mars ~8 km, Earth ~3 km) | flat floors, terraced walls, central peak; peak ring above ~7 D_t |
+| Crater density = surface age | saturated on old airless crusts; ~1000 total on Venus (resurfaced ~0.5 Gyr); near zero where plates and rivers renew the crust | crater count tells the story of the world |
+| Thick air screens impactors | Venus: no craters under ~30 km | do not stamp small craters under a thick atmosphere |
+| Plate tectonics gives two crust levels | continental vs oceanic, bimodality coefficient > 0.555 (Earth-like 0.90) | shelves, coasts, mountain belts at convergent edges, trenches, mid-ocean ridges |
+| Stagnant lid gives one level | unimodal or dichotomy (Mars), giant shields, rifts, coronae (Venus) | volcano-dominated worlds |
+| Fluvial erosion needs a liquid | implicit stream power (Braun-Willett), n = 1, m = 0.5 | dendritic valleys only on wet or once-wet worlds; dry worlds keep only talus (angle of repose 30–38°) and dust smoothing |
+| Tidally locked lava world | magma ocean where the substellar angle is small, crust on the night side, crust floes and glowing cracks at the terminator | flat, bright day hemisphere; rugged dark night side |
+| Ice shell over an ocean | relief under ~2 km, double-ridge lineae, chaos terrain, few craters | smooth white ball with brown streaks |
+
+## Close-ups that stay consistent with the globe
+
+A global map at 1536 px has 10–30 km pixels: a close-up made from it alone is flat. `planet.py` amplifies a crop:
+1. measure the local structure function on the source window (σ(l) ∝ l^H, H = Hurst exponent, clipped to 0.4–0.9) and extend it below the grid scale;
+2. add ridged detail whose amplitude follows the local relief (mountains rough, plains smooth);
+3. stamp sub-grid craters from the same size-frequency law and the same transition diameter;
+4. re-run stream power and talus on the crop for wet worlds.
+Render with a heightfield column renderer (the Comanche "voxel space" method): no mesh, sky by atmosphere, fog length by pressure, stars only when airless.
+
+## Pitfalls found while building it
+
+- Heights in km and distances in pixels: the projection must divide by distance in km, or relief shrinks by the pixel size (cost a round of flat renders).
+- Normalise ridged fBm before scaling it: its spread is ~0.1, not 1.
+- Put the camera near the ground (≈0.5% of the crop width above the terrain), not above the 85th percentile: from 10 km up every world looks flat.
+- One seed for every archetype gives the same continents twice: mix the archetype name into the seed.
+- Pick the close-up spot by smoothed elevation on solid land, not by raw relief: raw relief picks coasts and trenches.
+
+## Sources (harvest-terrain, 2026-12-18)
+
+Red Blob Games (noise maps; sphere maps; river basins), Sebastian Lague (hydraulic erosion; landmass), dandrino/terrain-erosion-3-ways, weigert/SimpleHydrology and SoilMachine, Braun & Willett 2013 (implicit stream power), Cordonnier et al. (glacial erosion; ecosystem and erosion), Šťava et al. 2008 and Mei et al. 2007 (GPU hydraulic erosion), Inigo Quilez (domain warping; raymarched terrain), Losasso & Hoppe 2004 and GPU Gems 2 ch. 2 (geometry clipmaps, for engine LOD), s-macke/VoxelSpace (column renderer), ottolink-dev/Hesiod (GPL-3.0: node catalogue read for method names only, e.g. CraterField, Plates, Strata, BasaltField, Caldera, coastal and aeolian erosion). Planetary-science values: Melosh, *Impact Cratering* (1989); Pike (1977, 1980) crater depth/diameter; Hartmann crater SFDs; Strom et al. on Venus crater screening.
