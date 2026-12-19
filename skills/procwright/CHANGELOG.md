@@ -3,6 +3,9 @@
 Every change with its reason. Newest first.
 
 ## [Unreleased]
+
+## [0.14.0] · 2026-12-18
+- C-20261218-ruin · added `weather` pass and `ruin` generator to pcg.py: phase-style grid decay after rhinoc/xprite-phase. Each pass an inner wall crumbles with chance strength% x (floor neighbours / 8), only when it touches floor orthogonally, so exposed corners go first, floor never returns to wall and no sealed pockets appear; border untouched. `ruin` = `sieve` layout + 3 passes. Registered in GENERATORS (`range ruin`, `sheet ruin`). range ruin 20 seeds: one region always, floor p50 0.42 (sieve 0.35), 20 distinct. Test: one region, floor grows, base floor kept, border intact, determinism, passes=0 identity. No existing seeded output moved. because: HANDOFF Next item 2 and owner steering toward new generator concepts.
 - C-20261219-21 · five new trigger evals (trigger-4..6, decoy-2, decoy-3) covering loot, dmap/maze, erode and the fractalwright and ludowright boundaries; description now names loot tables (shuffle bag, pity) and 'streaky loot drops'. because: trigger-4 failed 0/3, the description never said loot (T-20261219-1).
 
 ## [0.13.1] · 2026-12-18
