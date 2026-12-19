@@ -2316,8 +2316,16 @@ def colony_profile(arch, seed=1, width=1024, lat=None, lon=None, slice_n=256):
     if O is None:
         top, bot = np.array([0.02, 0.02, 0.05]), np.array([0.05, 0.04, 0.08])
     else:
-        sky = sky_colors(A, 32)
-        top, bot = tonemap(sky[0], 2.2), tonemap(sky[-1], 2.2)
+        # the sky render_ground draws (same sun, star colour and exposure), at 55 deg and the horizon,
+        # looking 40 deg off the sun: a K star's red light reaches the backdrop too
+        sun_el = 16.0
+        if A.get("locked"):
+            sun_el = max(3.0, math.degrees(math.asin(np.clip(ll2v(math.radians(lat), math.radians(lon)) @ ll2v(0, 0), -1, 1))))
+        st_cls, _ = SITE_STAR.get(A["name"], ("G", 0.27))
+        els = np.array([55.0, 0.3]); se = math.radians(sun_el)
+        cos_th = np.sin(np.radians(els)) * math.sin(se) + np.cos(np.radians(els)) * math.cos(se) * math.cos(math.radians(40))
+        sky = sky_dir(O, els, cos_th, sun_el) * star_rgb(STAR_T[st_cls])
+        top, bot = tonemap(sky[0], 1.25), tonemap(sky[1], 1.25)
         top = np.maximum(top, 0.01); bot = np.maximum(bot, top * 0.8)
     # colour from the ground the base stands on: a dry site ignores sea pixels in the patch
     dry = (np.asarray(ocean)[np.ix_(rr, cc)] <= 0.5).ravel()

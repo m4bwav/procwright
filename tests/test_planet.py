@@ -42,6 +42,12 @@ class TestPlanet(unittest.TestCase):
         r, g, b, _ = p["surfaceTop"]
         self.assertLess(b, g, p["surfaceTop"])
 
+    def test_colony_profile_sky_matches_ground_render(self):
+        # lava orbits a K star: the backdrop sky is dark and red-orange, not pale daylight
+        top = planet.colony_profile("lava", 1, 256)["skyTop"]
+        self.assertLess(sum(top[:3]) / 3, 0.4)
+        self.assertGreater(top[0], top[2] * 2)
+
     def test_colony_profile(self):
         a = planet.colony_profile("mars", 3, 256)
         b = planet.colony_profile("mars", 3, 256)
