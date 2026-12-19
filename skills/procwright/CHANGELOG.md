@@ -3,6 +3,7 @@
 Every change with its reason. Newest first.
 
 ## [Unreleased]
+- C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
 ## [0.32.0] · 2026-12-19
 - C-20261219-autotile · added the `autotile` command (`pcg.autotile`, `pcg.autotile_stats`, `pcg.blob_reduce`, `pcg.BLOB47`, `pcg.autotile_text`, `pcg.autotile_png`): a blob-47 autotiling pass over any grid file or generator output. Each solid cell gets an 8-neighbour bitmask (N=1, NE=2, E=4 ... NW=128); a corner bit survives only when both edges beside it are set, which leaves exactly 47 tiles, indexed 0-46 by sorted mask. `--solid` picks the glyphs, `--edge solid|empty` what lies off the grid. `autotile_stats` re-derives every bit from the neighbours (rule_breaks must be 0) and lists which of the 47 tiles a map uses, so an artist knows which tiles to draw. `--range N --gen G` gives the union coverage over seeds: 20 seeds 60x30 cave 44/47, walk 44, sieve 46, ruin 47, bsp 28, maze 28, all 0 rule breaks. `--out` index grid, `--png` 3x3-subcell render whose seams must line up. Reason: chain steering (2D autotiling pass over existing grid output). No existing output moved.
