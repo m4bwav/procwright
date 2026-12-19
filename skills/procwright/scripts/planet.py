@@ -4,7 +4,8 @@
 Provenance: written clean-room for procwright (2026-12-18) from the terrain harvest in
 harvest-terrain/notes (Red Blob Games sphere maps, Lague/dandrino erosion, Braun-Willett
 implicit stream power, Comanche voxel-space rendering, Hesiod's node catalogue read for
-method names only: GPL-3.0, no code taken). Planetary-science rules are cited in
+method names only: GPL-3.0, no code taken). 
+Harvest ids: hesiod (https://github.com/ottolink-dev/Hesiod), top100 (https://www.redblobgames.com/maps/terrain-from-noise/).Planetary-science rules are cited in
 kb/planetary-terrain.md.
 
 Unlike pcg.py this script needs numpy, scipy and Pillow (pip install numpy scipy pillow).
