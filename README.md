@@ -54,6 +54,15 @@ python skills/procwright/scripts/pcg.py range cave --seeds 200 --diversity --hea
 
 Also `seed` (stable sub-seeds) and `poisson` (Bridson scatter with a spacing check).
 
+## voxcave.py: 3D caves
+
+`skills/procwright/scripts/voxcave.py` (standard library) builds voxel caves: `ca` smooths random rock with a 3D cellular automaton on the 26-neighbourhood, `worms` carves Perlin-worm tunnels that branch. Every run prints air share, 6-connected region count, largest-region share and vertical reach; `--connect keep` fills stray pockets, `--connect tunnel` digs them into the main cave; `--sheet out.png` draws every Z slice (floors you can stand on drawn brighter); `range --seeds N` gives expressive range.
+
+```
+python voxcave.py ca --seed 1 --width 48 --height 48 --depth 16 --connect tunnel --sheet caves.png
+python voxcave.py range --method worms --seeds 20
+```
+
 ## planet.py: whole worlds
 
 `skills/procwright/scripts/planet.py` builds whole planets that follow planetary physics: mountain height limited by 1/g, craters on the N(>D) ∝ D^-2 law with simple bowls turning complex above a gravity-scaled diameter, plate tectonics (two crust levels) or a stagnant lid (one), and river erosion only where a liquid exists. It needs numpy, scipy and Pillow.

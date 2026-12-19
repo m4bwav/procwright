@@ -1,0 +1,1 @@
+I'm making a voxel mining game and need underground cave systems in a 3D block grid: winding tunnels and big chambers spread over several depth layers. How do I generate them from a seed so every open cave pocket is reachable on foot from the others, and how can I eyeball the result layer by layer?
