@@ -212,6 +212,24 @@ class TestGrids(unittest.TestCase):
         bad["lots"][2]["grid"] = [r + "##########" for r in bad["lots"][2]["grid"]]
         self.assertGreater(pcg.lots_stats(g, bad)["out_of_lot"], 0)
 
+    def test_streets_tensor_field_aligns_and_stays_planar(self):
+        for kind in pcg.STREET_FIELDS:
+            for sd in range(1, 6):
+                g = pcg.streets(sd, 400, field=kind)
+                st = pcg.streets_stats(g)
+                self.assertEqual((st["crossings"], st["near_duplicate_nodes"], st["out_of_bounds"], st["components"]),
+                                 (0, 0, 0, 1), (kind, sd))
+                self.assertTrue(st["euler_ok"])
+                self.assertLess(pcg.field_alignment(g), 2.0, (kind, sd))
+                plain = pcg.streets(sd, 400)
+                self.assertGreater(pcg.field_alignment(plain, g["field"]), 8.0, (kind, sd))
+            self.assertEqual(pcg.streets(4, 300, field=kind), pcg.streets(4, 300, field=kind))
+        self.assertNotIn("field", pcg.streets(7, 300))
+        golden = hashlib.sha256(json.dumps(pcg.streets(7, 300, field="mix"), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "15a15c2efb7404c7")
+        with self.assertRaises(ValueError):
+            pcg.street_field(1, "spiral")
+
     def test_streets_planar_connected_and_golden(self):
         for sd in range(1, 13):
             for br in (10, 35, 70):

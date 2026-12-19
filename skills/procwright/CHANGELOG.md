@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.52.0] · 2026-12-19
+- C-20261219-tensorstreets · `streets --field grid|radial|mix`: tensor-field street directions (Chen et al. 2008). Grid and radial basis elements blended by Gaussian distance weights; each street proposal snaps to the nearest major/minor eigen-direction. New `street_field`, `field_angle`, `field_alignment`; `--range` adds `field_alignment_p50` (0.01 deg steered vs >8 for the same field on an unsteered net). Fieldless output byte-identical (golden unchanged); field networks get their own golden. Picked over back lots because it changes the city's look most (radial ring districts) and back lots need block-interior OBB splitting for less visible gain. Reason: HANDOFF streets follow-up.
+- T-20261219-tensorstreets · test_streets_tensor_field_aligns_and_stays_planar.
+
 ## [0.51.1] · 2026-12-19
 - C-20261219-spacecolhash · `spacecol` buckets attractors in a grid (cell 16), skips buckets whose largest nearest-distance a new node cannot beat (checked per node-cell group, then per node, members sorted by distance so the scan breaks early), and keeps each node's pull sums incrementally instead of rebuilding them each round. Ties among nodes added in the same round go to the lower index, as before. Output byte-identical: new test compares with a naive full-rescan reference on 48 configurations; golden tests unchanged. Times (seed 1): 256x256 6.4 s -> 1.7 s, 512x512 74 s -> 20 s, 1024x1024 >300 s -> 472 s. dla left alone: every walker step is one RNG draw, so a faster walk changes output. Reason: HANDOFF perf item.
 
