@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.70.0"
+VERSION = "0.71.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2679,6 +2679,131 @@ def chords_stats(res):
             "upper_motion_mean": round(sum(motion) / len(motion), 2) if motion else 0.0,
             "common_tone_share": round(sum(1 for a, b in zip(vs, vs[1:]) for x in range(3) if a[x] == b[x])
                                        / max(1, 3 * (len(vs) - 1)), 3)}
+
+
+# ---------------------------------------------------------------- audio render
+# Stdlib WAV renderer for the music generators (rhythm, chords): additive
+# tones with an attack/release envelope, synthesized kick/snare/hat from an
+# integer xorshift noise source, mixed in floats, peak-normalized to -1 dBFS
+# and written as 16-bit mono PCM. Same events -> same bytes.
+WAV_RATE = 22050
+
+
+def _midi_hz(m):
+    return 440.0 * 2 ** ((m - 69) / 12.0)
+
+
+def _noise(n, state):
+    out = []
+    x = state & 0xFFFFFFFF or 1
+    for _ in range(n):
+        x ^= (x << 13) & 0xFFFFFFFF
+        x ^= x >> 17
+        x ^= (x << 5) & 0xFFFFFFFF
+        out.append(x / 2147483648.0 - 1.0)
+    return out
+
+
+def _drum_kind(name):
+    n = name.lower()
+    if "kick" in n or n in ("bd", "bass"):
+        return "kick"
+    if "snare" in n or "clap" in n or n in ("sd", "rim"):
+        return "snare"
+    if "hat" in n or n in ("hh", "oh", "ch", "cym", "ride"):
+        return "hat"
+    return "tom"
+
+
+def _add_drum(buf, start, kind, amp, rate=WAV_RATE):
+    if kind == "kick":
+        n = int(0.25 * rate)
+        ph = 0.0
+        for i in range(n):
+            t = i / rate
+            ph += 2 * math.pi * (45 + 110 * math.exp(-t * 30)) / rate
+            if start + i < len(buf):
+                buf[start + i] += amp * math.sin(ph) * math.exp(-t * 12)
+    elif kind == "snare":
+        n = int(0.18 * rate)
+        nz = _noise(n, 0x5EED + start)
+        for i in range(n):
+            t = i / rate
+            if start + i < len(buf):
+                buf[start + i] += amp * (0.6 * nz[i] * math.exp(-t * 22)
+                                         + 0.4 * math.sin(2 * math.pi * 185 * t) * math.exp(-t * 30))
+    elif kind == "hat":
+        n = int(0.05 * rate)
+        nz = _noise(n + 1, 0xBEEF + start)
+        for i in range(n):
+            if start + i < len(buf):
+                buf[start + i] += amp * 0.35 * (nz[i + 1] - nz[i]) * math.exp(-i / rate * 70)
+    else:
+        n = int(0.2 * rate)
+        for i in range(n):
+            t = i / rate
+            if start + i < len(buf):
+                buf[start + i] += amp * math.sin(2 * math.pi * 140 * t) * math.exp(-t * 15)
+
+
+def _add_tone(buf, start, dur, midi, amp, rate=WAV_RATE):
+    f = _midi_hz(midi)
+    n = max(1, int(dur * rate))
+    att, rel = int(0.01 * rate), min(int(0.08 * rate), n // 2)
+    for i in range(n):
+        if start + i >= len(buf):
+            break
+        env = min(1.0, i / att if att else 1.0, (n - i) / rel if rel else 1.0)
+        w = 2 * math.pi * f * i / rate
+        buf[start + i] += amp * env * (math.sin(w) + 0.3 * math.sin(2 * w) + 0.12 * math.sin(3 * w))
+
+
+def write_wav(path, buf, rate=WAV_RATE):
+    """Peak-normalize to -1 dBFS and write 16-bit mono PCM WAV (stdlib wave)."""
+    import wave
+    peak = max((abs(v) for v in buf), default=0.0) or 1.0
+    g = 0.891 / peak
+    data = struct.pack("<%dh" % len(buf), *(int(round(max(-1.0, min(1.0, v * g)) * 32767)) for v in buf))
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(data)
+    return {"wav": path, "seconds": round(len(buf) / rate, 3), "rate": rate, "bytes": 44 + len(data)}
+
+
+def render_rhythm_wav(res, path, bpm=110, loops=1, rate=WAV_RATE):
+    """Drums (by voice name: kick/snare/hat, other names a tom) plus the melody
+    notes; one step is a sixteenth at `bpm` when steps=16 (a bar is 4 beats)."""
+    step = 4 * 60.0 / bpm / res["steps"]
+    total = res["steps"] * res["bars"]
+    buf = [0.0] * (int((total * loops * step + 0.3) * rate))
+    for lp in range(loops):
+        off = lp * total
+        for name, pat in sorted(res["patterns"].items()):
+            if name == "melody":
+                continue
+            kind = _drum_kind(name)
+            for i, c in enumerate(pat):
+                if c == "x":
+                    _add_drum(buf, int((off + i) * step * rate), kind, 0.8 if kind != "hat" else 0.5, rate)
+        for n in res["notes"]:
+            _add_tone(buf, int((off + n["step"]) * step * rate), n["dur"] * step * 0.95, n["midi"], 0.3, rate)
+    return write_wav(path, buf, rate)
+
+
+def render_chords_wav(res, path, bpm=80, beats=2, rate=WAV_RATE):
+    """Each SATB chord held `beats` beats; the final chord twice as long."""
+    beat = 60.0 / bpm
+    durs = [beats * beat] * len(res["chords"])
+    durs[-1] *= 2
+    buf = [0.0] * int((sum(durs) + 0.2) * rate)
+    t = 0.0
+    for c, d in zip(res["chords"], durs):
+        for m in c["satb"]:
+            _add_tone(buf, int(t * rate), d * 0.97, m, 0.22, rate)
+        t += d
+    return write_wav(path, buf, rate)
 
 
 # ---------------------------------------------------------------- quest grammar
@@ -10806,6 +10931,8 @@ def main(argv=None):
     s.add_argument("--high", type=int, default=79)
     s.add_argument("--hits", type=int, help="melody onsets per bar (default: seeded)")
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one rhythm")
+    s.add_argument("--wav", metavar="PATH", help="also render the drums and melody to a 16-bit mono WAV")
+    s.add_argument("--bpm", type=float, default=110)
 
     s = sub.add_parser("chords", help="functional-harmony chord progression (Markov over Roman numerals) voiced SATB with voice-leading checks")
     s.add_argument("--seed", default="0")
@@ -10814,6 +10941,8 @@ def main(argv=None):
     s.add_argument("--minor", action="store_true")
     s.add_argument("--cadence", default="authentic", help="|".join(sorted(CADENCES)))
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one progression")
+    s.add_argument("--wav", metavar="PATH", help="also render the SATB chords to a 16-bit mono WAV")
+    s.add_argument("--bpm", type=float, default=80)
 
     s = sub.add_parser("quest", help="Doran-Parberry quest: motivation -> strategy -> recursive action tree, all leaves atomic")
     s.add_argument("--seed", default="0")
@@ -12005,6 +12134,8 @@ def main(argv=None):
             else:
                 res = rhythm(a.seed, **kw)
                 res["stats"] = rhythm_stats(res, a.low, a.high)
+                if a.wav:
+                    res["audio"] = render_rhythm_wav(res, a.wav, bpm=a.bpm)
         except ValueError as e:
             p.error("rhythm: %s" % e)
         print(json.dumps(res))
@@ -12023,6 +12154,8 @@ def main(argv=None):
             else:
                 res = chords(a.seed, **kw)
                 res["stats"] = chords_stats(res)
+                if a.wav:
+                    res["audio"] = render_chords_wav(res, a.wav, bpm=a.bpm)
         except ValueError as e:
             p.error("chords: %s" % e)
         print(json.dumps(res))

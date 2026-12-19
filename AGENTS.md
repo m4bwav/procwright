@@ -26,6 +26,7 @@ A generator is not done until the GitHub wiki (clone https://github.com/m4bwav/p
 3. an entry in `Gallery.md` (or a gallery sub-page) with its image;
 4. one or more images, almost always: add a fixed-seed job to `tools/wiki_gallery.py`, run `python tools/wiki_gallery.py <wiki-clone>/images --only <name>` and commit the image to the wiki repo. Skip only if the output is truly too abstract to picture; text generators get a rendered sample or a chart;
 5. a README.md mention if it is worthy of note (new family of technique, headline feature).
+6. for audio generators (chords, rhythm, melody, sound effects, any music form): playable examples. Render with the generator's `--wav` flag through the AUDIO jobs in `tools/wiki_gallery.py`, commit the MP3s to the wiki's `audio/` folder and put "▶ Listen" links on the page, the Recipes entry and the Gallery entry. GitHub wikis strip `<audio>`/`<video>` tags; a linked MP3 opens in the browser's player (ai-docs/notes/2026-12-19-wiki-audio-players.md). Check each link answers `Content-Type: audio/mpeg`.
 Clone the wiki into a uniquely named folder (e.g. `wiki-<branch>`): parallel children share the scratchpad and a plain `wiki` folder may already hold another child's clone. Run each example command before pushing, check the pages return 200, and add the generator's sidebar entry if the sidebar lists generators.
 
 ## Commands

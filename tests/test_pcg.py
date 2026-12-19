@@ -2049,3 +2049,31 @@ class TestPolymaze(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["rule_breaks"], 0)
+
+
+class TestAudioRender(unittest.TestCase):
+    def test_wav_render_rhythm_and_chords(self):
+        import tempfile, wave
+        d = tempfile.mkdtemp()
+        r = pcg.rhythm(1)
+        a = os.path.join(d, "a.wav")
+        b = os.path.join(d, "b.wav")
+        info = pcg.render_rhythm_wav(r, a)
+        pcg.render_rhythm_wav(pcg.rhythm(1), b)
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            self.assertEqual(fa.read(), fb.read())
+        with wave.open(a) as w:
+            self.assertEqual((w.getnchannels(), w.getsampwidth(), w.getframerate()), (1, 2, pcg.WAV_RATE))
+            frames = w.readframes(w.getnframes())
+        vals = [abs(v) for v in __import__("struct").unpack("<%dh" % (len(frames) // 2), frames)]
+        self.assertTrue(29000 <= max(vals) <= 29300)  # -1 dBFS peak
+        self.assertGreater(sum(vals) / len(vals), 500)  # not silent
+        self.assertAlmostEqual(info["seconds"], 32 * (4 * 60 / 110 / 16) + 0.3, places=2)
+        c = os.path.join(d, "c.wav")
+        ci = pcg.render_chords_wav(pcg.chords(1), c, bpm=120)
+        self.assertAlmostEqual(ci["seconds"], 9 * 1.0 + 0.2, places=2)
+        out = json.loads(subprocess.run([sys.executable, os.path.join(os.path.dirname(pcg.__file__), "pcg.py"),
+                                         "chords", "--seed", "2", "--wav", c], capture_output=True, text=True,
+                                        check=True).stdout)
+        self.assertEqual(out["audio"]["wav"], c)
+        self.assertNotIn("audio", pcg.chords(2))
