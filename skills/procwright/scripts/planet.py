@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """planet.py: physically grounded whole-planet terrain for procwright.
 
+Coastal shelf and plain (coast_profile): harvest id hesiod-coast, https://github.com/otto-link/Hesiod (method only), 2026-12-19.
 Provenance: written clean-room for procwright (2026-12-18) from the terrain harvest in
 harvest-terrain/notes (Red Blob Games sphere maps, Lague/dandrino erosion, Braun-Willett
 implicit stream power, Comanche voxel-space rendering, Hesiod's node catalogue read for
