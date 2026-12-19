@@ -1,0 +1,1 @@
+Make a seeded procedural music generator for my roguelike: Euclidean drum rhythms with Bjorklund, and a melody that stays in a minor scale and a note range, as a plain note list. Check a few seeds follow the rules.
