@@ -8,6 +8,7 @@ gives the same files. Add a generator by adding one entry to JOBS: the name
 (used as images/<name>.<ext>) and the pcg.py arguments ({out} is the path).
 """
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -422,6 +423,92 @@ RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, 
            "starbattle": render_starbattle, "hashi": render_hashi}
 
 
+# ------------------------------------------------ SVG cards for text generators
+# Prose, verse, chronicles and trees are pictured as the exact seeded text on a
+# card; SVG keeps the accents and IPA that the 3x5 PNG font cannot draw.
+EX = os.path.join(os.path.dirname(PCG), "..", "examples")
+
+
+def _cliu(*args):
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    return subprocess.run([sys.executable, PCG] + list(args), capture_output=True, check=True,
+                          env=env).stdout.decode("utf-8").replace("\r\n", "\n")
+
+
+def _esc(t):
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _svg(out, parts, w, h):
+    with open(out, "w", encoding="utf-8", newline="\n") as f:
+        f.write('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d">\n' % (w, h))
+        f.write("\n".join(parts) + "\n</svg>\n")
+
+
+def text_card(text, out, title, width=92, lines=28):
+    rows = [ln if len(ln) <= width else ln[:width - 3] + "..." for ln in text.rstrip("\n").split("\n")[:lines]]
+    w, h = 16 + 8 * max(len(title), max(len(r) for r in rows)), 46 + 16 * len(rows)
+    parts = ['<rect width="100%" height="100%" fill="#e8e0cc"/>',
+             '<text x="8" y="22" font-family="monospace" font-size="14" font-weight="bold" fill="#d03030">%s</text>'
+             % _esc(title)]
+    for i, r in enumerate(rows):
+        parts.append('<text x="8" y="%d" font-family="monospace" font-size="13" fill="#20222a" '
+                     'xml:space="preserve">%s</text>' % (44 + 16 * i, _esc(r)))
+    _svg(out, parts, w, h)
+
+
+def card(*args, **kw):
+    title = "pcg.py " + " ".join(os.path.basename(a) if os.sep in a else a for a in args)
+    return lambda out: text_card(_cliu(*args), out, title, **kw)
+
+
+def render_crossword(out):
+    """Seed 1: the filled 9x9 grid with clue numbers, blocks dark."""
+    grid = [r.split() for r in _cliu("crossword", "--seed", "1").splitlines()
+            if r and not r.startswith(("Across", "Down", "{"))]
+    s, n, num, parts = 36, len(grid), 0, []
+    for y, row in enumerate(grid):
+        for x, ch in enumerate(row):
+            blk = ch == "#"
+            parts.append('<rect x="%d" y="%d" width="%d" height="%d" fill="%s" stroke="#20222a"/>'
+                         % (x * s + 1, y * s + 1, s, s, "#20222a" if blk else "#e8e0cc"))
+            if blk:
+                continue
+            across = (x == 0 or row[x - 1] == "#") and x + 1 < n and row[x + 1] != "#"
+            down = (y == 0 or grid[y - 1][x] == "#") and y + 1 < n and grid[y + 1][x] != "#"
+            if across or down:
+                num += 1
+                parts.append('<text x="%d" y="%d" font-family="sans-serif" font-size="9">%d</text>'
+                             % (x * s + 3, y * s + 11, num))
+            parts.append('<text x="%d" y="%d" font-family="sans-serif" font-size="18" text-anchor="middle">%s</text>'
+                         % (x * s + s // 2 + 1, y * s + 28, ch.upper()))
+    _svg(out, parts, n * s + 2, n * s + 2)
+
+
+def render_markov(out):
+    names = json.loads(_cliu("markov", os.path.join(EX, "names.txt"), "--seed", "1", "-n", "16"))["names"]
+    text_card("\n".join(names), out, "pcg.py markov names.txt --seed 1 -n 16")
+
+
+def render_verse(out):
+    text = _cliu("verse", "--seed", "1", "--form", "limerick") + "\n" + _cliu("verse", "--seed", "1", "--form", "haiku")
+    text_card(text, out, "pcg.py verse --seed 1 --form limerick, then --form haiku")
+
+
+SVG_RENDERS = {
+    "crossword": render_crossword,
+    "grammar": card("grammar", os.path.join(EX, "tale.json"), "--seed", "1", "-n", "8"),
+    "markov": render_markov,
+    "verse": render_verse,
+    "conlang": card("conlang", "--seed", "1", width=110),
+    "history": card("history", "--seed", "1"),
+    "saga": card("saga", "--seed", "1"),
+    "dialogue": card("dialogue", "--seed", "1"),
+    "quest": card("quest", "--seed", "1"),
+    "creature": card("creature", "--seed", "1"),
+}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("outdir")
@@ -448,6 +535,16 @@ def main():
         except Exception as e:  # report and carry on, like the CLI jobs
             bad += 1
             print("FAIL " + name + ".png " + repr(e))
+    for name, fn in SVG_RENDERS.items():
+        if a.only and name not in a.only:
+            continue
+        out = os.path.join(a.outdir, name + ".svg")
+        try:
+            fn(out)
+            print("ok   " + name + ".svg")
+        except Exception as e:  # report and carry on, like the CLI jobs
+            bad += 1
+            print("FAIL " + name + ".svg " + repr(e))
     return 1 if bad else 0
 
 
