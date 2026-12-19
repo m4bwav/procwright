@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.24.0"
+VERSION = "0.25.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1372,6 +1372,102 @@ def loot_stats(draws, items):
     return {"n": len(draws), "counts": counts, "longest_drought": drought}
 
 
+# ---------------------------------------------------------------- item affixes
+def _affix_check(spec):
+    rar = spec.get("rarities")
+    aff = spec.get("affixes")
+    if not isinstance(rar, dict) or not rar or not isinstance(aff, list) or not aff:
+        raise ValueError("spec needs a non-empty 'rarities' object and 'affixes' list")
+    for name, r in rar.items():
+        lo, hi = r.get("affixes", [0, 0])
+        if int(r.get("weight", 0)) < 0 or not 0 <= lo <= hi or int(r.get("budget", 0)) < 0:
+            raise ValueError("rarity %s: weight >= 0, affixes [lo, hi] with 0 <= lo <= hi, budget >= 0" % name)
+    if sum(int(r.get("weight", 0)) for r in rar.values()) <= 0:
+        raise ValueError("rarity weights must have a positive sum")
+    for a in aff:
+        if "name" not in a or a.get("kind", "suffix") not in ("prefix", "suffix"):
+            raise ValueError("affix needs a name and kind prefix or suffix: %r" % (a,))
+        if int(a.get("weight", 1)) <= 0 or int(a.get("cost", 0)) < 0 or a.get("min", 1) > a.get("max", 1):
+            raise ValueError("affix %s: weight > 0, cost >= 0, min <= max" % a["name"])
+
+
+def affix_item(rng, spec):
+    """One item: rarity by weight, base by weight, then affix rolls without
+    replacement. An affix is eligible when its group is not taken yet, its
+    kind has a free slot (max_prefix / max_suffix, default 3 each), its
+    min_rarity tier is reached and its cost fits the remaining value budget.
+    Rolls stop at the drawn count or when nothing is eligible."""
+    rnames = list(spec["rarities"])
+    rname = rnames[rng.weighted([int(spec["rarities"][k].get("weight", 0)) for k in rnames])]
+    r = spec["rarities"][rname]
+    tier = rnames.index(rname)
+    bases = spec.get("bases") or {"item": {"weight": 1, "value": 0}}
+    bnames = list(bases)
+    base = bnames[rng.weighted([int(bases[k].get("weight", 1)) for k in bnames])]
+    lo, hi = r.get("affixes", [0, 0])
+    want = rng.range(int(lo), int(hi))
+    budget = int(r.get("budget", 0))
+    caps = {"prefix": int(spec.get("max_prefix", 3)), "suffix": int(spec.get("max_suffix", 3))}
+    used, groups, picked = 0, set(), []
+    taken = set()
+    while len(picked) < want:
+        pool = []
+        for i, a in enumerate(spec["affixes"]):
+            mr = a.get("min_rarity")
+            if (i in taken or a.get("group", a["name"]) in groups or caps[a.get("kind", "suffix")] <= 0
+                    or (mr in rnames and rnames.index(mr) > tier)
+                    or used + int(a.get("cost", 0)) > budget):
+                continue
+            pool.append(i)
+        if not pool:
+            break
+        i = pool[rng.weighted([int(spec["affixes"][j].get("weight", 1)) for j in pool])]
+        a = spec["affixes"][i]
+        taken.add(i)
+        groups.add(a.get("group", a["name"]))
+        caps[a.get("kind", "suffix")] -= 1
+        used += int(a.get("cost", 0))
+        picked.append({"name": a["name"], "kind": a.get("kind", "suffix"), "group": a.get("group", a["name"]),
+                       "stat": a.get("stat", a["name"]), "value": rng.range(int(a.get("min", 1)), int(a.get("max", 1))),
+                       "cost": int(a.get("cost", 0))})
+    pre = [x["name"] for x in picked if x["kind"] == "prefix"]
+    suf = [x["name"] for x in picked if x["kind"] == "suffix"]
+    title = " ".join(pre[:1] + [base] + suf[:1])
+    return {"rarity": rname, "base": base, "name": title, "affixes": picked, "budget": budget, "spent": used,
+            "value": int(bases[base].get("value", 0)) + used, "wanted": want}
+
+
+def affixes(seed, spec, n):
+    """n items from an affix spec (see affix_item). Seeded per item index, so
+    item k is the same whatever n is."""
+    _affix_check(spec)
+    return [affix_item(Rng(seed, "affix", k), spec) for k in range(n)]
+
+
+def affix_stats(items):
+    """Expressive range of an item batch: rarity mix, affix count spread,
+    budget use, distinct names, and the rule checks (group clashes and
+    overspends, both must be 0)."""
+    rar, use, counts = {}, [], {}
+    clash = over = 0
+    for it in items:
+        rar[it["rarity"]] = rar.get(it["rarity"], 0) + 1
+        k = len(it["affixes"])
+        counts[k] = counts.get(k, 0) + 1
+        if it["budget"]:
+            use.append(it["spent"] / float(it["budget"]))
+        g = [a["group"] for a in it["affixes"]]
+        clash += len(g) - len(set(g))
+        over += it["spent"] > it["budget"]
+    use.sort()
+    return {"n": len(items), "rarity": rar, "affix_count": {str(k): counts[k] for k in sorted(counts)},
+            "budget_use_p50": round(use[len(use) // 2], 3) if use else 0.0,
+            "short_of_count": sum(len(it["affixes"]) < it["wanted"] for it in items),
+            "distinct_names": len(set(it["name"] for it in items)),
+            "distinct_rolls": len(set(json.dumps(it, sort_keys=True) for it in items)),
+            "group_clashes": clash, "over_budget": over}
+
+
 # ---------------------------------------------------------------- grammar / markov
 def expand(grammar, symbol, rng, depth=0):
     if depth > 40:
@@ -2358,6 +2454,12 @@ def main(argv=None):
     s.add_argument("--mode", choices=["roll", "bag", "prd"], default="roll")
     s.add_argument("--stats", action="store_true", help="print counts and longest droughts only")
 
+    s = sub.add_parser("affix", help="items with rarity tiers and affixes: exclusion groups, weighted rolls, value budget")
+    s.add_argument("file", help="JSON {rarities: {name: {weight, affixes: [lo, hi], budget}}, bases: {name: {weight, value}}, affixes: [{name, kind, group, weight, cost, min, max, stat, min_rarity}]}")
+    s.add_argument("--seed", default="0")
+    s.add_argument("-n", type=int, default=10)
+    s.add_argument("--stats", action="store_true", help="print the expressive-range stats only")
+
     s = sub.add_parser("connect", help="connectivity / path check on a grid file")
     s.add_argument("grid")
     s.add_argument("--start", help="x,y (default: first floor cell)")
@@ -2531,6 +2633,16 @@ def main(argv=None):
         res = loot_stats(draws, list(table))
         if not a.stats:
             res["draws"] = draws
+        print(json.dumps(res))
+    elif a.cmd == "affix":
+        spec = read_json(a.file, p, "affix spec")
+        try:
+            items = affixes(a.seed, spec, a.n)
+        except (ValueError, TypeError, AttributeError, KeyError) as e:
+            p.error("affix: %s" % e)
+        res = affix_stats(items)
+        if not a.stats:
+            res["items"] = items
         print(json.dumps(res))
     elif a.cmd == "markov":
         names, tries = markov_names(read_text(a.file, p, "word list").split(), a.n, a.order, a.seed)

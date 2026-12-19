@@ -70,6 +70,40 @@ class TestGrids(unittest.TestCase):
         st = pcg.loot_stats(prd, ["crit", "miss"])
         self.assertLessEqual(st["longest_drought"]["crit"], int(1 / c) + 1)
 
+    def test_affix_rules_and_determinism(self):
+        import hashlib
+        sp = json.load(open(os.path.join(SK, "examples", "affixes.json"), encoding="utf-8"))
+        names = list(sp["rarities"])
+        by = {a["name"]: a for a in sp["affixes"]}
+        items = pcg.affixes(3, sp, 600)
+        st = pcg.affix_stats(items)
+        self.assertEqual((st["group_clashes"], st["over_budget"]), (0, 0))
+        self.assertEqual(set(st["rarity"]), set(names))  # every tier shows up in 600 rolls
+        for it in items:
+            kinds = [a["kind"] for a in it["affixes"]]
+            self.assertLessEqual(kinds.count("prefix"), 3)
+            self.assertLessEqual(kinds.count("suffix"), 3)
+            for a in it["affixes"]:
+                src = by[a["name"]]
+                self.assertTrue(src["min"] <= a["value"] <= src["max"])
+                if "min_rarity" in src:
+                    self.assertGreaterEqual(names.index(it["rarity"]), names.index(src["min_rarity"]))
+        self.assertEqual(pcg.affixes(3, sp, 10), items[:10])  # item k independent of n
+        self.assertNotEqual(pcg.affixes(4, sp, 10), items[:10])
+        golden = hashlib.sha256(json.dumps(pcg.affixes(7, sp, 50), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "fb8eab21170bb564")
+
+    def test_affix_bad_spec_is_clean_error(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as t:
+            json.dump({"rarities": {}, "affixes": []}, t)
+        r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "affix", t.name],
+                           capture_output=True, text=True)
+        os.unlink(t.name)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("affix:", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_loot_prd_bad_table_is_clean_error(self):
         import tempfile
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as t:

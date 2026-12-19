@@ -1,0 +1,30 @@
+{
+  "rarities": {
+    "common": {"weight": 60, "affixes": [0, 1], "budget": 6},
+    "magic": {"weight": 28, "affixes": [1, 2], "budget": 14},
+    "rare": {"weight": 10, "affixes": [3, 4], "budget": 28},
+    "legendary": {"weight": 2, "affixes": [5, 6], "budget": 50}
+  },
+  "bases": {
+    "Sword": {"weight": 3, "value": 10},
+    "Axe": {"weight": 2, "value": 12},
+    "Bow": {"weight": 2, "value": 9},
+    "Ring": {"weight": 1, "value": 15}
+  },
+  "max_prefix": 3,
+  "max_suffix": 3,
+  "affixes": [
+    {"name": "Sharp", "kind": "prefix", "group": "phys", "stat": "physical damage %", "weight": 10, "cost": 3, "min": 5, "max": 15},
+    {"name": "Brutal", "kind": "prefix", "group": "phys", "stat": "physical damage %", "weight": 3, "cost": 9, "min": 20, "max": 40, "min_rarity": "rare"},
+    {"name": "Flaming", "kind": "prefix", "group": "element", "stat": "fire damage", "weight": 6, "cost": 5, "min": 3, "max": 9},
+    {"name": "Frozen", "kind": "prefix", "group": "element", "stat": "cold damage", "weight": 6, "cost": 5, "min": 3, "max": 9},
+    {"name": "Vampiric", "kind": "prefix", "group": "leech", "stat": "life leech %", "weight": 2, "cost": 10, "min": 1, "max": 3, "min_rarity": "rare"},
+    {"name": "Sturdy", "kind": "prefix", "group": "durability", "stat": "durability %", "weight": 8, "cost": 2, "min": 10, "max": 30},
+    {"name": "of the Fox", "kind": "suffix", "group": "dex", "stat": "dexterity", "weight": 9, "cost": 3, "min": 2, "max": 6},
+    {"name": "of the Bear", "kind": "suffix", "group": "str", "stat": "strength", "weight": 9, "cost": 3, "min": 2, "max": 6},
+    {"name": "of Haste", "kind": "suffix", "group": "speed", "stat": "attack speed %", "weight": 5, "cost": 6, "min": 5, "max": 12},
+    {"name": "of Ages", "kind": "suffix", "group": "speed", "stat": "attack speed %", "weight": 1, "cost": 14, "min": 15, "max": 25, "min_rarity": "legendary"},
+    {"name": "of Luck", "kind": "suffix", "group": "find", "stat": "item find %", "weight": 4, "cost": 4, "min": 5, "max": 20},
+    {"name": "of the Leech", "kind": "suffix", "group": "leech", "stat": "life on hit", "weight": 3, "cost": 7, "min": 2, "max": 8}
+  ]
+}
