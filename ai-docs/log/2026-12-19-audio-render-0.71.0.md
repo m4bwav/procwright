@@ -1,4 +1,4 @@
-# 2026-12-19 audio render 0.70.0 (child 84)
+# 2026-12-19 audio render 0.71.0 (child 84)
 
 - Owner request: playable audio examples for every procedural-audio generator; procwright, musicwright and sfxwright cross-pollinate. Multi-child plan at the top of HANDOFF Next (item 0).
 - Built: `rhythm --wav/--bpm`, `chords --wav/--bpm` (stdlib `wave`, xorshift noise drums, additive tones, -1 dBFS peak, byte-identical per seed); AUDIO jobs in tools/wiki_gallery.py write WAV + MP3 (ffmpeg) to `<wiki>/audio`; AGENTS.md Definition of Done item 6.

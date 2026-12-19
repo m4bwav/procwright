@@ -5,9 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
-## [0.70.0] · 2026-12-19
+## [0.71.0] · 2026-12-19
 - Audio render for the music generators: `rhythm --wav PATH [--bpm 110]` and `chords --wav PATH [--bpm 80]` write a 16-bit mono 22.05 kHz WAV with the stdlib `wave` module (new `write_wav`, `render_rhythm_wav`, `render_chords_wav`). Tones are three-partial additive voices with attack/release; drums by voice name (kick: pitch-dropping sine, snare: xorshift noise plus 185 Hz body, hat: differentiated noise, others a tom); mix peak-normalized to -1 dBFS. Same seed gives byte-identical WAVs. JSON gains an `audio` key only when `--wav` is given, so no existing seeded output moved. Test: TestAudioRender (determinism, format, peak, length, CLI). because: owner request 2026-12-19, every procedural-audio generator gets playable examples on its wiki page, recipe and gallery entry.
- · 2026-12-19
+
+## [0.70.0] · 2026-12-19
 - planet.py 0.4.0: coastal profiles on wet worlds (`coast_profile`, after Hesiod's coastal erosion profile, method only). Sea floor within a noisy shelf width (80 km times e^(1.6 fBm), so wide passive margins and narrow active ones) rises to a shelf about 130 m deep at the break, then a 0.06 continental slope runs down to the old abyssal depth; depth only gets shallower. Land within 150 km of water flattens toward a 0.2% coastal plain except under a noise cliff mask (~30% of coast). Applies to water and dried ("gone") oceans below 99% cover. earthlike seed 1 at 2048: sea 50-100 km from land 1.32 -> 0.13 km deep, land 25-50 km inland 0.34 -> 0.18 km, sea under 200 m deep 0.7% -> 4.6%. TestPlanet.test_coast_profile_shelf_and_plain. Outputs that moved: heights, albedo, globes and orbit/ground scenes of earthlike, superearth, deadworld, snowball, eyeball; SpaceDeckBuilder2 bakes of those archetypes. Reason: terrain harvest leftover hesiod-coast.
 
 ## [0.69.0] · 2026-12-19

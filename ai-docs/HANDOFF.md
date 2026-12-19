@@ -4,7 +4,7 @@ State 2026-12-19: 0.71.0 adds `--wav` audio rendering to `rhythm` and `chords` (
 
 ## Next, in order
 0. OWNER REQUEST 2026-12-19, multi-child, takes priority: playable audio for every procedural-audio generator, and musicwright (D:/m4bwa/Claude/Projects/Ai/musicwright) + sfxwright (m4bwav/sfxwright) cross-pollinating with procwright. Each plugin change goes through that repo's own worktree, PR, tests, release and installed-copy update. Steps:
-   - [x] procwright: stdlib WAV renderer (`--wav`, `--bpm`) for `rhythm` and `chords`, AUDIO jobs in tools/wiki_gallery.py, Listen links on Generator-rhythm/-chords, Recipes, Gallery; AGENTS.md DoD item 6 (0.70.0, child 84; trigger-54 with 1.00, without 0.00, +1.00).
+   - [x] procwright: stdlib WAV renderer (`--wav`, `--bpm`) for `rhythm` and `chords`, AUDIO jobs in tools/wiki_gallery.py, Listen links on Generator-rhythm/-chords, Recipes, Gallery; AGENTS.md DoD item 6 (0.71.0, child 84; trigger-54 with 1.00, without 0.00, +1.00).
    - [ ] procwright `melody` generator: longer Markov melody over a `chords` progression (chord tones on strong beats, passing tones between, phrase arch, cadence on tonic), plus a `song` mode that layers chords + rhythm + melody into one WAV. Wiki page, recipe, gallery image, Listen links.
    - [ ] procwright `sfx` generator: seeded sfxr-style presets (coin, jump, laser, explosion, powerup, hit, blip) with parameter mutation and `--range` expressive-range stats (duration, pitch sweep, noise share); port the synthesis ideas from sfxwright, keep stdlib-only. Wiki page with Listen links per preset.
    - [ ] procwright: MIDI export (`--mid PATH`, stdlib SMF type 1 writer) for rhythm/chords/melody, so musicwright and DAWs can take the notes.
