@@ -1,0 +1,1 @@
+For my strategy game's lore I want a seeded history generator: a few factions on a small map of regions over a couple hundred years, with wars, alliances, civil-war splits and factions dying out, written as a dated chronicle. I need a check that no dead faction ever shows up in a later event, over lots of seeds.
