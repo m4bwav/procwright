@@ -1478,6 +1478,53 @@ class TestConstellation(unittest.TestCase):
             pcg.constellation(1, limit=9)
 
 
+class TestCrossword(unittest.TestCase):
+    def test_deterministic_valid(self):
+        self.assertEqual(pcg.crossword(7), pcg.crossword(7))
+        self.assertNotEqual(pcg.crossword(7)["grid"], pcg.crossword(8)["grid"])
+        for sd in range(1, 9):
+            for kw in ({}, {"size": 7, "extra": 2}):
+                puz = pcg.crossword(sd, **kw)
+                self.assertIsNotNone(puz, (sd, kw))
+                st = pcg.crossword_stats(puz)
+                self.assertEqual(st["rule_breaks"], [], (sd, kw))
+                self.assertGreaterEqual(st["fill_score"], 1.5)
+                words = [e["word"] for e in puz["words"]]
+                self.assertEqual(len(words), len(set(words)))
+
+    def test_fill_matches_brute_force_on_tiny(self):
+        # 3x3 open grid, brute force over every row triple agrees with the search (rows and columns all different words)
+        wl = {w: 2 for w in ("cat", "ape", "tea", "act", "pet", "ate")}
+        rows, _ = pcg.cw_fill(pcg.Rng(1), ["...", "...", "..."], wl, 5000)
+        import itertools
+        sols = [r for r in itertools.permutations(wl, 3)
+                if all("".join(x[i] for x in r) in wl for i in range(3)) and len(set(r) | {"".join(x[i] for x in r) for i in range(3)}) == 6]
+        if sols:
+            self.assertIsNotNone(rows)
+            self.assertIn(tuple(rows), sols)
+        else:
+            self.assertIsNone(rows)
+
+    def test_checker_catches_breaks(self):
+        bad = {"grid": ["cat#", "a#ox", "tea.", "#zzz"], "min_len": 3}
+        br = " | ".join(pcg.crossword_stats(bad)["rule_breaks"])
+        for want in ("not 180-degree symmetric", "shorter than 3", "not a word"):
+            self.assertIn(want, br)
+        dup = {"grid": ["cat", "a.a", "cat"], "min_len": 3}
+        self.assertIn("used twice", " | ".join(pcg.crossword_stats(dup)["rule_breaks"]))
+
+    def test_blocks_symmetric_runs(self):
+        for sd in range(1, 6):
+            g = pcg.cw_blocks(pcg.Rng(sd), 9, 3, 5, 1)
+            self.assertTrue(pcg.cw_runs_ok(g, 3, 5))
+            self.assertTrue(pcg.cw_connected(g))
+            self.assertEqual(g, [r[::-1] for r in g[::-1]])
+
+    def test_bad_args(self):
+        with self.assertRaises(ValueError):
+            pcg.crossword(1, max_len=8)
+
+
 class TestRacetrack(unittest.TestCase):
     def test_deterministic_simple_valid(self):
         self.assertEqual(pcg.racetrack(7), pcg.racetrack(7))

@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.61.0] · 2026-12-19
+- C-20261219-crossword · New `crossword` command: symmetric block pattern (every run broken to 3..5 letters by trying all legal split cells in seeded order, restart when stuck, white cells kept connected), then a backtracking fill from a bundled ~2800-word two-tier list: most-constrained slot first, tier-2 words first in seeded order, forward checking on every crossing slot, no word twice. `crossword_stats` re-checks symmetry, run lengths, connectivity, dictionary and repeats and scores the fill (fill score = mean tier, weak words, scrabbly letters). `--words`, `--only-words`, `--check`, `--range`, `--json`. 9x9 `--range 20`: 20/20 filled, 0 breaks, block share p50 0.35, nodes p50 90. No existing seeded output moved. because: Next (new concept).
+- T-20261219-crossword · TestCrossword: deterministic, 8 seeds at two settings with 0 rule breaks and no repeats, fill equals brute force on a 3x3 word square, checker catches asymmetry, short runs, non-words and repeats, blocks symmetric and connected; trigger-45 eval case.
+
 ## [0.60.0] · 2026-12-19
 - C-20261219-constellation · New `constellation` command: star maps. Power-law magnitudes, MST over bright stars cut at 1.6x the median edge and split above 10 stars, optional loop from the shortest non-crossing relative-neighbourhood edge, Markov names from the IAU list, Greek-letter labels by brightness, shape-picked figure and a template myth. `constellation_stats` re-checks. No existing output moved.
 - T-20261219-constellation · TestConstellation: deterministic, 15 seeds with 0 rule breaks, fitted slope within 0.15 of 0.6, loops occur, names never training names; checker catches duplicate names, crossings, shared stars, broken figures.
