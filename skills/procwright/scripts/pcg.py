@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -357,6 +357,34 @@ def maze(seed, w, h):
     return ["".join(r) for r in g]
 
 
+def prim(seed, w, h):
+    """Perfect maze by randomized Prim: grow from one cell, each step open a random
+    frontier wall. Same spanning-tree guarantee as `maze` but many short dead ends
+    and little long corridor (a bushier texture than the backtracker)."""
+    rng = Rng(seed, "prim")
+    g = [[WALL] * w for _ in range(h)]
+    cw, ch = (w - 1) // 2, (h - 1) // 2
+    if cw < 1 or ch < 1:
+        return ["".join(r) for r in g]
+    sx, sy = rng.below(cw), rng.below(ch)
+    g[2 * sy + 1][2 * sx + 1] = FLOOR
+    front = [(sx, sy, dx, dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+             if 0 <= sx + dx < cw and 0 <= sy + dy < ch]
+    while front:
+        i = rng.below(len(front))
+        front[i], front[-1] = front[-1], front[i]
+        cx, cy, dx, dy = front.pop()
+        nx, ny = cx + dx, cy + dy
+        if g[2 * ny + 1][2 * nx + 1] == FLOOR:
+            continue
+        g[2 * cy + 1 + dy][2 * cx + 1 + dx] = FLOOR
+        g[2 * ny + 1][2 * nx + 1] = FLOOR
+        front.extend((nx, ny, ex, ey) for ex, ey in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                     if 0 <= nx + ex < cw and 0 <= ny + ey < ch
+                     and g[2 * (ny + ey) + 1][2 * (nx + ex) + 1] == WALL)
+    return ["".join(r) for r in g]
+
+
 def dla(seed, w, h, share=30):
     """Diffusion-limited aggregation: random walkers wander until they touch the
     cluster, then stick. Branching coral or cave tunnels, one region by construction."""
@@ -534,6 +562,7 @@ GENERATORS = {
     "bsp": lambda s, w, h: bsp(s, w, h),
     "walk": lambda s, w, h: walk(s, w, h),
     "maze": lambda s, w, h: maze(s, w, h),
+    "prim": lambda s, w, h: prim(s, w, h),
     "dla": lambda s, w, h: dla(s, w, h),
     "spacecol": lambda s, w, h: spacecol(s, w, h),
     "rogue": lambda s, w, h: rogue(s, w, h),
