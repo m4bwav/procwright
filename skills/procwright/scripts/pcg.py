@@ -19,7 +19,8 @@ Commands (run `pcg.py <cmd> -h`):
   rhythm    Euclidean (Bjorklund) drum rhythms + scale-constrained Markov melody -> note list
   quest     Doran-Parberry quest grammar: NPC motivation -> strategy -> action tree, with completability checks
   creature  body-plan part assembly: typed sockets filled or capped, mirrored limbs, part budget
-  streets   city road network: Parish-Mueller growth with snapping, planar graph, blocks from faces
+  streets   city road network: Parish-Mueller growth with snapping, planar graph, blocks from faces;
+            --lots puts a floorplan building on every street lot, door facing the street
   galaxy    spiral-arm star placement + per-star planetary systems (orbit ratios, frost line, habitable zone)
   loot      weighted loot rolls: independent, shuffle bag or pseudo-random distribution
   connect   connectivity and start-exit path check on a grid file
@@ -43,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.38.0"
+VERSION = "0.39.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2629,8 +2630,9 @@ def streets_stats(g):
             "total_length": round(sum(lens), 1)}
 
 
-def streets_png(path, g, size=512, blocks=True):
-    """Map: blocks tinted by a hash of their nodes, highways yellow, streets white."""
+def streets_png(path, g, size=512, blocks=True, lots=None):
+    """Map: blocks tinted by a hash of their nodes, highways yellow, streets white;
+    with `lots` (street_lots output) each building's walls, floors and doors."""
     px = [[20, 22, 28] * size for _ in range(size)]
     sc = size / g["size"]
     half = g["size"] / 2.0
@@ -2661,7 +2663,134 @@ def streets_png(path, g, size=512, blocks=True):
             for ox, oy in ((0, 0), (1, 0), (0, 1)) if hw else ((0, 0),):
                 if 0 <= x + ox < size and 0 <= y + oy < size:
                     px[y + oy][3 * (x + ox):3 * (x + ox) + 3] = col
+    sub = 3
+    for lot in (lots or {}).get("lots", []):
+        h, tl = lot["h"], lots["tile"]
+        for y, row in enumerate(lot["grid"]):
+            for x, c in enumerate(row):
+                col = [200, 60, 50] if c == "+" else [235, 225, 200] if c == "." else [70, 55, 45]
+                for i in range(sub):
+                    for j in range(sub):
+                        X, Y = to(_lot_point(lot, (x + (i + 0.5) / sub) * tl, lots["setback"] + (h - y - (j + 0.5) / sub) * tl))
+                        if 0 <= X < size and 0 <= Y < size:
+                            px[Y][3 * X:3 * X + 3] = col
     write_png(path, size, size, px, rgb=True)
+
+
+# ---------------------------------------------------------------- street lots + floorplans
+# Each block edge (a street segment) is walked inward-facing: lots are rectangles in
+# the edge's frame (along the street, inward by a setback), kept only when every
+# corner is inside the block, no block edge cuts them and they overlap no other lot.
+# Each lot gets a floorplan() whose entrance row faces the street.
+def _pip(p, poly):
+    x, y, ins = p[0], p[1], False
+    for i in range(len(poly)):
+        (x0, y0), (x1, y1) = poly[i], poly[i - 1]
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            ins = not ins
+    return ins
+
+
+def _rect_overlap(a, b):
+    """separating-axis test for two convex quads (lists of 4 points); touching is not overlap."""
+    for poly in (a, b):
+        for i in range(4):
+            (x0, y0), (x1, y1) = poly[i], poly[(i + 1) % 4]
+            nx, ny = y0 - y1, x1 - x0
+            pa = [nx * x + ny * y for x, y in a]
+            pb = [nx * x + ny * y for x, y in b]
+            if max(pa) <= min(pb) + 1e-9 or max(pb) <= min(pa) + 1e-9:
+                return False
+    return True
+
+
+def _lot_point(lot, along, inward):
+    (ox, oy), (dx, dy), (nx, ny) = lot["origin"], lot["dir"], lot["normal"]
+    return (ox + dx * along + nx * inward, oy + dy * along + ny * inward)
+
+
+def street_lots(g, seed, tile=2.0, setback=2.0, gap=2.0, max_lots=400):
+    """Lots along every block edge, each with a floorplan whose entrance faces its street.
+    Lot dict: block, edge (u, v), origin (street-side corner), dir (along), normal (into
+    the block), w, h (tiles), corners, grid (floorplan rows; row h-1 is the street side)."""
+    rng = Rng(seed, "lots")
+    nodes, lots = g["nodes"], []
+    blocks = sorted(street_faces(g)[0], key=lambda b: b[1])
+    for bi, (area, cyc) in enumerate(blocks):
+        poly = [nodes[n] for n in cyc]
+        sa = sum(poly[i][0] * poly[i - 1][1] - poly[i - 1][0] * poly[i][1] for i in range(len(poly)))
+        for i in range(len(cyc)):
+            u, v = cyc[i], cyc[(i + 1) % len(cyc)]
+            (ax, ay), (bx, by) = nodes[u], nodes[v]
+            L = math.hypot(bx - ax, by - ay)
+            if L < 1e-9:
+                continue
+            dx, dy = (bx - ax) / L, (by - ay) / L
+            nx, ny = (-dy, dx) if sa < 0 else (dy, -dx)
+            mid = ((ax + bx) / 2 + nx * 0.5, (ay + by) / 2 + ny * 0.5)
+            if not _pip(mid, poly):
+                nx, ny = -nx, -ny
+            t = gap
+            while t < L and len(lots) < max_lots:
+                w, h = rng.range(7, 13), rng.range(7, 11)
+                lot = {"block": bi, "edge": [u, v], "origin": [ax + dx * t, ay + dy * t],
+                       "dir": [dx, dy], "normal": [nx, ny], "w": w, "h": h}
+                lot["corners"] = [list(_lot_point(lot, a_, b_)) for a_, b_ in
+                                  ((0, setback), (w * tile, setback), (w * tile, setback + h * tile), (0, setback + h * tile))]
+                ok = t + w * tile <= L - gap and all(_pip(c, poly) for c in lot["corners"])
+                ok = ok and not any(_seg_cross(lot["corners"][k], lot["corners"][(k + 1) % 4], poly[j], poly[j - 1])
+                                    for k in range(4) for j in range(len(poly)))
+                ok = ok and not any(_rect_overlap(lot["corners"], o["corners"]) for o in lots)
+                if ok:
+                    lot["seed"] = "%s/lot%d" % (seed, len(lots))
+                    lot["grid"] = floorplan(lot["seed"], w, h)
+                    lots.append(lot)
+                    t += w * tile + gap
+                else:
+                    t += tile
+    return {"tile": tile, "setback": setback, "lots": lots}
+
+
+def lots_stats(g, L):
+    """Independent checks: every building tile corner inside its lot and its block, lots
+    pairwise disjoint, one entrance per building on the street row, and the door's
+    outward walk of `setback` lands on its own street segment."""
+    nodes, tile, sb = g["nodes"], L["tile"], L["setback"]
+    blocks = sorted(street_faces(g)[0], key=lambda b: b[1])
+    out_lot = out_block = overlaps = bad_door = 0
+    eps = 1e-6
+    for i, lot in enumerate(L["lots"]):
+        poly = [nodes[n] for n in blocks[lot["block"]][1]]
+        w, h = lot["w"], lot["h"]
+        (ox, oy), (dx, dy), (nx, ny) = lot["origin"], lot["dir"], lot["normal"]
+        for y, row in enumerate(lot["grid"]):
+            for x, c in enumerate(row):
+                for cx, cy in ((x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)):
+                    p = _lot_point(lot, cx * tile, sb + (h - cy) * tile)
+                    rel = ((p[0] - ox) * dx + (p[1] - oy) * dy, (p[0] - ox) * nx + (p[1] - oy) * ny)
+                    if not (-eps <= rel[0] <= w * tile + eps and sb - eps <= rel[1] <= sb + h * tile + eps):
+                        out_lot += 1
+                    if not _pip(p, poly):
+                        out_block += 1
+        for j in range(i):
+            if _rect_overlap(lot["corners"], L["lots"][j]["corners"]):
+                overlaps += 1
+        front = [x for x, c in enumerate(lot["grid"][h - 1]) if c == "+"]
+        if len(front) != 1:
+            bad_door += 1
+            continue
+        p = _lot_point(lot, (front[0] + 0.5) * tile, sb)
+        street = (p[0] - nx * sb, p[1] - ny * sb)
+        (ax, ay), (bx, by) = nodes[lot["edge"][0]], nodes[lot["edge"][1]]
+        cross = (bx - ax) * (street[1] - ay) - (by - ay) * (street[0] - ax)
+        dot = (street[0] - ax) * (bx - ax) + (street[1] - ay) * (by - ay)
+        if abs(cross) > 1e-6 * (1 + abs(bx - ax) + abs(by - ay)) or not 0 <= dot <= (bx - ax) ** 2 + (by - ay) ** 2:
+            bad_door += 1
+    n = len(L["lots"])
+    return {"lots": n, "blocks_with_lots": len({l["block"] for l in L["lots"]}),
+            "out_of_lot": out_lot, "out_of_block": out_block, "overlaps": overlaps,
+            "doors_off_street": bad_door,
+            "rule_breaks": out_lot + out_block + overlaps + bad_door}
 
 
 # ---------------------------------------------------------------- grammar / markov
@@ -4910,6 +5039,7 @@ def main(argv=None):
     s.add_argument("--out", help="write a map PNG (blocks tinted, highways yellow)")
     s.add_argument("--json", action="store_true", help="print nodes, edges and blocks as JSON")
     s.add_argument("--range", type=int, metavar="N", help="rule checks and variety over seeds 1..N")
+    s.add_argument("--lots", action="store_true", help="cut building lots along every block edge, a floorplan in each, door facing the street; adds lot checks")
 
     s = sub.add_parser("affix", help="items with rarity tiers and affixes: exclusion groups, weighted rolls, value budget")
     s.add_argument("file", help="JSON {rarities: {name: {weight, affixes: [lo, hi], budget}}, bases: {name: {weight, value}}, affixes: [{name, kind, group, weight, cost, min, max, stat, min_rarity}]}")
@@ -5356,23 +5486,38 @@ def main(argv=None):
     elif a.cmd == "streets":
         try:
             if a.range:
-                rows = [streets_stats(streets(sd, a.segments, a.size, branch=a.branch)) for sd in range(1, a.range + 1)]
+                rows, lrows = [], []
+                for sd in range(1, a.range + 1):
+                    g = streets(sd, a.segments, a.size, branch=a.branch)
+                    rows.append(streets_stats(g))
+                    if a.lots:
+                        lrows.append(lots_stats(g, street_lots(g, sd)))
                 med = lambda k: sorted(x[k] for x in rows)[len(rows) // 2]
-                print(json.dumps({"seeds": a.range, "edges_p50": med("edges"), "blocks_p50": med("blocks"),
+                extra = {"lots_p50": sorted(x["lots"] for x in lrows)[len(lrows) // 2],
+                         "lots_min": min(x["lots"] for x in lrows),
+                         "lot_rule_breaks": sum(x["rule_breaks"] for x in lrows)} if a.lots else {}
+                print(json.dumps(dict({"seeds": a.range, "edges_p50": med("edges"), "blocks_p50": med("blocks"),
                                   "blocks_min": min(x["blocks"] for x in rows),
                                   "dead_ends_p50": med("dead_ends"), "junctions_p50": med("junctions"),
                                   "block_area_p50": med("block_area_p50"),
                                   "distinct_lengths": len({x["total_length"] for x in rows}),
                                   "rule_breaks": sum(x["crossings"] + x["near_duplicate_nodes"] + x["out_of_bounds"]
-                                                     + (x["components"] != 1) + (not x["euler_ok"]) for x in rows)}))
+                                                     + (x["components"] != 1) + (not x["euler_ok"]) for x in rows)}, **extra)))
             else:
                 g = streets(a.seed, a.segments, a.size, branch=a.branch)
+                L = street_lots(g, a.seed) if a.lots else None
                 if a.out:
-                    streets_png(a.out, g)
+                    streets_png(a.out, g, lots=L)
                 if a.json:
-                    print(json.dumps(dict(g, blocks=[c for _, c in street_faces(g)[0]])))
+                    d = dict(g, blocks=[c for _, c in street_faces(g)[0]])
+                    if L:
+                        d["lots"] = L["lots"]
+                    print(json.dumps(d))
                 else:
-                    print(json.dumps(streets_stats(g)))
+                    st = streets_stats(g)
+                    if L:
+                        st["lots"] = lots_stats(g, L)
+                    print(json.dumps(st))
         except ValueError as e:
             p.error("streets: %s" % e)
     elif a.cmd == "affix":

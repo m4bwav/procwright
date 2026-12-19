@@ -1,0 +1,1 @@
+I already grow a seeded street network for my town builder. Now every block needs houses: split the blocks into lots along the streets and put a generated interior floorplan in each lot. I need a check over many seeds that no building pokes out of its lot and every front door opens onto a street.

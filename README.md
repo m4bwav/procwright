@@ -37,6 +37,7 @@ python skills/procwright/scripts/pcg.py prefab --seed 3 --stats   # room prefabs
 python skills/procwright/scripts/pcg.py life --rule brian --seed 3 --png brain.png   # Life-like / Generations CA from a rule string, period detection
 python skills/procwright/scripts/pcg.py autotile --gen cave --seed 3 --png tiles.png   # blob-47 tile index per wall cell, coverage of the 47 set
 python skills/procwright/scripts/pcg.py streets --seed 1 --segments 800 --out city.png   # planar city road graph; blocks from faces
+python skills/procwright/scripts/pcg.py streets --seed 1 --lots --out town.png     # a floorplan building on every street lot, doors on the street
 python skills/procwright/scripts/pcg.py galaxy --seed 1 --stars 4000 --arms 3 --out galaxy.png   # spiral arms; --system ID for one star's planets
 python skills/procwright/scripts/pcg.py affix skills/procwright/examples/affixes.json -n 10   # rarity tiers, affix groups, value budget
 python skills/procwright/scripts/pcg.py noise --kind simplex --seed a --out simplex.png

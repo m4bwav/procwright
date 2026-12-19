@@ -191,6 +191,27 @@ class TestGrids(unittest.TestCase):
             self.assertIn("galaxy:", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
+    def test_street_lots_floorplans_in_lot_doors_on_street(self):
+        import copy
+        for sd in (1, 2, 5):
+            g = pcg.streets(sd, 300)
+            L = pcg.street_lots(g, sd)
+            st = pcg.lots_stats(g, L)
+            self.assertGreater(st["lots"], 50)
+            self.assertEqual(st["rule_breaks"], 0, st)
+            self.assertEqual(L, pcg.street_lots(g, sd))
+        bad = copy.deepcopy(L)
+        bad["lots"][0]["grid"] = [r[::-1] for r in bad["lots"][0]["grid"][::-1]]  # entrance to the back
+        self.assertGreater(pcg.lots_stats(g, bad)["doors_off_street"], 0)
+        bad = copy.deepcopy(L)
+        bad["lots"][1]["origin"] = list(bad["lots"][0]["origin"])
+        bad["lots"][1]["dir"], bad["lots"][1]["normal"] = bad["lots"][0]["dir"], bad["lots"][0]["normal"]
+        bad["lots"][1]["corners"] = bad["lots"][0]["corners"]
+        self.assertGreater(pcg.lots_stats(g, bad)["overlaps"], 0)
+        bad = copy.deepcopy(L)
+        bad["lots"][2]["grid"] = [r + "##########" for r in bad["lots"][2]["grid"]]
+        self.assertGreater(pcg.lots_stats(g, bad)["out_of_lot"], 0)
+
     def test_streets_planar_connected_and_golden(self):
         for sd in range(1, 13):
             for br in (10, 35, 70):
