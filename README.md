@@ -32,6 +32,7 @@ python skills/procwright/scripts/pcg.py markov skills/procwright/examples/names.
 python skills/procwright/scripts/pcg.py loot table.json --mode bag -n 20   # weighted drops; --mode prd bounds droughts
 python skills/procwright/scripts/pcg.py rhythm --seed 3 --scale dorian --bars 4   # Euclidean drums + Markov melody note list
 python skills/procwright/scripts/pcg.py quest --seed 4 --depth 4   # Doran-Parberry quest tree, every leaf an atomic action
+python skills/procwright/scripts/pcg.py creature --seed 3 --budget 14   # body-plan part assembly; every socket filled or capped, limbs mirrored
 python skills/procwright/scripts/pcg.py galaxy --seed 1 --stars 4000 --arms 3 --out galaxy.png   # spiral arms; --system ID for one star's planets
 python skills/procwright/scripts/pcg.py affix skills/procwright/examples/affixes.json -n 10   # rarity tiers, affix groups, value budget
 python skills/procwright/scripts/pcg.py noise --kind simplex --seed a --out simplex.png

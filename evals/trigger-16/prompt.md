@@ -1,0 +1,1 @@
+Build me a seeded creature generator that assembles monsters from a part library: torso with attachment sockets, heads, limbs, tails, left/right symmetry and a part budget. Check across many seeds that no socket is left empty and symmetry holds.

@@ -1,0 +1,339 @@
+{
+ "clash": [
+  [
+   "avian",
+   "aquatic"
+  ],
+  [
+   "avian",
+   "insect"
+  ],
+  [
+   "beast",
+   "insect"
+  ]
+ ],
+ "parts": {
+  "torso_quadruped": {
+   "root": true,
+   "cost": 2,
+   "tags": [
+    "beast"
+   ],
+   "sockets": [
+    {
+     "type": "neck"
+    },
+    {
+     "type": "limb",
+     "mirror": true
+    },
+    {
+     "type": "limb",
+     "mirror": true
+    },
+    {
+     "type": "back",
+     "mirror": true
+    },
+    {
+     "type": "tail"
+    }
+   ]
+  },
+  "torso_biped": {
+   "root": true,
+   "cost": 2,
+   "sockets": [
+    {
+     "type": "neck"
+    },
+    {
+     "type": "limb",
+     "mirror": true
+    },
+    {
+     "type": "limb",
+     "mirror": true
+    },
+    {
+     "type": "tail"
+    }
+   ]
+  },
+  "torso_serpent": {
+   "root": true,
+   "cost": 2,
+   "tags": [
+    "aquatic"
+   ],
+   "sockets": [
+    {
+     "type": "neck"
+    },
+    {
+     "type": "back",
+     "mirror": true
+    },
+    {
+     "type": "tail"
+    }
+   ]
+  },
+  "torso_insect": {
+   "root": true,
+   "cost": 2,
+   "tags": [
+    "insect"
+   ],
+   "sockets": [
+    {
+     "type": "neck"
+    },
+    {
+     "type": "limb",
+     "mirror": true
+    },
+    {
+     "type": "limb",
+     "mirror": true
+    },
+    {
+     "type": "limb",
+     "mirror": true
+    },
+    {
+     "type": "back",
+     "mirror": true
+    }
+   ]
+  },
+  "head_jaw": {
+   "fits": [
+    "neck"
+   ],
+   "cost": 1,
+   "tags": [
+    "beast"
+   ],
+   "sockets": [
+    {
+     "type": "crest",
+     "mirror": true
+    }
+   ]
+  },
+  "head_beak": {
+   "fits": [
+    "neck"
+   ],
+   "cost": 1,
+   "tags": [
+    "avian"
+   ],
+   "sockets": [
+    {
+     "type": "crest"
+    }
+   ]
+  },
+  "head_tentacled": {
+   "fits": [
+    "neck"
+   ],
+   "cost": 2,
+   "tags": [
+    "aquatic"
+   ],
+   "sockets": [
+    {
+     "type": "hand",
+     "mirror": true
+    }
+   ]
+  },
+  "head_mandible": {
+   "fits": [
+    "neck"
+   ],
+   "cost": 1,
+   "tags": [
+    "insect"
+   ],
+   "sockets": [
+    {
+     "type": "crest",
+     "mirror": true
+    }
+   ]
+  },
+  "leg_hoof": {
+   "fits": [
+    "limb"
+   ],
+   "cost": 1,
+   "tags": [
+    "beast"
+   ]
+  },
+  "leg_claw": {
+   "fits": [
+    "limb"
+   ],
+   "cost": 1
+  },
+  "leg_jointed": {
+   "fits": [
+    "limb"
+   ],
+   "cost": 1,
+   "tags": [
+    "insect"
+   ]
+  },
+  "arm": {
+   "fits": [
+    "limb"
+   ],
+   "cost": 1,
+   "sockets": [
+    {
+     "type": "hand"
+    }
+   ]
+  },
+  "wing_feather": {
+   "fits": [
+    "limb",
+    "back"
+   ],
+   "cost": 2,
+   "tags": [
+    "avian"
+   ]
+  },
+  "wing_membrane": {
+   "fits": [
+    "back"
+   ],
+   "cost": 2,
+   "tags": [
+    "insect"
+   ]
+  },
+  "fin": {
+   "fits": [
+    "limb",
+    "back"
+   ],
+   "cost": 1,
+   "tags": [
+    "aquatic"
+   ]
+  },
+  "spine_ridge": {
+   "fits": [
+    "back"
+   ],
+   "cost": 1
+  },
+  "tail_spiked": {
+   "fits": [
+    "tail"
+   ],
+   "cost": 1,
+   "tags": [
+    "beast"
+   ]
+  },
+  "tail_fluke": {
+   "fits": [
+    "tail"
+   ],
+   "cost": 1,
+   "tags": [
+    "aquatic"
+   ]
+  },
+  "tail_plume": {
+   "fits": [
+    "tail"
+   ],
+   "cost": 1,
+   "tags": [
+    "avian"
+   ]
+  },
+  "tail_segment": {
+   "fits": [
+    "tail"
+   ],
+   "cost": 1,
+   "sockets": [
+    {
+     "type": "tail"
+    }
+   ]
+  },
+  "claw_hand": {
+   "fits": [
+    "hand"
+   ],
+   "cost": 1
+  },
+  "sucker": {
+   "fits": [
+    "hand"
+   ],
+   "cost": 1,
+   "tags": [
+    "aquatic"
+   ]
+  },
+  "horn": {
+   "fits": [
+    "crest"
+   ],
+   "cost": 1,
+   "tags": [
+    "beast"
+   ]
+  },
+  "antenna": {
+   "fits": [
+    "crest"
+   ],
+   "cost": 1,
+   "tags": [
+    "insect"
+   ]
+  },
+  "crest_feather": {
+   "fits": [
+    "crest"
+   ],
+   "cost": 1,
+   "tags": [
+    "avian"
+   ]
+  },
+  "stump": {
+   "cap": true,
+   "fits": [
+    "limb",
+    "back",
+    "tail",
+    "hand",
+    "crest"
+   ],
+   "cost": 0
+  },
+  "blank_head": {
+   "cap": true,
+   "fits": [
+    "neck"
+   ],
+   "cost": 0
+  }
+ }
+}
