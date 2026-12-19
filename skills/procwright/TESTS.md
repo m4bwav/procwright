@@ -31,4 +31,5 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 - T-20261219-rhythm · trigger-13 (seeded music: Euclidean drums + scale-locked melody) 3/3 with skill; baseline arm not awaited (eval timeout ~900 s). claude plugin eval, Windows.
 - T-20261219-floorplan · trigger-12 (house floorplan by recursive subdivision) 3/3 with skill; baseline arm cut by the 900 s timeout (1 run, 0/1, timed out). claude plugin eval, Windows.
 - T-20261219-affix · trigger-11 (Diablo-style item/affix generator) 3/3 with skill (each hit the 3-turn cap after invoking it), baseline 0/2 scored before the 590 s outer timeout cut run 3, about $1.8 (claude plugin eval, Windows).
+- T-20261219-galaxy · trigger-15 (spiral-arm galaxy with per-star planetary systems) 3/3 with skill, about $0.20 a run; baseline arm not awaited. claude plugin eval, Windows.
 - T-20261219-quest · trigger-14 (Doran-Parberry quest grammar with completability checks): with-skill runs 2 and 3 scored 1.00 (Skill called; runs hit the 300 s per-run cap after invoking it), run 1's line was cut from the captured tail; baseline arm cut by the 900 s timeout. claude plugin eval, Windows.
