@@ -1,0 +1,1 @@
+For my survival game I want the forest to grow itself: trees compete for light, fast pioneer trees fill clearings and slower shade-tolerant ones take over, storms knock gaps. I need it seeded so it replays, plus an automatic check that the tree counts add up year to year. How do I build and verify that?

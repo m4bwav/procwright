@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.46.0"
+VERSION = "0.47.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -4657,6 +4657,173 @@ def ecosim_text(sim, every=10):
     return lines
 
 
+# ---------------------------------------------------------------- forest
+
+FOREST_SPECIES = {
+    # grow: height per year in full light; hmax; tol: least light % to grow; endure: shaded years survived;
+    # life: max age; mature: height that seeds; seeds: tries per year; disperse: seed radius
+    "birch": dict(ch="b", grow=6, hmax=60, tol=55, endure=2, life=70, mature=18, seeds=4, disperse=6),
+    "oak": dict(ch="o", grow=3, hmax=100, tol=30, endure=6, life=260, mature=40, seeds=2, disperse=2),
+    "beech": dict(ch="e", grow=2, hmax=90, tol=8, endure=20, life=320, mature=35, seeds=2, disperse=2),
+}
+FOREST_DEFAULTS = dict(w=40, h=40, years=400, start=40, rain=3, shade1=16, shade2=7, storm=8, storm_r=4)
+
+
+def forest_light(trees, x, y, w, h, shade1, shade2):
+    """Light % at (x, y): 100 minus shade from each strictly taller tree within Chebyshev distance 2 (torus)."""
+    me = trees[(x, y)][1]
+    light = 100
+    for dy in range(-2, 3):
+        for dx in range(-2, 3):
+            if dx or dy:
+                o = trees.get(((x + dx) % w, (y + dy) % h))
+                if o and o[1] > me:
+                    light -= shade1 if max(abs(dx), abs(dy)) == 1 else shade2
+    return max(0, light)
+
+
+def forest(seed, w=40, h=40, years=400, start=40, rain=3, shade1=16, shade2=7, storm=8, storm_r=4, species=None):
+    """Individual-based forest gap model with light competition. Each cell holds at most one tree
+    [species, height, age, stress]. Every year, from start-of-year heights: light = 100 - shade from taller
+    neighbours; a tree grows grow*light/100 (at least 1) if light >= its tolerance, else gains stress and dies past
+    `endure`; old trees die past `life`; mature trees throw seeds within `disperse`; `rain` outside seeds land at
+    random; a storm (chance storm/1000) flattens a disc of radius storm_r. Shade-intolerant fast pioneers take
+    open ground, shade-tolerant slow trees replace them under the canopy: succession, self-thinning and gaps."""
+    sp = species or FOREST_SPECIES
+    names = sorted(sp)
+    rng = Rng(seed, "forest")
+    trees = {}
+    for _ in range(start):
+        c = (rng.below(w), rng.below(h))
+        trees.setdefault(c, [rng.pick(names), 1, 0, 0])
+    census = lambda: {n: sum(1 for t in trees.values() if t[0] == n) for n in names}
+    hmean = lambda: (sum(t[1] for t in trees.values()) * 10 // len(trees)) / 10 if trees else 0
+    series = [dict(t=0, trees=len(trees), mean_h=hmean(), **census())]
+    events, storms = [], []
+    for yr in range(1, years + 1):
+        ev = {n: {"born": 0, "starved": 0, "old": 0, "storm": 0} for n in names}
+        light = {c: forest_light(trees, c[0], c[1], w, h, shade1, shade2) for c in trees}
+        for c in sorted(trees):
+            t = trees[c]
+            s = sp[t[0]]
+            t[2] += 1
+            if light[c] >= s["tol"]:
+                t[1] = min(s["hmax"], t[1] + max(1, s["grow"] * light[c] // 100))
+                t[3] = 0
+            else:
+                t[3] += 1
+        for c in sorted(trees):
+            t = trees[c]
+            s = sp[t[0]]
+            why = "old" if t[2] > s["life"] else "starved" if t[3] > s["endure"] else None
+            if why:
+                ev[t[0]][why] += 1
+                del trees[c]
+        seeds = []
+        for c in rng.shuffle(sorted(trees)):
+            t = trees[c]
+            s = sp[t[0]]
+            if t[1] >= s["mature"]:
+                for _ in range(s["seeds"]):
+                    r = s["disperse"]
+                    seeds.append((((c[0] + rng.range(-r, r)) % w, (c[1] + rng.range(-r, r)) % h), t[0]))
+        for _ in range(rain):
+            seeds.append(((rng.below(w), rng.below(h)), rng.pick(names)))
+        for c, n in seeds:
+            if c not in trees:
+                trees[c] = [n, 1, 0, 0]
+                ev[n]["born"] += 1
+        if rng.below(1000) < storm:
+            cx, cy = rng.below(w), rng.below(h)
+            hit = 0
+            for c in sorted(trees):
+                dx = min(abs(c[0] - cx), w - abs(c[0] - cx))
+                dy = min(abs(c[1] - cy), h - abs(c[1] - cy))
+                if dx * dx + dy * dy <= storm_r * storm_r:
+                    ev[trees[c][0]]["storm"] += 1
+                    del trees[c]
+                    hit += 1
+            storms.append({"t": yr, "x": cx, "y": cy, "killed": hit})
+        events.append(ev)
+        series.append(dict(t=yr, trees=len(trees), mean_h=hmean(), **census()))
+    final = [{"x": c[0], "y": c[1], "species": t[0], "h": t[1], "age": t[2], "stress": t[3],
+              "light": forest_light(trees, c[0], c[1], w, h, shade1, shade2)} for c, t in sorted(trees.items())]
+    return {"params": dict(w=w, h=h, years=years, start=start, rain=rain, shade1=shade1, shade2=shade2, storm=storm,
+                           storm_r=storm_r), "species": sp, "series": series, "events": events, "storms": storms, "final": final}
+
+
+def forest_stats(sim):
+    """Independent re-check: per-species ledger (count change = born - deaths), one tree per cell, heights and ages
+    within species limits, final light recomputed by brute force over every pair; then succession (pioneer share
+    early vs late), dominant species, peak density vs final (self-thinning) and canopy cover."""
+    p, sp, ser = sim["params"], sim["species"], sim["series"]
+    names = sorted(sp)
+    breaks = []
+    for i, ev in enumerate(sim["events"]):
+        for n in names:
+            e = ev[n]
+            if min(e.values()) < 0 or ser[i + 1][n] - ser[i][n] != e["born"] - e["starved"] - e["old"] - e["storm"]:
+                breaks.append("ledger year %d %s" % (i + 1, n))
+    fin = sim["final"]
+    cells = [(t["x"], t["y"]) for t in fin]
+    if len(set(cells)) != len(cells):
+        breaks.append("two trees in one cell")
+    for t in fin:
+        s = sp[t["species"]]
+        if not (1 <= t["h"] <= s["hmax"]) or t["age"] > s["life"] or t["stress"] > s["endure"]:
+            breaks.append("limits at %d,%d" % (t["x"], t["y"]))
+    if any(sum(r[n] for n in names) != r["trees"] for r in ser):
+        breaks.append("census sum")
+    w, h = p["w"], p["h"]
+    for a in fin:  # brute force light, not via forest_light
+        lit = 100
+        for b in fin:
+            dx = min(abs(a["x"] - b["x"]), w - abs(a["x"] - b["x"]))
+            dy = min(abs(a["y"] - b["y"]), h - abs(a["y"] - b["y"]))
+            d = max(dx, dy)
+            if 0 < d <= 2 and b["h"] > a["h"]:
+                lit -= p["shade1"] if d == 1 else p["shade2"]
+        if max(0, lit) != a.get("light"):
+            breaks.append("light at %d,%d" % (a["x"], a["y"]))
+    pioneer = max(names, key=lambda n: (sp[n]["tol"], n))
+    third = max(1, len(ser) // 3)
+    share = lambda rows: round(sum(r[pioneer] for r in rows) / max(1, sum(r["trees"] for r in rows)), 3)
+    last = ser[-1]
+    dom = max(names, key=lambda n: (last[n], n)) if last["trees"] else None
+    peak = max(ser, key=lambda r: (r["trees"], -r["t"]))
+    tall = sum(1 for t in fin if t["h"] >= sp[t["species"]]["mature"])
+    early, late = share(ser[1:third + 1]), share(ser[-third:])
+    return {"rule_breaks": breaks, "pioneer": pioneer, "pioneer_early": early, "pioneer_late": late,
+            "succession": early > late, "dominant": dom, "final_trees": last["trees"], "peak_trees": peak["trees"],
+            "peak_year": peak["t"], "thinning": peak["trees"] > last["trees"], "mean_h": last["mean_h"],
+            "canopy": round(tall / (w * h), 3), "storms": len(sim["storms"]),
+            "deaths": {k: sum(e[n][k] for e in sim["events"] for n in names) for k in ("starved", "old", "storm")}}
+
+
+def forest_range(n, **kw):
+    breaks, dom, succ, shapes, canopy = 0, {}, 0, set(), []
+    for s in range(1, n + 1):
+        sim = forest(s, **kw)
+        st = forest_stats(sim)
+        breaks += len(st["rule_breaks"])
+        dom[st["dominant"]] = dom.get(st["dominant"], 0) + 1
+        succ += st["succession"]
+        canopy.append(st["canopy"])
+        shapes.add(json.dumps(sim["final"]))
+    canopy.sort()
+    return {"seeds": n, "rule_breaks": breaks, "distinct": len(shapes), "dominant": dict(sorted((str(k), v) for k, v in dom.items())),
+            "succession_rate": round(succ / n, 3), "canopy": {"min": canopy[0], "p50": canopy[len(canopy) // 2], "max": canopy[-1]}}
+
+
+def forest_map(sim):
+    p, sp = sim["params"], sim["species"]
+    g = [["."] * p["w"] for _ in range(p["h"])]
+    for t in sim["final"]:
+        ch = sp[t["species"]]["ch"]
+        g[t["y"]][t["x"]] = ch.upper() if t["h"] >= sp[t["species"]]["mature"] else ch
+    return ["".join(r) for r in g]
+
+
 # ---------------------------------------------------------------- dialogue
 
 DLG_ROLES = {
@@ -6444,6 +6611,17 @@ def main(argv=None):
     s.add_argument("--range", type=int, default=0, help="checks, coexistence rate and period over seeds 1..N")
     s.add_argument("--out")
 
+    s = sub.add_parser("forest", help="forest gap model with light competition: pioneers then shade-tolerant succession, checked by ledger and light re-count")
+    s.add_argument("--seed", default="0")
+    for k, v in FOREST_DEFAULTS.items():
+        s.add_argument("--" + k.replace("_", "-"), type=int, default=v, dest=k)
+    s.add_argument("--species", help="JSON file of species (keys as FOREST_SPECIES)")
+    s.add_argument("--every", type=int, default=25, help="print every Nth year of the series")
+    s.add_argument("--json", action="store_true", help="params, series, per-year events, storms and final trees")
+    s.add_argument("--stats", action="store_true", help="ledger and light checks, succession, dominance, thinning")
+    s.add_argument("--range", type=int, default=0, help="checks, dominant species and succession rate over seeds 1..N")
+    s.add_argument("--out")
+
     s = sub.add_parser("sokoban", help="Sokoban puzzles by reverse play, each proven solvable by a push-optimal BFS; min pushes = difficulty")
     s.add_argument("--seed", default="0")
     s.add_argument("--width", type=int, default=9)
@@ -6774,6 +6952,41 @@ def main(argv=None):
             print(json.dumps(st))
             return 0 if not st["rule_breaks"] else 1
         text = json.dumps(sim) if a.json else "\n".join(ecosim_text(sim, a.every))
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+        else:
+            print(text)
+    elif a.cmd == "forest":
+        kw = {k: getattr(a, k) for k in FOREST_DEFAULTS}
+        if a.w < 5 or a.h < 5 or a.years < 1 or a.every < 1 or min(a.start, a.rain, a.shade1, a.shade2, a.storm, a.storm_r) < 0:
+            p.error("forest: need --w/--h >= 5, --years/--every >= 1, other values >= 0")
+        if a.species:
+            try:
+                kw["species"] = json.loads(read_text(a.species, p, "species file"))
+                need = set(FOREST_SPECIES["oak"])
+                if not kw["species"] or any(not need <= set(v) for v in kw["species"].values()):
+                    raise ValueError
+            except ValueError:
+                p.error("forest: species file must be JSON {name: {%s}}" % ", ".join(sorted(FOREST_SPECIES["oak"])))
+        if a.range:
+            res = forest_range(a.range, **kw)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        sim = forest(a.seed, **kw)
+        if a.stats:
+            st = forest_stats(sim)
+            print(json.dumps(st))
+            return 0 if not st["rule_breaks"] else 1
+        if a.json:
+            text = json.dumps(sim)
+        else:
+            names = sorted(sim["species"])
+            lines = ["year\ttrees\tmean_h\t" + "\t".join(names)]
+            for r in sim["series"]:
+                if r["t"] % a.every == 0 or r is sim["series"][-1]:
+                    lines.append("%d\t%d\t%s\t" % (r["t"], r["trees"], r["mean_h"]) + "\t".join(str(r[n]) for n in names))
+            text = "\n".join(lines + [""] + forest_map(sim))
         if a.out:
             with open(a.out, "w", encoding="utf-8") as f:
                 f.write(text + "\n")
