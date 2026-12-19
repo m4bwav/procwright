@@ -1,0 +1,1 @@
+Write a dungeon generator for my roguelike that stitches hand-made room prefabs together through door sockets on their edges, rotating them to fit, rejecting any that overlap, and sealing doors that go nowhere. Prove over many seeds that every map is fully connected.

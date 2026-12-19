@@ -43,7 +43,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.33.0"
+VERSION = "0.34.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1280,6 +1280,195 @@ def _floorplan(seed, w, h, min_room=3, max_room=9, loops=1, notch=50):
     return g, [rooms[i] for i in keep], [(ix[a], ix[b], c) for a, b, c in doors]
 
 
+# ---------------------------------------------------------------- prefab
+# Prefab stitching: hand-made room templates with door sockets (+ on the rim) are
+# attached socket to socket. A candidate is rotated, aligned so its door sits on the
+# open socket, and rejected if any of its cells lands on a different existing cell
+# (walls may share walls; floors may not overlap anything). Unused sockets close.
+PREFABS = [
+    ["#####", "#...#", "+...+", "#...#", "##+##"],
+    ["#######", "#.....#", "+.....+", "#.....#", "###+###"],
+    ["###+###", "#.....#", "#.###.#", "+.###.+", "#.###.#", "#.....#", "###+###"],
+    ["###", "+.+", "###"],
+    ["#+#", "#.#", "#.#", "#.#", "#+#"],
+    ["#+###", "#...#", "#...+", "#...#", "#####"],
+    ["####+####", "#.......#", "+.......#", "#.......#", "#########"],
+    ["###+###", "##...##", "+.....+", "##...##", "###+###"],
+]
+_DIRS = {(0, -1): "N", (1, 0): "E", (0, 1): "S", (-1, 0): "W"}
+
+
+def prefab_rotate(rows):
+    h, w = len(rows), len(rows[0])
+    return ["".join(rows[h - 1 - y][x] for y in range(h)) for x in range(w)]
+
+
+def prefab_sockets(rows):
+    """Door cells on the rim with their outward direction."""
+    h, w = len(rows), len(rows[0])
+    out = []
+    for y in range(h):
+        for x in range(w):
+            if rows[y][x] == "+":
+                d = (0, -1) if y == 0 else (0, 1) if y == h - 1 else (-1, 0) if x == 0 else (1, 0) if x == w - 1 else None
+                if d:
+                    out.append((x, y, d))
+    return out
+
+
+def prefab_variants(prefabs):
+    out = []
+    for i, p in enumerate(prefabs):
+        seen, r = set(), p
+        for _ in range(4):
+            key = tuple(r)
+            if key not in seen:
+                seen.add(key)
+                out.append((i, r))
+            r = prefab_rotate(r)
+    return out
+
+
+def prefab_parse(text):
+    blocks, cur = [], []
+    for ln in text.splitlines() + [""]:
+        ln = ln.rstrip()
+        if ln.strip():
+            cur.append(ln)
+        elif cur:
+            wd = max(len(r) for r in cur)
+            blocks.append([r.ljust(wd, " ") for r in cur])
+            cur = []
+    for b in blocks:
+        if not prefab_sockets(b):
+            raise ValueError("prefab without a rim door socket (+):\n" + "\n".join(b))
+    return blocks
+
+
+def prefab_stitch(seed, w, h, prefabs=None, rooms=40, tries=30):
+    """Returns (grid rows, info). info: placed rooms [(prefab, x, y, rows)], links, rejections."""
+    prefabs = prefabs or PREFABS
+    rng = Rng(seed, "prefab")
+    var = prefab_variants(prefabs)
+    cell = {}
+    placed, links = [], []
+    rej = {"overlap": 0, "bounds": 0, "no_fit": 0}
+
+    def fits(rows, ox, oy, door):
+        for y, row in enumerate(rows):
+            for x, ch in enumerate(row):
+                if ch == " ":
+                    continue
+                gx, gy = ox + x, oy + y
+                if not (0 <= gx < w and 0 <= gy < h):
+                    return "bounds"
+                old = cell.get((gx, gy))
+                if old is None or (gx, gy) == door or (old == "#" and ch == "#"):
+                    continue
+                return "overlap"
+        return None
+
+    def stamp(i, rows, ox, oy):
+        placed.append((i, ox, oy, rows))
+        k = len(placed) - 1
+        for y, row in enumerate(rows):
+            for x, ch in enumerate(row):
+                if ch != " ":
+                    cell.setdefault((ox + x, oy + y), ch)
+        for x, y, d in prefab_sockets(rows):
+            if (ox + x, oy + y) not in linked:
+                open_.append((ox + x, oy + y, d, k))
+
+    linked = set()
+    open_ = []
+    i, rows = var[rng.below(len(var))]
+    stamp(i, rows, (w - len(rows[0])) // 2, (h - len(rows)) // 2)
+    while open_ and len(placed) < rooms:
+        sx, sy, d, owner = open_.pop(rng.below(len(open_)))
+        if (sx, sy) in linked:
+            continue
+        ok = False
+        for _ in range(tries):
+            i, rows = var[rng.below(len(var))]
+            socks = [s for s in prefab_sockets(rows) if s[2] == (-d[0], -d[1])]
+            if not socks:
+                continue
+            px, py, _ = rng.pick(socks)
+            ox, oy = sx - px, sy - py
+            why = fits(rows, ox, oy, (sx, sy))
+            if why:
+                rej[why] += 1
+                continue
+            linked.add((sx, sy))
+            links.append((owner, len(placed), sx, sy))
+            stamp(i, rows, ox, oy)
+            ok = True
+            break
+        if not ok:
+            rej["no_fit"] += 1
+            cell[(sx, sy)] = "#"
+    for sx, sy, d, owner in open_:
+        if (sx, sy) not in linked:
+            cell[(sx, sy)] = "#"
+    g = [[cell.get((x, y), "#") for x in range(w)] for y in range(h)]
+    for y in range(h):
+        for x in range(w):
+            if g[y][x] == " ":
+                g[y][x] = "#"
+    return ["".join(r) for r in g], {"placed": placed, "links": links, "rejections": rej}
+
+
+def prefab(seed, w, h, rooms=40):
+    return prefab_stitch(seed, w, h, rooms=rooms)[0]
+
+
+def prefab_stats(grid, info, prefabs=None):
+    """Independent checks: every room re-stamped matches the grid (no floor overlap),
+    every link is a door shared by two rooms, every door has floor on both sides,
+    and all floor is one 4-connected region."""
+    breaks = 0
+    owner = {}
+    for k, (i, ox, oy, rows) in enumerate(info["placed"]):
+        for y, row in enumerate(rows):
+            for x, ch in enumerate(row):
+                if ch == ".":
+                    if (ox + x, oy + y) in owner or grid[oy + y][ox + x] != ".":
+                        breaks += 1
+                    owner[(ox + x, oy + y)] = k
+    for a_, b_, x, y in info["links"]:
+        if grid[y][x] != "+":
+            breaks += 1
+    h, w = len(grid), len(grid[0])
+    for y in range(h):
+        for x in range(w):
+            if grid[y][x] == "+":
+                n = [grid[y + dy][x + dx] if 0 <= x + dx < w and 0 <= y + dy < h else "#"
+                     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+                if not ((n[0] != "#" and n[1] != "#") or (n[2] != "#" and n[3] != "#")):
+                    breaks += 1
+    regions = flood_regions(grid)
+    floor = sum(r.count(".") for r in grid)
+    return {"rooms": len(info["placed"]), "doors": len(info["links"]), "regions": len(regions),
+            "connected": len(regions) == 1, "floor_share": round(floor / float(w * h), 3),
+            "prefab_use": dict(collections.Counter(str(p[0]) for p in info["placed"])),
+            "rejections": info["rejections"], "rule_breaks": breaks + (len(regions) != 1)}
+
+
+def prefab_range(n, w, h, prefabs=None, rooms=40):
+    rows, outs = [], set()
+    for s in range(1, n + 1):
+        g, info = prefab_stitch(s, w, h, prefabs, rooms)
+        st = prefab_stats(g, info, prefabs)
+        rows.append(st)
+        outs.add("\n".join(g))
+    rm = sorted(r["rooms"] for r in rows)
+    return {"seeds": n, "rule_breaks": sum(r["rule_breaks"] for r in rows),
+            "disconnected": sum(not r["connected"] for r in rows),
+            "rooms_min": rm[0], "rooms_p50": rm[len(rm) // 2], "rooms_max": rm[-1],
+            "overlap_rejections": sum(r["rejections"]["overlap"] for r in rows),
+            "distinct": len(outs)}
+
+
 GENERATORS = {
     "cave": lambda s, w, h: cave(s, w, h),
     "bsp": lambda s, w, h: bsp(s, w, h),
@@ -1296,6 +1485,7 @@ GENERATORS = {
     "mission": lambda s, w, h: mission(s, w, h),
     "herringbone": lambda s, w, h: herringbone(s, w, h),
     "floorplan": lambda s, w, h: floorplan(s, w, h),
+    "prefab": lambda s, w, h: prefab(s, w, h),
 }
 
 
@@ -3689,6 +3879,11 @@ def main(argv=None):
         s.add_argument("--width", type=int, default=60)
         s.add_argument("--height", type=int, default=30)
         s.add_argument("--out")
+        if name == "prefab":
+            s.add_argument("--prefabs", help="text file of room templates separated by blank lines; + on the rim = door socket")
+            s.add_argument("--rooms", type=int, default=40, help="stop after this many rooms")
+            s.add_argument("--stats", action="store_true", help="print the stitch checks as JSON")
+            s.add_argument("--range", type=int, default=0, help="checks over seeds 1..N")
         if name == "mission":
             s.add_argument("--length", type=int, default=5)
             s.add_argument("--locks", type=int, default=2)
@@ -3946,6 +4141,19 @@ def main(argv=None):
                 print(text)
         else:
             emit_grid(grid, a.out)
+    elif a.cmd == "prefab":
+        try:
+            pf = prefab_parse(read_text(a.prefabs, p, "prefab file")) if a.prefabs else None
+        except ValueError as e:
+            p.error("prefab: %s" % e)
+        if a.range:
+            res = prefab_range(a.range, a.width, a.height, pf, a.rooms)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        g, info = prefab_stitch(a.seed, a.width, a.height, pf, a.rooms)
+        emit_grid(g, a.out)
+        if a.stats:
+            print(json.dumps(prefab_stats(g, info, pf)), file=sys.stderr if not a.out else sys.stdout)
     elif a.cmd in GENERATORS:
         emit_grid(GENERATORS[a.cmd](a.seed, a.width, a.height), a.out)
     elif a.cmd == "wfc":

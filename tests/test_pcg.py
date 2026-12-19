@@ -646,7 +646,7 @@ GOLDEN_48x24 = {  # seeds 1 and 2; a moved hash means a seeded output changed: b
     'lockkey': ['0c500d2290aa26cc', 'fdc13d547774d481'], 'cyclic': ['9f2c0dbc7f60ca2f', '6671ab4e158de165'],
     'mission': ['31c746dfb0ddae66', 'ea985a4b4f39374b'],
     'herringbone': ['532229a27eddc71e', '6b481fbd9b2b7649'],
-    'floorplan': ['4e1c5eff699cf94a', '246f604179be3da5'],
+    'floorplan': ['4e1c5eff699cf94a', '246f604179be3da5'], 'prefab': ['399d7e58559d272d', 'bf05cd362bd89a8c'],
 }
 
 
@@ -690,6 +690,45 @@ class TestGolden(unittest.TestCase):
 
     def test_populate_golden(self):
         self.assertEqual(h(pcg.populate(1, pcg.rogue(1, 60, 30))[0]), "c36a1bcdfed8796b")
+
+
+class TestPrefab(unittest.TestCase):
+    def test_range_connected_no_overlap(self):
+        res = pcg.prefab_range(25, 60, 30)
+        self.assertEqual(res["rule_breaks"], 0)
+        self.assertEqual(res["disconnected"], 0)
+        self.assertGreater(res["overlap_rejections"], 0)
+        self.assertEqual(res["distinct"], 25)
+
+    def test_rotations_and_sockets(self):
+        r = pcg.prefab_rotate(["#+#", "#.#", "#.#"])
+        self.assertEqual(r, ["###", "..+", "###"])
+        self.assertEqual([d for _, _, d in pcg.prefab_sockets(r)], [(1, 0)])
+        self.assertEqual(len(pcg.prefab_variants([["###", "+.+", "###"]])), 2)
+
+    def test_stats_catch_tamper(self):
+        g, info = pcg.prefab_stitch(4, 60, 30)
+        i, ox, oy, rows = info["placed"][1]
+        y = next(y for y, r in enumerate(rows) if "." in r)
+        x = rows[y].index(".")
+        g = list(g)
+        g[oy + y] = g[oy + y][:ox + x] + "#" + g[oy + y][ox + x + 1:]
+        self.assertGreater(pcg.prefab_stats(g, info)["rule_breaks"], 0)
+
+    def test_custom_file_and_cli(self):
+        import tempfile
+        f = os.path.join(tempfile.mkdtemp(), "p.txt")
+        with open(f, "w") as fh:
+            fh.write("#+#\n+.+\n#+#\n\n#####\n+...+\n#####\n")
+        exe = [sys.executable, os.path.join(SK, "scripts", "pcg.py"), "prefab"]
+        r = subprocess.run(exe + ["--prefabs", f, "--range", "10", "--width", "40", "--height", "20"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["rule_breaks"], 0)
+        with open(f, "w") as fh:
+            fh.write("###\n#.#\n###\n")
+        r = subprocess.run(exe + ["--prefabs", f], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("door socket", r.stderr)
 
 
 class TestPopulate(unittest.TestCase):

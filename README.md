@@ -33,6 +33,7 @@ python skills/procwright/scripts/pcg.py loot table.json --mode bag -n 20   # wei
 python skills/procwright/scripts/pcg.py rhythm --seed 3 --scale dorian --bars 4   # Euclidean drums + Markov melody note list
 python skills/procwright/scripts/pcg.py quest --seed 4 --depth 4   # Doran-Parberry quest tree, every leaf an atomic action
 python skills/procwright/scripts/pcg.py creature --seed 3 --budget 14   # body-plan part assembly; every socket filled or capped, limbs mirrored
+python skills/procwright/scripts/pcg.py prefab --seed 3 --stats   # room prefabs stitched door to door, overlap rejected, checked connected
 python skills/procwright/scripts/pcg.py life --rule brian --seed 3 --png brain.png   # Life-like / Generations CA from a rule string, period detection
 python skills/procwright/scripts/pcg.py autotile --gen cave --seed 3 --png tiles.png   # blob-47 tile index per wall cell, coverage of the 47 set
 python skills/procwright/scripts/pcg.py streets --seed 1 --segments 800 --out city.png   # planar city road graph; blocks from faces
