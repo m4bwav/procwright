@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.51.1"
+VERSION = "0.52.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2435,12 +2435,59 @@ def _seg_cross(p, q, r, s):
     return None
 
 
-def streets(seed, segments=400, size=1000.0, highway=60.0, street=30.0, snap=10.0, branch=35):
-    """Planar road graph grown from the centre: nodes [[x, y]], edges [[u, v, highway]]."""
+STREET_FIELDS = ("grid", "radial", "mix")
+
+
+def street_field(seed, kind, size=1000.0):
+    """Tensor-field basis elements (Chen et al. 2008, 'Interactive procedural street
+    modeling'): grid elements carry an angle, radial elements a centre; each is
+    weighted by exp(-d^2 / decay^2) so districts blend. Own RNG stream, so the
+    default (fieldless) network does not move."""
+    if kind not in STREET_FIELDS:
+        raise ValueError("field must be one of %s" % ", ".join(STREET_FIELDS))
+    r = Rng(seed, "streets-field", kind)
+    els = []
+    n = 3 + r.below(3)
+    for i in range(n):
+        if kind == "grid" or (kind == "mix" and i % 2 == 0):
+            t = "grid"
+        else:
+            t = "radial"
+        x, y = (r.unit() - 0.5) * size * 0.6, (r.unit() - 0.5) * size * 0.6
+        els.append({"type": t, "x": round(x, 2), "y": round(y, 2),
+                    "angle": round(math.pi * r.unit(), 4), "decay": round(size * (0.15 + 0.15 * r.unit()), 2)})
+    return els
+
+
+def field_angle(els, x, y):
+    """Major eigenvector angle of the summed tensor at (x, y), in [0, pi)."""
+    c = s = 0.0
+    for e in els:
+        dx, dy = x - e["x"], y - e["y"]
+        w = math.exp(-(dx * dx + dy * dy) / (e["decay"] ** 2))
+        th = e["angle"] if e["type"] == "grid" else math.atan2(dy, dx)
+        c += w * math.cos(2 * th)
+        s += w * math.sin(2 * th)
+    if abs(c) + abs(s) < 1e-12:
+        return els[0]["angle"] % math.pi  # degenerate point: fall back to the first element
+    return (math.atan2(s, c) / 2) % math.pi
+
+
+def _field_snap(els, x, y, th):
+    """Turn heading th to the nearest of the field's four directions (major, minor, both ways)."""
+    a = field_angle(els, x, y)
+    k = round((th - a) / (math.pi / 2))
+    return a + k * math.pi / 2
+
+
+def streets(seed, segments=400, size=1000.0, highway=60.0, street=30.0, snap=10.0, branch=35, field=None):
+    """Planar road graph grown from the centre: nodes [[x, y]], edges [[u, v, highway]].
+    field=grid|radial|mix steers streets along a tensor field (opt-in; adds g['field'])."""
     if not 10 <= segments <= 20000:
         raise ValueError("segments must be 10-20000")
     if not 0 <= branch <= 100:
         raise ValueError("branch must be 0-100")
+    els = street_field(seed, field, size) if field else None
     r = Rng(seed, "streets")
     nodes, adj, edges = [], [], {}
     cell = max(highway, 32.0)
@@ -2511,6 +2558,8 @@ def streets(seed, segments=400, size=1000.0, highway=60.0, street=30.0, snap=10.
         t, _, a, th, hw = heapq.heappop(q)
         ln = highway if hw else street
         ax, ay = nodes[a]
+        if els and not hw:
+            th = _field_snap(els, ax, ay, th)
         bx, by = ax + ln * math.cos(th), ay + ln * math.sin(th)
         if not (-half <= bx <= half and -half <= by <= half):
             continue
@@ -2613,8 +2662,30 @@ def streets(seed, segments=400, size=1000.0, highway=60.0, street=30.0, snap=10.
                 if r.below(100) < branch:
                     heapq.heappush(q, (t + 2, tick, b, th + side * math.pi / 2, False))
                     tick += 1
-    return {"seed": str(seed), "size": size, "nodes": [list(n) for n in nodes],
-            "edges": [[u, v, hw] for (u, v), hw in sorted(edges.items())]}
+    out = {"seed": str(seed), "size": size, "nodes": [list(n) for n in nodes],
+           "edges": [[u, v, hw] for (u, v), hw in sorted(edges.items())]}
+    if els:
+        out["field"] = els
+    return out
+
+
+def field_alignment(g, els=None):
+    """Median angle (degrees) between each street edge and the nearest field direction
+    at its start. A field-steered network sits near 0; an unsteered one near 22.5."""
+    els = els or g.get("field")
+    if not els:
+        return None
+    nodes, devs = g["nodes"], []
+    for u, v, hw in g["edges"]:
+        if hw:
+            continue
+        (x0, y0), (x1, y1) = nodes[u], nodes[v]
+        h = math.atan2(y1 - y0, x1 - x0)
+        a = field_angle(els, x0, y0)
+        d = (h - a) % (math.pi / 2)
+        devs.append(math.degrees(min(d, math.pi / 2 - d)))
+    devs.sort()
+    return round(devs[len(devs) // 2], 2) if devs else None
 
 
 def street_faces(g):
@@ -6691,6 +6762,7 @@ def main(argv=None):
     s.add_argument("--out", help="write a map PNG (blocks tinted, highways yellow)")
     s.add_argument("--json", action="store_true", help="print nodes, edges and blocks as JSON")
     s.add_argument("--range", type=int, metavar="N", help="rule checks and variety over seeds 1..N")
+    s.add_argument("--field", choices=STREET_FIELDS, help="steer streets along a tensor field (grid districts, radial plazas, or a mix); adds field_alignment_p50")
     s.add_argument("--lots", action="store_true", help="cut building lots along every block edge, a floorplan in each, door facing the street; adds lot checks")
 
     s = sub.add_parser("affix", help="items with rarity tiers and affixes: exclusion groups, weighted rolls, value budget")
@@ -7350,14 +7422,16 @@ def main(argv=None):
             if a.range:
                 rows, lrows = [], []
                 for sd in range(1, a.range + 1):
-                    g = streets(sd, a.segments, a.size, branch=a.branch)
-                    rows.append(streets_stats(g))
+                    g = streets(sd, a.segments, a.size, branch=a.branch, field=a.field)
+                    rows.append(dict(streets_stats(g), align=field_alignment(g)))
                     if a.lots:
                         lrows.append(lots_stats(g, street_lots(g, sd)))
                 med = lambda k: sorted(x[k] for x in rows)[len(rows) // 2]
                 extra = {"lots_p50": sorted(x["lots"] for x in lrows)[len(lrows) // 2],
                          "lots_min": min(x["lots"] for x in lrows),
                          "lot_rule_breaks": sum(x["rule_breaks"] for x in lrows)} if a.lots else {}
+                if a.field:
+                    extra["field_alignment_p50"] = sorted(x["align"] for x in rows)[len(rows) // 2]
                 print(json.dumps(dict({"seeds": a.range, "edges_p50": med("edges"), "blocks_p50": med("blocks"),
                                   "blocks_min": min(x["blocks"] for x in rows),
                                   "dead_ends_p50": med("dead_ends"), "junctions_p50": med("junctions"),
@@ -7366,7 +7440,7 @@ def main(argv=None):
                                   "rule_breaks": sum(x["crossings"] + x["near_duplicate_nodes"] + x["out_of_bounds"]
                                                      + (x["components"] != 1) + (not x["euler_ok"]) for x in rows)}, **extra)))
             else:
-                g = streets(a.seed, a.segments, a.size, branch=a.branch)
+                g = streets(a.seed, a.segments, a.size, branch=a.branch, field=a.field)
                 L = street_lots(g, a.seed) if a.lots else None
                 if a.out:
                     streets_png(a.out, g, lots=L)
@@ -7377,6 +7451,8 @@ def main(argv=None):
                     print(json.dumps(d))
                 else:
                     st = streets_stats(g)
+                    if a.field:
+                        st["field_alignment"] = field_alignment(g)
                     if L:
                         st["lots"] = lots_stats(g, L)
                     print(json.dumps(st))
