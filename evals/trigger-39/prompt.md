@@ -1,0 +1,1 @@
+My roguelike needs background music that changes every run. I want a seeded chord progression generator that follows real functional harmony (tonic, predominant, dominant, proper cadences) and voices the chords in four parts without parallel fifths. How do I build it and check the voice leading?
