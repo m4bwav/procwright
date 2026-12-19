@@ -575,6 +575,27 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(r["rule_breaks"], 0)
         self.assertEqual(r["distinct"], 10)
 
+    def test_saga_names_and_hooks(self):
+        x = pcg.saga(1)
+        self.assertEqual(x, pcg.saga(1))
+        st = pcg.saga_stats(x)
+        self.assertEqual(st["rule_breaks"], [])
+        self.assertGreaterEqual(st["hooks"], 1)
+        # history underneath is unchanged by naming
+        self.assertEqual(x["history"]["chronicle"], pcg.history(1)["chronicle"])
+        # default quest pools are untouched when no pools are given
+        self.assertEqual(pcg.quest(3), pcg.quest(3, pools=None))
+        # a target not from the history, or a name outside the language, is caught
+        bad = json.loads(json.dumps(x))
+        bad["hooks"][0]["quest"]["tree"].append({"action": "goto", "target": "the old mill"})
+        self.assertTrue(pcg.saga_stats(bad)["rule_breaks"])
+        bad = json.loads(json.dumps(x))
+        bad["names"]["regions"][0]["ph"] = ["zz", "zz", "zz"]
+        self.assertTrue(pcg.saga_stats(bad)["rule_breaks"])
+        r = pcg.saga_range(10)
+        self.assertEqual(r["rule_breaks"], 0)
+        self.assertEqual(r["distinct"], 10)
+
     def test_dialogue_graph_checks(self):
         d = pcg.dialogue(1)
         self.assertEqual(d, pcg.dialogue(1))

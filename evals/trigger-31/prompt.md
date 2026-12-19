@@ -1,0 +1,1 @@
+For my fantasy game I want one seed to generate a world history (factions, wars, betrayals), name every place, faction and ruler in a consistent made-up language, and turn the history's unresolved conflicts into quests. How do I build that so I can check the names fit the language and the quests only reference things the history produced?

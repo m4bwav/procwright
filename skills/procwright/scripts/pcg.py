@@ -44,7 +44,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.44.0"
+VERSION = "0.45.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1939,7 +1939,7 @@ QUEST_TARGET = {"goto": "place", "explore": "place", "listen": "npc", "report": 
                 "exchange": "item", "experiment": "item", "stealth": "place"}
 
 
-def quest(seed, depth=3, motivation=None):
+def quest(seed, depth=3, motivation=None, pools=None):
     """A Doran-Parberry quest tree: {motivation, strategy, tree}. Each node is
     {action, children} for a nonterminal or {action, target} for an atomic
     action. Nonterminals at depth >= `depth` take their all-atomic base rule, so
@@ -1957,7 +1957,7 @@ def quest(seed, depth=3, motivation=None):
 
     def node(sym, d):
         if sym in QUEST_ATOMIC:
-            return {"action": sym, "target": r.pick(QUEST_POOLS[QUEST_TARGET[sym]])}
+            return {"action": sym, "target": r.pick((pools or QUEST_POOLS)[QUEST_TARGET[sym]])}
         if sym == "<quest>":
             m = r.pick(mots)
             name, seq = strat(m)
@@ -4241,6 +4241,154 @@ def history_range(n, regions=16, factions=4, years=200):
 
 
 
+# ---------------------------------------------------------------- saga: history + conlang + quest hooks
+# One seed drives three generators: `history` makes the chronicle, `conlang` names
+# every region, faction and ruler in one language, and the open threads at the
+# end of the chronicle (unended wars, betrayals, fallen realms, lost regions)
+# become quest hooks whose targets come only from the history's own names.
+SAGA_HOOK = {"war": "conquest", "betrayal": "serenity", "fall": "knowledge", "conquest": "protection"}
+
+
+def _saga_names(rng, lang, count, taken, base, kind):
+    nl = _cl_name_lang(lang, kind)
+    out = [n for n in base if tuple(n["ph"]) not in taken][:count]
+    for n in out:
+        taken.add(tuple(n["ph"]))
+    while len(out) < count:
+        ph = conlang_word(rng, lang)
+        if conlang_valid(nl, ph) and tuple(ph) not in taken:
+            taken.add(tuple(ph))
+            t = conlang_spell(lang, ph)
+            out.append({"ph": ph, "text": t[:1].upper() + t[1:], "gloss": kind})
+    return out
+
+
+def saga(seed, regions=16, factions=4, years=200, hooks=3, depth=2):
+    """History with conlang names and quest hooks drawn from its open threads."""
+    hst = history(seed, regions, factions, years)
+    nf = len(hst["factions"])
+    cl = conlang(seed, words=40, places=regions, people=nf)
+    lang = cl["lang"]
+    rng = Rng(seed, "saga")
+    taken = {tuple(e["ph"]) for e in cl["lexicon"]}
+    region_n = _saga_names(rng, lang, regions, taken, cl["places"], "places")
+    ruler_n = _saga_names(rng, lang, nf, taken, cl["people"], "people")
+    fac_n = _saga_names(rng, lang, nf, taken, [], "people")
+    for f in hst["factions"]:
+        f["name"] = fac_n[f["id"]]["text"]
+        f["ruler"] = ruler_n[f["id"]]["text"]
+    names = {"regions": region_n, "factions": fac_n, "rulers": ruler_n}
+    rn = [n["text"] for n in region_n]
+    fn = {f["id"]: f for f in hst["factions"]}
+    chron = hst["chronicle"]
+    # open threads, newest first: a war with no later peace or fall of either side, etc.
+    closed, threads, seen = set(), [], set()
+    for i in range(len(chron) - 1, -1, -1):
+        e = chron[i]
+        k, act = e["kind"], e["actors"]
+        if k in ("peace", "fall"):
+            closed.add(tuple(sorted(act[:2])) if k == "peace" else act[0])
+        if k not in SAGA_HOOK or k in seen:
+            continue
+        if k in ("war", "betrayal", "conquest") and (tuple(sorted(act)) in closed or act[0] in closed or act[1] in closed):
+            continue
+        seen.add(k)
+        threads.append(i)
+    out = []
+    for h, i in enumerate(threads[:hooks]):
+        e = chron[i]
+        a, b = fn[e["actors"][0]], fn[e["actors"][1]]
+        if e["kind"] == "fall":
+            giver, foe = b, a  # the victor hunts the fallen realm's remnants and lore
+        elif e["kind"] in ("war", "betrayal"):
+            giver, foe = (b, a) if e["kind"] == "betrayal" else (a, b)
+        else:
+            giver, foe = b, a  # the loser of a conquest wants protection from the winner
+        regs = [e["region"]] if "region" in e else []
+        regs += [r for r in range(regions) if hst["owner"][r] in (a["id"], b["id"])][:4]
+        if not regs:
+            regs = [r for r in range(regions) if hst["owner"][r] is not None][:3] or [0]
+        regs = sorted(set(regs))
+        pools = {"place": [rn[r] for r in regs],
+                 "npc": [giver["ruler"], "the envoy of %s" % giver["name"], "a scribe of %s" % giver["name"]],
+                 "item": ["the crown of %s" % foe["name"], "the chronicle of year %d" % e["year"],
+                          "the seal of %s" % giver["name"]],
+                 "foe": ["the host of %s" % foe["name"], "%s, ruler of %s" % (foe["ruler"], foe["name"])]}
+        q = quest("%s/hook%d" % (seed, h), depth, SAGA_HOOK[e["kind"]], pools)
+        out.append({"event": i, "kind": e["kind"], "year": e["year"], "giver": giver["id"], "foe": foe["id"],
+                    "pools": pools, "quest": q})
+    return {"seed": str(seed), "lang": lang, "names": names, "history": hst, "hooks": out}
+
+
+def saga_text(sg):
+    hst = sg["history"]
+    rn = [n["text"] for n in sg["names"]["regions"]]
+    nm = {f["id"]: f["name"] for f in hst["factions"]}
+    lines = ["Language: pattern %s, vowels %s" % (sg["lang"]["pattern"], " ".join(sg["lang"]["spell"][c] for c in sg["lang"]["vowels"]))]
+    lines += ["%s, ruled by %s" % (f["name"], f["ruler"]) for f in hst["factions"]]
+    for e in hst["chronicle"]:
+        t = HIST_TEXT[e["kind"]].replace("region {r}", "{r}")
+        lines.append("Year %d: %s." % (e["year"], t.format(*[nm[x] for x in e["actors"]], r=rn[e["region"]] if "region" in e else "")))
+    for h in sg["hooks"]:
+        g = hst["factions"][h["giver"]]
+        lines.append("")
+        lines.append("Hook (%s, year %d): %s of %s asks for help." % (h["kind"], h["year"], g["ruler"], g["name"]))
+        lines.append(quest_text(h["quest"]))
+    return lines
+
+
+def saga_stats(sg):
+    """Checks: history replays clean; every name parses in the language and spells back to its text; names are
+    unique; each hook points at a real event of its kind naming its giver and foe; every quest target comes from
+    that hook's history pools; every quest is completable with atomic leaves."""
+    hst, lang = sg["history"], sg["lang"]
+    breaks = ["history: " + b for b in history_stats(hst)["rule_breaks"]]
+    allnames = [n for k in ("regions", "factions", "rulers") for n in sg["names"][k]]
+    for k in ("regions", "factions", "rulers"):
+        nl = _cl_name_lang(lang, "places" if k == "regions" else "people")
+        for n in sg["names"][k]:
+            if not conlang_valid(nl, n["ph"]):
+                breaks.append("name %s breaks the phonotactics" % n["text"])
+            if conlang_spell(lang, n["ph"]).lower() != n["text"].lower():
+                breaks.append("name %s does not spell back" % n["text"])
+    if len({n["text"].lower() for n in allnames}) != len(allnames):
+        breaks.append("duplicate names")
+    for f in hst["factions"]:
+        if f["name"] != sg["names"]["factions"][f["id"]]["text"] or f["ruler"] != sg["names"]["rulers"][f["id"]]["text"]:
+            breaks.append("faction %d name mismatch" % f["id"])
+    for h in sg["hooks"]:
+        e = hst["chronicle"][h["event"]] if 0 <= h["event"] < len(hst["chronicle"]) else None
+        if e is None or e["kind"] != h["kind"] or {h["giver"], h["foe"]} != set(e["actors"][:2]):
+            breaks.append("hook %d does not match its event" % h["event"])
+            continue
+        pool = {t for v in h["pools"].values() for t in v}
+        for lf in quest_leaves(h["quest"]):
+            if lf["target"] not in pool:
+                breaks.append("hook %d target %r not from history" % (h["event"], lf["target"]))
+        qs = quest_stats(h["quest"])
+        if qs["non_atomic"] or not qs["completable"]:
+            breaks.append("hook %d quest not completable" % h["event"])
+        if h["quest"]["motivation"] != SAGA_HOOK[h["kind"]]:
+            breaks.append("hook %d motivation" % h["event"])
+    return {"rule_breaks": breaks, "names": len(allnames), "hooks": len(sg["hooks"]),
+            "hook_kinds": sorted(h["kind"] for h in sg["hooks"])}
+
+
+def saga_range(n, regions=16, factions=4, years=200, hooks=3):
+    breaks, hk, kinds, shapes = 0, [], {}, set()
+    for s in range(1, n + 1):
+        sg = saga(s, regions, factions, years, hooks)
+        st = saga_stats(sg)
+        breaks += len(st["rule_breaks"])
+        hk.append(st["hooks"])
+        for k in st["hook_kinds"]:
+            kinds[k] = kinds.get(k, 0) + 1
+        shapes.add(json.dumps([sg["names"]["factions"][0]["text"], [h["quest"] for h in sg["hooks"]]]))
+    q = lambda xs, f: sorted(xs)[min(len(xs) - 1, int(f * len(xs)))]
+    return {"seeds": n, "rule_breaks": breaks, "distinct": len(shapes),
+            "hooks": {"min": min(hk), "p50": q(hk, 0.5), "max": max(hk)}, "hook_kinds": dict(sorted(kinds.items()))}
+
+
 ECO_DIRS = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 
 
@@ -6190,6 +6338,18 @@ def main(argv=None):
     s.add_argument("--range", type=int, default=0, help="replay checks and variety over seeds 1..N")
     s.add_argument("--out")
 
+    s = sub.add_parser("saga", help="history + conlang + quest: a chronicle with every region, faction and ruler named in one language, and quest hooks from its open threads")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--regions", type=int, default=16)
+    s.add_argument("--factions", type=int, default=4)
+    s.add_argument("--years", type=int, default=200)
+    s.add_argument("--hooks", type=int, default=3)
+    s.add_argument("--depth", type=int, default=2, help="quest recursion bound per hook")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--stats", action="store_true", help="name, hook and quest checks only")
+    s.add_argument("--range", type=int, default=0, help="checks and variety over seeds 1..N")
+    s.add_argument("--out")
+
     s = sub.add_parser("dialogue", help="branching NPC conversation graph with flag conditions, checked by a state-graph walk: every node reachable, every path ends, no unset flag tested")
     s.add_argument("--seed", default="0")
     s.add_argument("--role", choices=sorted(DLG_ROLES))
@@ -6474,6 +6634,24 @@ def main(argv=None):
                 f.write(text + "\n")
         else:
             print(text)
+    elif a.cmd == "saga":
+        if a.regions < 2 or a.factions < 1 or a.years < 1 or a.hooks < 0:
+            p.error("saga: need --regions >= 2, --factions >= 1, --years >= 1, --hooks >= 0")
+        if a.range:
+            res = saga_range(a.range, a.regions, a.factions, a.years, a.hooks)
+            print(json.dumps(res))
+            return 0 if res["rule_breaks"] == 0 else 1
+        sg = saga(a.seed, a.regions, a.factions, a.years, a.hooks, a.depth)
+        if a.stats:
+            st = saga_stats(sg)
+            print(json.dumps(st, ensure_ascii=False))
+            return 0 if not st["rule_breaks"] else 1
+        text = json.dumps(sg, ensure_ascii=False) if a.json else "\n".join(saga_text(sg))
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(text + "\n")
+        else:
+            sys.stdout.buffer.write((text + "\n").encode("utf-8"))
     elif a.cmd == "dialogue":
         if not 1 <= a.topics <= len(DLG_TOPICS):
             p.error("dialogue: --topics must be 1-%d" % len(DLG_TOPICS))
