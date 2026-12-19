@@ -438,3 +438,35 @@ class TestPopulate(unittest.TestCase):
                             "--range", "5"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(json.loads(r.stdout)["enemies_placed_min"], 8)
+
+
+class TestPatrol(unittest.TestCase):
+    def test_deterministic_looped_on_floor(self):
+        g, _ = pcg.populate(5, pcg.cave(5, 60, 30))
+        ra, sa = pcg.patrol(5, g)
+        self.assertEqual((ra, sa), pcg.patrol(5, g))
+        self.assertNotEqual(ra, pcg.patrol(6, g)[0])
+        self.assertEqual(sa["routes"], 8)
+        for r in ra:
+            self.assertEqual(g[r[0][1]][r[0][0]], "m")
+            self.assertEqual(r[0], r[-1])  # loop closes at the post
+            for a_, b_ in zip(r, r[1:]):
+                self.assertEqual(abs(a_[0] - b_[0]) + abs(a_[1] - b_[1]), 1)
+                self.assertNotEqual(g[b_[1]][b_[0]], "#")
+
+    def test_range_keeps_checkpoints_safe(self):
+        for s in range(1, 21):
+            g, _ = pcg.populate(s, pcg.bsp(s, 60, 30))
+            st = pcg.patrol(s, g, points=3, leash=8)[1]
+            self.assertEqual(st["safe_intrusions"], 0, s)
+            self.assertEqual(st["static"], 0, s)
+            self.assertGreaterEqual(st["loop_len_p50"], 8, s)
+
+    def test_populate_unchanged_and_cli(self):
+        self.assertEqual(h(pcg.populate(1, pcg.rogue(1, 60, 30))[0]), "c36a1bcdfed8796b")
+        r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "populate", "--gen", "cave",
+                            "--seed", "3", "--patrol", "3"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        st = json.loads(r.stdout)
+        self.assertEqual(len(st["routes"]), st["patrol"]["routes"])
+        self.assertIn(",", r.stderr)

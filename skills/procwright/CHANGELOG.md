@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.19.0] · 2026-12-19
+- C-20261219-patrol · added `pcg.patrol` and `populate --patrol K [--leash 8]`: each enemy gets a looped route of K waypoints on floor within the leash (path steps) of its post, kept 3+ steps from every checkpoint P and start S (segments route round that zone), ordered by angle round the post and joined by shortest 4-connected paths back to the post. Own RNG stream, so populate output is unchanged (golden kept). Routes drawn as `,` and listed in the JSON; `--range N --patrol K` adds loop-length stats. range 20 seeds bsp 60x30, K=3: loop length p50 20 (16-24), no static enemies, 0 safe-zone intrusions. Tests: determinism, loops close, unit steps on floor, safe zone over 20 seeds, CLI. because: owner steering (patrol routes between populate checkpoints).
+
 ## [0.18.1] · 2026-12-19
 - C-20261219-perf · performance pass: timed every grid generator at 256/512/1024 (table in kb/generators.md). `spacecol` keeps each attractor's nearest node incrementally (256x256: >300 s -> 5.9 s); `dla` inlines its RNG step and tracks floor-adjacent cells (512x512: 105 s -> 45 s). Golden and seeded outputs byte-identical (checked 61x33 and 160x90 seeds 1-2 plus the golden test). because: owner steering (performance pass).
 
