@@ -380,3 +380,61 @@ class TestRegionsAndPaths(unittest.TestCase):
         r = pcg.room_metrics(pcg.room_graph("7", 100, 60, 14))
         self.assertEqual(r, pcg.room_metrics(pcg.room_graph("7", 100, 60, 14)))
         self.assertEqual(r["edges"], r["rooms"] - 1 + r["cycles"])
+
+
+GOLDEN_48x24 = {  # seeds 1 and 2; a moved hash means a seeded output changed: bump the minor version and say so
+    'cave': ['7033f9006ae7d213', 'bd63f0f14937b3e7'], 'bsp': ['b4077de96f9e3742', 'efc2b774bc4cc12f'],
+    'walk': ['e5eff9eef1a65f02', '1cac276652b8f998'], 'maze': ['44d3a79dd661cb94', 'dbd87727a5773b9e'],
+    'prim': ['c3d6ce0d6a37e2b3', 'd225a15cd0e44b62'], 'dla': ['7b39ab0913f252d7', '8f7698bf2f02acc4'],
+    'spacecol': ['1af609a047e11d9c', '89ff271ec4349c3c'], 'rogue': ['00dd4cb5c83d7489', '034e0fcd415f9344'],
+    'sieve': ['bbc73df3d532d244', '73e4433c57bf9fa6'], 'ruin': ['5b219bd5444ae6bb', '9762baad6874a414'],
+    'lockkey': ['0c500d2290aa26cc', 'fdc13d547774d481'], 'cyclic': ['9f2c0dbc7f60ca2f', '6671ab4e158de165'],
+    'mission': ['31c746dfb0ddae66', 'ea985a4b4f39374b'],
+}
+
+
+class TestGolden(unittest.TestCase):
+    def test_every_generator_pinned(self):
+        self.assertEqual(sorted(GOLDEN_48x24), sorted(pcg.GENERATORS), "pin new generators in GOLDEN_48x24")
+        for name, want in GOLDEN_48x24.items():
+            got = [h(pcg.GENERATORS[name](s, 48, 24)) for s in (1, 2)]
+            self.assertEqual(got, want, name)
+
+    def test_populate_golden(self):
+        self.assertEqual(h(pcg.populate(1, pcg.rogue(1, 60, 30))[0]), "c36a1bcdfed8796b")
+
+
+class TestPopulate(unittest.TestCase):
+    def test_deterministic_and_counts(self):
+        g = pcg.sieve(4, 60, 30)
+        a, sa = pcg.populate(7, g)
+        b, sb = pcg.populate(7, g)
+        self.assertEqual((a, sa), (b, sb))
+        self.assertEqual((sa["enemies"], sa["treasure"], sa["spawns"]), (8, 4, 2))
+        self.assertNotEqual(a, pcg.populate(8, g)[0])
+        # only plain floor changed, walls and connectivity untouched
+        for ra, rg in zip(a, g):
+            for ca, cg in zip(ra, rg):
+                self.assertTrue(ca == cg or (cg == "." and ca in "mP$"))
+        self.assertEqual(pcg.grid_metrics(a)["regions"], 1)
+
+    def test_pacing_and_safe_radius(self):
+        far, flat = 0, 0
+        for s in range(1, 21):
+            g = pcg.cave(s, 60, 30)
+            st = pcg.populate(s, g)[1]
+            self.assertGreaterEqual(st["min_enemy_depth"], 0.15)
+            far += st["enemy_thirds"][2]
+            flat += pcg.populate(s, g, ramp=0, safe=0)[1]["enemy_thirds"][2]
+        self.assertGreater(far, flat)  # ramp pushes enemies deeper
+
+    def test_keeps_existing_start(self):
+        g = pcg.lockkey(3, 61, 33)
+        st = pcg.populate(1, g)[1]
+        self.assertEqual(g[st["start"][1]][st["start"][0]], "S")
+
+    def test_cli_range(self):
+        r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "populate", "--gen", "bsp",
+                            "--range", "5"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["enemies_placed_min"], 8)
