@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.61.0"
+VERSION = "0.62.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -8401,6 +8401,235 @@ def constellation_ascii(sky, cols=72, rows=24):
 
 
 
+# ---------------------------------------------------------------- cocktail recipe grammar
+# Ingredient: role, ABV %, sugar g/100 ml, acid %, flavour tags. Numbers after Arnold, Liquid Intelligence (2014).
+CK_INGREDIENTS = {
+    "gin": ("base", 41, 0, 0, "herbal floral"), "rye whiskey": ("base", 50, 0, 0, "spicy"),
+    "bourbon": ("base", 45, 0, 0, "sweet nutty"), "white rum": ("base", 40, 0, 0, "fruity sweet"),
+    "aged rum": ("base", 40, 0, 0, "sweet nutty spicy"), "blanco tequila": ("base", 40, 0, 0, "herbal spicy"),
+    "mezcal": ("base", 42, 0, 0, "smoky herbal"), "islay scotch": ("base", 43, 0, 0, "smoky"),
+    "cognac": ("base", 41, 0, 0, "fruity nutty"), "vodka": ("base", 40, 0, 0, ""),
+    "pisco": ("base", 42, 0, 0, "floral fruity"),
+    "lime juice": ("sour", 0, 1.6, 6.0, "citrus"), "lemon juice": ("sour", 0, 2.5, 6.0, "citrus"),
+    "grapefruit juice": ("sour", 0, 7.0, 2.4, "citrus bitter"),
+    "simple syrup": ("sweet", 0, 61.5, 0, "sweet"), "honey syrup": ("sweet", 0, 61.5, 0, "sweet floral"),
+    "demerara syrup": ("sweet", 0, 61.5, 0, "sweet nutty"), "orgeat": ("sweet", 0, 60.0, 0, "nutty"),
+    "ginger syrup": ("sweet", 0, 55.0, 0, "spicy"), "grenadine": ("sweet", 0, 60.0, 0.5, "fruity"),
+    "orange liqueur": ("liqueur", 40, 25.0, 0, "citrus sweet"), "maraschino": ("liqueur", 32, 35.0, 0, "fruity nutty"),
+    "elderflower liqueur": ("liqueur", 20, 33.0, 0, "floral"), "green chartreuse": ("liqueur", 55, 25.0, 0, "herbal"),
+    "coffee liqueur": ("liqueur", 20, 40.0, 0, "coffee sweet"), "amaretto": ("liqueur", 28, 35.0, 0, "nutty sweet"),
+    "creme de cacao": ("liqueur", 24, 40.0, 0, "coffee sweet"),
+    "sweet vermouth": ("wine", 16.5, 16.0, 0.6, "herbal sweet"), "dry vermouth": ("wine", 17.5, 3.0, 0.6, "herbal floral"),
+    "blanc vermouth": ("wine", 16, 10.0, 0.6, "floral"), "fino sherry": ("wine", 15, 0, 0.4, "nutty"),
+    "campari": ("bitter", 24, 24.0, 0, "bitter citrus"), "aperol": ("bitter", 11, 24.0, 0, "bitter citrus fruity"),
+    "fernet": ("bitter", 39, 8.0, 0, "bitter herbal"),
+    "soda water": ("topper", 0, 0, 0, ""), "tonic water": ("topper", 0, 8.5, 0.3, "bitter"),
+    "ginger beer": ("topper", 0, 10.0, 0.3, "spicy"), "cola": ("topper", 0, 10.6, 0.1, "sweet spicy"),
+    "prosecco": ("topper", 11, 1.5, 0.6, "fruity"),
+    "heavy cream": ("cream", 0, 3.0, 0, "cream"), "cold espresso": ("cream", 0, 0, 0.1, "coffee bitter"),
+    "angostura bitters": ("bitters", 45, 0, 0, "spicy"), "orange bitters": ("bitters", 45, 0, 0, "citrus"),
+    "peychaud's bitters": ("bitters", 35, 0, 0, "floral"),
+}
+CK_GARNISH = {"citrus": "lemon twist", "herbal": "rosemary sprig", "floral": "edible flower", "smoky": "flamed orange peel",
+              "spicy": "grated nutmeg", "fruity": "brandied cherry", "nutty": "orange peel", "coffee": "three coffee beans",
+              "bitter": "orange wheel", "sweet": "cherry", "cream": "grated nutmeg", "": "lemon twist"}
+# Tag pairs that go together, and pairs that clash (a clash is a rule break).
+CK_AFFINITY = {frozenset(p.split("-")) for p in (
+    "citrus-herbal citrus-fruity citrus-floral citrus-bitter citrus-sweet smoky-sweet smoky-citrus smoky-bitter smoky-spicy "
+    "coffee-cream coffee-nutty coffee-sweet nutty-sweet nutty-fruity spicy-fruity spicy-sweet spicy-citrus herbal-bitter "
+    "herbal-floral floral-fruity bitter-sweet bitter-fruity cream-nutty cream-sweet").split()}
+CK_CLASH = {frozenset(p.split("-")) for p in "cream-citrus smoky-floral coffee-floral coffee-citrus cream-bitter".split()}
+# Family: method, dilution (water added as a share of mixed volume, after Arnold), role slots (role, min oz, max oz), bands.
+CK_FAMILIES = {
+    "sour": ("shaken", 0.55, [("base", 1.5, 2), ("sour", 0.75, 1), ("sweet", 0.5, 1), ("bitters", 0, 2)],
+             {"abv": (12, 20), "sugar": (5, 10), "acid": (0.6, 1.1)}),
+    "daisy": ("shaken", 0.55, [("base", 1.5, 2), ("sour", 0.75, 1), ("liqueur", 0.5, 1), ("sweet", 0, 0.25)],
+              {"abv": (14, 22), "sugar": (4.5, 10), "acid": (0.6, 1.1)}),
+    "stirred": ("stirred", 0.4, [("base", 1.5, 2.5), ("wine", 0.5, 1.25), ("liqueur", 0, 0.5), ("bitters", 1, 3)],
+                {"abv": (19, 32), "sugar": (0, 7), "acid": (0, 0.25)}),
+    "old fashioned": ("built", 0.25, [("base", 2, 2.5), ("sweet", 0.25, 0.5), ("bitters", 2, 3)],
+                      {"abv": (24, 36), "sugar": (2, 9), "acid": (0, 0.1)}),
+    "highball": ("built", 0.15, [("base", 1.5, 2), ("topper", 3, 5), ("sour", 0, 0.5)],
+                 {"abv": (8, 18), "sugar": (0, 9), "acid": (0, 0.6)}),
+    "spritz": ("built", 0.1, [("bitter", 1.5, 2), ("topper", 3, 3), ("soda water", 1, 1)],
+               {"abv": (6, 14), "sugar": (3, 12), "acid": (0, 0.6)}),
+    "flip": ("shaken", 0.5, [("base", 1.5, 2), ("liqueur", 0.75, 1), ("cream", 0.75, 1)],
+             {"abv": (10, 20), "sugar": (5, 13), "acid": (0, 0.1)}),
+    "bitter stirred": ("stirred", 0.4, [("base", 1, 1.5), ("bitter", 0.75, 1), ("wine", 0.75, 1)],
+                       {"abv": (17, 28), "sugar": (4, 12), "acid": (0, 0.25)}),
+}
+CK_DASH_OZ = 1 / 32.0  # one dash ~ 0.9 ml
+CK_WORDS = {
+    "smoky": ["Ember", "Cinder", "Ash", "Bonfire"], "citrus": ["Sun", "Zest", "Lantern", "Noon"],
+    "herbal": ["Garden", "Meadow", "Sage", "Fern"], "bitter": ["Thorn", "Rook", "Iron"],
+    "floral": ["Blossom", "Petal", "Lilac"], "coffee": ["Midnight", "Owl", "Ink"], "spicy": ["Fire", "Saffron", "Tinder"],
+    "fruity": ["Orchard", "Plum", "Harvest"], "nutty": ["Hearth", "Almond", "Oak"], "cream": ["Velvet", "Snow", "Silk"],
+    "sweet": ["Honey", "Gilded", "Amber"], "": ["Silver", "Glass", "North"]}
+CK_GRAMMAR = {
+    "name": ["#adj# #noun#", "The #adj# #noun#", "#adj# #family#", "#noun# of #place#", "#place# #family#", "#base# #noun#"],
+    "noun": ["Crossing", "Reverie", "Heron", "Compass", "Veil", "Signal", "Fox", "Lark", "Harbour", "Tide", "Gate", "Ledger"],
+    "place": ["Lisbon", "the Harbour", "Saint Clare", "Havana", "the North Road", "Kyoto", "Oaxaca", "Bristol", "the Quay"],
+}
+
+
+def _ck_tags(name):
+    return CK_INGREDIENTS[name][4].split() if name in CK_INGREDIENTS else []
+
+
+def _ck_pair_score(a, b):
+    ta, tb = _ck_tags(a) or [""], _ck_tags(b) or [""]
+    aff = clash = 0
+    for x in ta:
+        for y in tb:
+            if x and y and (x == y or frozenset((x, y)) in CK_AFFINITY):
+                aff += 1
+            if frozenset((x, y)) in CK_CLASH:
+                clash += 1
+    return aff, clash
+
+
+def cocktail_balance(ings, family):
+    """ABV %, sugar g/100 ml and acid % of the finished drink after dilution."""
+    method, dil, _, _ = CK_FAMILIES[family]
+    vol = eth = sug = acid = 0.0
+    for nm, oz in ings:
+        _, abv, s, ac, _ = CK_INGREDIENTS[nm]
+        vol += oz; eth += oz * abv / 100; sug += oz * s; acid += oz * ac
+    fin = vol * (1 + dil) if vol else 1
+    return {"volume_oz": round(fin, 2), "abv": round(100 * eth / fin, 1), "sugar": round(sug / fin, 1), "acid": round(acid / fin, 2)}
+
+
+def cocktail_stats(rec):
+    fam = rec.get("family")
+    ings = [(i["name"], i["oz"]) for i in rec.get("ingredients", [])]
+    breaks = []
+    if fam not in CK_FAMILIES:
+        return {"rule_breaks": ["unknown family %r" % fam]}
+    for nm, _ in ings:
+        if nm not in CK_INGREDIENTS:
+            breaks.append("unknown ingredient %r" % nm)
+    if breaks:
+        return {"rule_breaks": breaks}
+    names = [n for n, _ in ings]
+    if len(names) != len(set(names)):
+        breaks.append("ingredient used twice")
+    method, _, slots, bands = CK_FAMILIES[fam]
+    roles = [CK_INGREDIENTS[n][0] for n in names]
+    for role, lo, hi in slots:
+        want = role if role in {r for r, *_ in CK_INGREDIENTS.values()} else None
+        have = sum(1 for n in names if (n == role) or (want and CK_INGREDIENTS[n][0] == role))
+        if lo > 0 and not have:
+            breaks.append("missing %s for a %s" % (role, fam))
+    if method == "stirred" and "sour" in roles:
+        breaks.append("citrus juice in a stirred drink (shake anything with juice)")
+    if "cream" in roles and any(CK_INGREDIENTS[n][3] >= 1 for n in names):
+        breaks.append("cream with acid curdles")
+    main = [n for n in names if CK_INGREDIENTS[n][0] not in ("bitters", "topper") or n == "prosecco"]
+    aff = pairs = 0
+    for i in range(len(main)):
+        for j in range(i + 1, len(main)):
+            a, c = _ck_pair_score(main[i], main[j])
+            pairs += 1; aff += 1 if a else 0
+            if c:
+                breaks.append("flavour clash: %s with %s" % (main[i], main[j]))
+    bal = cocktail_balance(ings, fam)
+    for k, (lo, hi) in bands.items():
+        if not lo <= bal[k] <= hi:
+            breaks.append("%s %s outside %s..%s for a %s" % (k, bal[k], lo, hi, fam))
+    out = {"family": fam, "method": method, "ingredients": len(ings), "harmony": round(aff / pairs, 2) if pairs else 1.0}
+    out.update(bal)
+    out["rule_breaks"] = breaks
+    return out
+
+
+def _ck_pick(rng, role, chosen):
+    pool = sorted(n for n, v in CK_INGREDIENTS.items() if v[0] == role and n not in chosen)
+    weights = []
+    for n in pool:
+        aff = clash = 0
+        for c in chosen:
+            a, cl = _ck_pair_score(n, c)
+            aff += a; clash += cl
+        weights.append(0 if clash else 1 + 3 * aff)
+    if not any(weights):
+        return None
+    return pool[rng.weighted(weights)]
+
+
+def _ck_name(rng, rec):
+    tags = {}
+    for i in rec["ingredients"]:
+        for t in _ck_tags(i["name"]):
+            tags[t] = tags.get(t, 0) + i["oz"]
+    lead = sorted(tags, key=lambda t: (-tags[t], t))[:2] or [""]
+    base = next((i["name"] for i in rec["ingredients"] if CK_INGREDIENTS[i["name"]][0] == "base"), "")
+    sym = {"adj": [w for t in lead for w in CK_WORDS[t]], "family": [rec["family"].title()],
+           "base": [base.split()[0].title()] if base else ["House"]}
+    sym.update(CK_GRAMMAR)
+    pats = [p for p in sym["name"] if base or "#base#" not in p]
+
+    def expand(s):
+        out, k = "", 0
+        while k < len(s):
+            if s[k] == "#":
+                e = s.index("#", k + 1)
+                out += expand(rng.pick(sym[s[k + 1:e]])); k = e + 1
+            else:
+                out += s[k]; k += 1
+        return out
+    return expand(rng.pick(pats))
+
+
+def cocktail(seed, family=None, tries=60):
+    """Seeded cocktail: family template -> ingredients by role picked for flavour affinity (no clashes),
+    quarter-ounce amounts inside the template, re-rolled until ABV, sugar and acid sit in the family band."""
+    if family is not None and family not in CK_FAMILIES:
+        raise ValueError("family must be one of: %s" % ", ".join(sorted(CK_FAMILIES)))
+    rng = Rng(seed, "cocktail")
+    fam = family or rng.pick(sorted(CK_FAMILIES))
+    method, _, slots, _ = CK_FAMILIES[fam]
+    for t in range(1, tries + 1):
+        chosen, ings = [], []
+        ok = True
+        for role, lo, hi in slots:
+            if role in CK_INGREDIENTS:
+                nm = role
+            else:
+                if hi <= 0 or (lo == 0 and rng.chance(1, 2)):
+                    continue
+                nm = _ck_pick(rng, role, chosen)
+                if nm is None:
+                    ok = False; break
+            if CK_INGREDIENTS[nm][0] == "bitters":
+                d = rng.range(max(1, int(lo)), int(hi))
+                ings.append({"name": nm, "oz": round(d * CK_DASH_OZ, 4), "dashes": d})
+            else:
+                q = rng.range(int(round(max(lo, 0.25) * 4)), int(round(hi * 4)))
+                ings.append({"name": nm, "oz": q / 4.0})
+            chosen.append(nm)
+        if not ok:
+            continue
+        rec = {"family": fam, "method": method, "ingredients": ings}
+        if not cocktail_stats(rec)["rule_breaks"]:
+            top = max(ings, key=lambda i: (len(_ck_tags(i["name"])) * i["oz"], i["name"]))
+            rec["garnish"] = CK_GARNISH[(_ck_tags(top["name"]) or [""])[0]]
+            rec["glass"] = {"shaken": "coupe", "stirred": "nick and nora", "built": "rocks glass"}[method] if fam not in ("highball", "spritz") else ("collins glass" if fam == "highball" else "wine glass")
+            rec["name"] = _ck_name(Rng(seed, "cocktail", "name", t), rec)
+            rec["tries"] = t
+            return rec
+    return None
+
+
+def cocktail_text(rec):
+    lines = ["%s (%s, %s)" % (rec["name"], rec["family"], rec["method"])]
+    for i in rec["ingredients"]:
+        amt = "%d dash%s" % (i["dashes"], "es" if i["dashes"] > 1 else "") if "dashes" in i else ("%g oz" % i["oz"])
+        lines.append("  %-9s %s" % (amt, i["name"]))
+    verb = {"shaken": "Shake hard with ice, strain", "stirred": "Stir with ice 30 s, strain", "built": "Build over ice"}[rec["method"]]
+    lines.append("  %s into a %s. Garnish: %s." % (verb, rec["glass"], rec["garnish"]))
+    return lines
+
+
 # ---------------------------------------------------------------- crossword fill
 # Bundled word list: tier 2 = everyday words, tier 1 = valid but weaker fill. 3 to 5 letters.
 CW_WORDS_2 = """
@@ -8799,6 +9028,15 @@ def main(argv=None):
     s.add_argument("--cut", type=float, default=1.6, help="drop MST edges longer than this x the median")
     s.add_argument("--max-size", type=int, default=10)
     s.add_argument("--json", action="store_true", help="print stars and constellations")
+    s.add_argument("--stats", action="store_true", help="stats only")
+    s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
+
+    s = sub.add_parser("cocktail", help="cocktail recipe grammar: family ratio templates, ingredient roles picked by flavour affinity with clash rules, ABV/sugar/acid balance bands after dilution, grammar names")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--family", help="sour, daisy, stirred, old fashioned, highball, spritz, flip, bitter stirred; default picks one")
+    s.add_argument("--tries", type=int, default=60)
+    s.add_argument("--check", help="re-check a recipe JSON file ({family, ingredients:[{name, oz}]})")
+    s.add_argument("--json", action="store_true")
     s.add_argument("--stats", action="store_true", help="stats only")
     s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
 
@@ -9592,6 +9830,39 @@ def main(argv=None):
         res = piece_stats(seq)
         if not a.stats:
             res["sequence"] = "".join(seq)
+        print(json.dumps(res))
+    elif a.cmd == "cocktail":
+        if a.check:
+            print(json.dumps(cocktail_stats(json.load(open(a.check, encoding="utf-8")))))
+            return 0
+        try:
+            if a.range:
+                rows, recs, fails = [], [], 0
+                for sd in range(1, a.range + 1):
+                    r = cocktail(sd, family=a.family, tries=a.tries)
+                    if r is None:
+                        fails += 1; continue
+                    recs.append(r); rows.append(cocktail_stats(r))
+                med = lambda k: sorted(r[k] for r in rows)[len(rows) // 2] if rows else None
+                print(json.dumps({"seeds": a.range, "made": len(recs), "failed": fails,
+                                  "distinct_specs": len({json.dumps(r["ingredients"]) for r in recs}),
+                                  "distinct_names": len({r["name"] for r in recs}),
+                                  "families": len({r["family"] for r in recs}),
+                                  "distinct_ingredients": len({i["name"] for r in recs for i in r["ingredients"]}),
+                                  "rule_breaks": sum(len(r["rule_breaks"]) for r in rows),
+                                  "harmony_p50": med("harmony"), "abv_p50": med("abv"), "tries_p50": sorted(r["tries"] for r in recs)[len(recs) // 2] if recs else None}))
+                return 0
+            rec = cocktail(a.seed, family=a.family, tries=a.tries)
+        except ValueError as e:
+            p.error("cocktail: %s" % e)
+        if rec is None:
+            print(json.dumps({"error": "no balanced recipe in %d tries" % a.tries})); return 1
+        res = cocktail_stats(rec)
+        res["name"] = rec["name"]
+        if a.json:
+            res["recipe"] = rec
+        elif not a.stats:
+            print(chr(10).join(cocktail_text(rec)))
         print(json.dumps(res))
     elif a.cmd == "crossword":
         extra = []
