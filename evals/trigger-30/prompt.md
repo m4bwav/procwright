@@ -1,0 +1,1 @@
+For my word game I need generated poems: rhyming couplets and limericks that actually scan (iambic, anapestic), different per seed, and a way to check automatically that every line keeps the meter and the rhyme scheme holds.
