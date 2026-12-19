@@ -429,7 +429,39 @@ GOLDEN_48x24 = {  # seeds 1 and 2; a moved hash means a seeded output changed: b
     'sieve': ['bbc73df3d532d244', '73e4433c57bf9fa6'], 'ruin': ['5b219bd5444ae6bb', '9762baad6874a414'],
     'lockkey': ['0c500d2290aa26cc', 'fdc13d547774d481'], 'cyclic': ['9f2c0dbc7f60ca2f', '6671ab4e158de165'],
     'mission': ['31c746dfb0ddae66', 'ea985a4b4f39374b'],
+    'herringbone': ['532229a27eddc71e', '6b481fbd9b2b7649'],
 }
+
+
+class TestHerringbone(unittest.TestCase):
+    def test_connected_and_varied(self):
+        outs = set()
+        for s in range(1, 13):
+            g = pcg.herringbone(s, 60, 30)
+            m = pcg.grid_metrics(g)
+            self.assertEqual(m["regions"], 1, s)
+            self.assertGreater(m["floor_share"], 0.12, s)
+            outs.add(tuple(g))
+        self.assertEqual(len(outs), 12)
+
+    def test_tile_doors_follow_signature(self):
+        for kind in ("H", "V"):
+            for sig in range(64):
+                t = pcg._hbw_tile(5, kind, sig, 0, 6)
+                self.assertEqual(t, pcg._hbw_tile(5, kind, sig, 0, 6))
+                for bit, (dx, dy) in enumerate([(3, 0), (9, 0), (3, 5), (9, 5), (0, 3), (11, 3)] if kind == "H"
+                                               else [(3, 0), (3, 11), (0, 3), (0, 9), (5, 3), (5, 9)]):
+                    self.assertEqual(t[dy][dx] == pcg.FLOOR, bool(sig >> bit & 1), (kind, sig, bit))
+
+    def test_layout_tiles_plane(self):
+        # (u - v) mod 4: 0,1 horizontal brick; 3 (and the cell below, 2) vertical: each unit cell once
+        cover = {}
+        for v in range(-3, 9):
+            for u in range(-3, 9):
+                d = (u - v) % 4
+                for c in ([(u, v), (u + 1, v)] if d == 0 else [(u, v), (u, v + 1)] if d == 3 else []):
+                    cover[c] = cover.get(c, 0) + 1
+        self.assertTrue(all(cover[(u, v)] == 1 for u in range(0, 6) for v in range(0, 6)))
 
 
 class TestGolden(unittest.TestCase):

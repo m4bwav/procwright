@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.23.0"
+VERSION = "0.24.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1076,6 +1076,101 @@ def mission_plan(seed, w, h, length=5, locks=2, loops=2, cell=7, valves=0, secre
     return ["".join(r) for r in g], graph
 
 
+def _hbw_tile(seed, kind, sig, variant, n):
+    """One Wang tile of the tileset: a brick 2n x n (kind 'H') or n x 2n ('V') with
+    walls on its rim, a door at the middle of every open unit edge, a room and L
+    corridors from each door to the room. Depends only on (seed, kind, sig, variant)."""
+    bw, bh = (2 * n, n) if kind == "H" else (n, 2 * n)
+    rng = Rng(seed, "hbw-tile", kind, sig, variant)
+    t = [[WALL] * bw for _ in range(bh)]
+    rw, rh = rng.range(2, max(2, bw - 4)), rng.range(2, max(2, bh - 4))
+    rx, ry = rng.range(1, bw - 1 - rw), rng.range(1, bh - 1 - rh)
+    for y in range(ry, ry + rh):
+        for x in range(rx, rx + rw):
+            t[y][x] = FLOOR
+    cx, cy = rx + rw // 2, ry + rh // 2
+    for (dx, dy) in _hbw_doors(kind, sig, n):
+        x, y = dx, dy
+        t[y][x] = FLOOR
+        ix, iy = min(max(x, 1), bw - 2), min(max(y, 1), bh - 2)
+        horiz_first = rng.chance(1, 2)
+        for step in (0, 1):
+            if (step == 0) == horiz_first:
+                while ix != cx:
+                    t[iy][ix] = FLOOR
+                    ix += 1 if cx > ix else -1
+            else:
+                while iy != cy:
+                    t[iy][ix] = FLOOR
+                    iy += 1 if cy > iy else -1
+        t[iy][ix] = FLOOR
+    return t
+
+
+def _hbw_edges(kind):
+    """Unit edges of a brick, in a fixed order: (side, unit index). H has 2 top, 2 bottom,
+    1 left, 1 right; V has 1 top, 1 bottom, 2 left, 2 right."""
+    if kind == "H":
+        return [("N", 0), ("N", 1), ("S", 0), ("S", 1), ("W", 0), ("E", 0)]
+    return [("N", 0), ("S", 0), ("W", 0), ("W", 1), ("E", 0), ("E", 1)]
+
+
+def _hbw_doors(kind, sig, n):
+    bw, bh = (2 * n, n) if kind == "H" else (n, 2 * n)
+    out = []
+    for bit, (side, i) in enumerate(_hbw_edges(kind)):
+        if not sig >> bit & 1:
+            continue
+        m = i * n + n // 2
+        out.append({"N": (m, 0), "S": (m, bh - 1), "W": (0, m), "E": (bw - 1, m)}[side])
+    return out
+
+
+def herringbone(seed, w, h, n=6, variants=4, edge_open=60):
+    """Herringbone Wang tiles (Sean Barrett, 2010). Bricks of 2x1 units lie in a
+    herringbone: unit cell (u, v) belongs to a horizontal brick when (u - v) mod 4 is 0
+    or 1, to a vertical one when it is 2 or 3. Every unit edge between two bricks gets
+    a colour (open or shut) from a coordinate hash, so both bricks see the same colour
+    and the Wang constraint holds by construction, in any order and for any chunk. Each
+    brick takes one of `variants` tiles drawn for its kind and edge signature; the
+    largest connected region is kept."""
+    g = [[WALL] * w for _ in range(h)]
+
+    def edge(ax, ay, bx, by):  # canonical unit edge between unit cells a and b
+        a, b = sorted([(ax, ay), (bx, by)])
+        return hash2((seed, "hbw-edge"), a[0] * 100003 + a[1], b[0] * 100003 + b[1]) * 100 < edge_open
+
+    for v in range(-2, h // n + 3):
+        for u in range(-2, w // n + 3):
+            d = (u - v) % 4
+            if d == 0:
+                kind, cells = "H", [(u, v), (u + 1, v)]
+                nbr = [((u, v - 1), (u, v)), ((u + 1, v - 1), (u + 1, v)), ((u, v + 1), (u, v)),
+                       ((u + 1, v + 1), (u + 1, v)), ((u - 1, v), (u, v)), ((u + 2, v), (u + 1, v))]
+            elif d == 3:
+                kind, cells = "V", [(u, v), (u, v + 1)]
+                nbr = [((u, v - 1), (u, v)), ((u, v + 2), (u, v + 1)), ((u - 1, v), (u, v)),
+                       ((u - 1, v + 1), (u, v + 1)), ((u + 1, v), (u, v)), ((u + 1, v + 1), (u, v + 1))]
+            else:
+                continue
+            sig = sum(1 << i for i, (o, c) in enumerate(nbr) if edge(o[0], o[1], c[0], c[1]))
+            var = int(hash2((seed, "hbw-pick"), u, v) * variants)
+            t = _hbw_tile(seed, kind, sig, var, n)
+            ox, oy = u * n, v * n
+            for ty, row in enumerate(t):
+                y = oy + ty
+                if 0 < y < h - 1:
+                    for tx, c in enumerate(row):
+                        x = ox + tx
+                        if 0 < x < w - 1 and c == FLOOR:
+                            g[y][x] = FLOOR
+    regions = flood_regions(g)
+    if regions:
+        keep = set(max(regions, key=len))
+        g = [[FLOOR if (x, y) in keep else WALL for x in range(w)] for y in range(h)]
+    return ["".join(r) for r in g]
+
+
 GENERATORS = {
     "cave": lambda s, w, h: cave(s, w, h),
     "bsp": lambda s, w, h: bsp(s, w, h),
@@ -1090,6 +1185,7 @@ GENERATORS = {
     "lockkey": lambda s, w, h: lockkey(s, w, h),
     "cyclic": lambda s, w, h: cyclic(s, w, h),
     "mission": lambda s, w, h: mission(s, w, h),
+    "herringbone": lambda s, w, h: herringbone(s, w, h),
 }
 
 
