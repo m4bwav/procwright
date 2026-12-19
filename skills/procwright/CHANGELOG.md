@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.13.0] · 2026-12-18
+- C-20261218-19 · added `sieve` generator to pcg.py: polyomino room sieving (two-pass room fitting from "The Labyrinth", kb/levels.md). A drunkard walk grows one blob polyomino on a 4-tile coarse grid, a greedy sieve cuts it into rectangular room polyominoes (3x3 to 1x1, weighted toward larger), and a random spanning tree over room adjacency places one door per linked wall. Registered in GENERATORS so `range sieve` and `sheet sieve` work. Test proves one region over 7 seeds, floor share, determinism, all-wall output for a too-small map. No existing seeded output moved. pcg.py VERSION 0.11.0 -> 0.13.0 to match plugin.json. because: HANDOFF Next item 2.
+
 ## [0.12.0] · 2026-12-18
 - C-20261218-planet · added `scripts/planet.py` (numpy/scipy/Pillow): whole-planet terrain for 8 archetypes (earthlike, superearth, moon, mars, venus, lava, deadworld, europa) with tectonic plates or stagnant lid, crater SFD N(>D)∝D^-2 with simple/complex transition ∝1/g, relief cap ∝1/g, implicit stream-power and talus erosion, globe and surface renders, height/albedo/emission/normal export, `check` command; kb/planetary-terrain.md; tests/test_planet.py (5). pcg.py unchanged. because: owner's terrain harvest request 2026-12-18 (100 sources + Hesiod), for SpaceDeckBuilder2 planets.
 
