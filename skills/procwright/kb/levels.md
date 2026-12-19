@@ -24,3 +24,5 @@
 
 ## Seen in the field (everscout procgen scan 2026-12-18)
 - Two-pass room fitting: a blueprint pass grows a large polyomino of grid cells (Delaunay, pathfinding or drunkard walk), then a sieving pass decomposes it into room-shaped smaller polyominoes by greedy recursive elimination with weighted shape choice ("The Labyrinth", Unity, https://www.reddit.com/r/Unity3D/comments/1ylnyro/ , blog https://ryancarpenterpf.dev/blog/polyomino-decomp-blog/). The first reply was the sameness complaint ("every level a labyrinth of the same elements"); the maker's answer is zones with their own rules. Candidate for a later `pcg.py` generator; checks as for `bsp`.
+
+- Herringbone Wang tiles (Barrett): rectangular 2x1 tiles in a herringbone hide the grid that square Wang tiles show; edge colours from a coordinate hash make matching order-free. `pcg.py herringbone`.

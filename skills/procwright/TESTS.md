@@ -26,3 +26,5 @@ Test runs for [SKILL.md](SKILL.md). Cases live in `evals/evals.json`. A test pas
 - Cases live as `evals/<id>/` (prompt.md, case.yaml, graders/) generated from `skills/procwright/evals/evals.json`.
 
 Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-18, 0.2.0).
+
+- T-20261219-herringbone · trigger-10 (herringbone Wang tiles) 3/3 with skill, 0/3 baseline, delta +1.00, $2.44 (claude plugin eval, Windows).

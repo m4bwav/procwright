@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.24.0] · 2026-12-19
+- C-20261219-herringbone · added the `herringbone` grid generator (`pcg.herringbone`): Sean Barrett's herringbone Wang tiles. Bricks 2n x n and n x 2n laid by (u - v) mod 4; every unit edge open or shut by a coordinate hash so neighbouring bricks always match; tiles drawn per (kind, edge signature, variant) from their own RNG stream, largest region kept. Works with `range` and `sheet`; pinned in the golden test. Tests: 12 seeds connected and distinct, doors follow the edge signature for all 128 tile keys, the layout covers each unit cell once. Trigger eval trigger-10 3/3 (baseline 0/3). No existing output moved. because: chain steering (new generator concept: herringbone Wang tiles).
+
 ## [0.23.0] · 2026-12-19
 - C-20261219-pano · planet.py 0.2.1: `ground --pano` renders a cylindrical panorama (each column an azimuth, default 150°), e.g. `--w 2880 --h 540` for a side-view colony backdrop; sun disc and sky bodies placed in panorama coordinates; `--hfov` sets the field of view. No other output moved. because: SpaceDeckBuilder2 colony backdrop is a 2880x540 strip.
 
