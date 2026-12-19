@@ -4,6 +4,9 @@ Every change with its reason. Newest first.
 
 ## [Unreleased]
 
+## [0.20.0] · 2026-12-19
+- C-20261219-roads · added `pcg.roads` and the `roads` command: priority-flood drainage rivers carved into an fBm heightmap, towns by Poisson disc on the largest landmass, Delaunay MST roads by slope-cost A* with bridges over rivers and road reuse; `--range N` stats and `--sheet` PNG. Existing outputs unchanged (golden kept). Tests: determinism, glyph set, 12-seed range (connected, flatter than straight lines, some bridges), slope and bridge knobs, CLI. because: owner steering (river/road carving; planet.py already does rivers on a sphere, so roads plus stdlib grid rivers).
+
 ## [0.19.0] · 2026-12-19
 - C-20261219-patrol · added `pcg.patrol` and `populate --patrol K [--leash 8]`: each enemy gets a looped route of K waypoints on floor within the leash (path steps) of its post, kept 3+ steps from every checkpoint P and start S (segments route round that zone), ordered by angle round the post and joined by shortest 4-connected paths back to the post. Own RNG stream, so populate output is unchanged (golden kept). Routes drawn as `,` and listed in the JSON; `--range N --patrol K` adds loop-length stats. range 20 seeds bsp 60x30, K=3: loop length p50 20 (16-24), no static enemies, 0 safe-zone intrusions. Tests: determinism, loops close, unit steps on floor, safe zone over 20 seeds, CLI. because: owner steering (patrol routes between populate checkpoints).
 

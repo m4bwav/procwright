@@ -33,7 +33,7 @@ Ask at most three questions together only if the request leaves them open: what 
 | names, descriptions, quests, loot text | Tracery, Markov, tagged tables | [kb/text-and-tables.md](kb/text-and-tables.md) |
 | is it good, is it samey, does it replay | the evaluation loop | [kb/evaluation.md](kb/evaluation.md) |
 
-Prototype with `PCG`: grid generators cave, bsp, walk, maze, prim, dla, spacecol, rogue, sieve, ruin, lockkey, cyclic, mission (all work with `range` and `sheet`), plus rooms, wfc, noise, erode, voronoi, poisson, lsys, grammar, markov and loot; `populate` places enemies, treasure and checkpoints on any grid by depth from S (`--patrol K` adds looped enemy patrols). Pick one and its options from [kb/generators.md](kb/generators.md); then port to the user's language with the same algorithm. Library picks and licences: [kb/libraries.md](kb/libraries.md).
+Prototype with `PCG`: grid generators cave, bsp, walk, maze, prim, dla, spacecol, rogue, sieve, ruin, lockkey, cyclic, mission (all work with `range` and `sheet`), plus rooms, wfc, noise, erode, roads (rivers plus slope-aware A* roads with bridges), voronoi, poisson, lsys, grammar, markov and loot; `populate` places enemies, treasure and checkpoints on any grid by depth from S (`--patrol K` adds looped enemy patrols). Pick one and its options from [kb/generators.md](kb/generators.md); then port to the user's language with the same algorithm. Library picks and licences: [kb/libraries.md](kb/libraries.md).
 
 ## Step 3: rules that agents get wrong
 
