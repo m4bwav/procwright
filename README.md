@@ -1,5 +1,7 @@
 # procwright
 
+![Eroded, domain-warped simplex terrain: blue sea, green land and grey peaks with hillshading, rendered by pcg.py itself](https://raw.githubusercontent.com/m4bwav/procwright/main/.github/images/banner.jpg)
+
 ![procwright logo: domain-warped ridged noise made by pcg.py](logo.png)
 
 Procedural generation for games and art, with the checks that prove it works. An agent skill for Claude Code, Copilot, Codex, Cursor and Gemini CLI.

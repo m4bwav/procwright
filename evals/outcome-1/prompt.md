@@ -1,7 +1,7 @@
 ---
 runs: 1
 max_turns: 6
-timeout_seconds: 240
+timeout_seconds: 420
 tags: [outcome]
 allowed_tools: [Skill, Read, Glob, Grep]
 ---

@@ -23,6 +23,12 @@ Procedural lessons for [SKILL.md](SKILL.md), carried in from the owner's generat
 - Rule: golden files are recorded from the released build and never regenerated to make a test pass; an output change adds a generator version.
 - Evidence: seeded-random-utilities 2.0.0 replays 322 cases from 1.1.4; rand-seed 3.0.0 silently changed sfc32.
 
+### L-003 · 2026-12-18 · `eval-windows-no-shell`
+- Trigger: procwright 0.2.0 eval run.
+- Hypothesis: `claude plugin eval` cannot run cases that grant Bash on Windows; `--case` keeps only the last glob given.
+- Rule: run trigger, decoy and outcome cases on Windows without `--allow-tools`; run action cases on Linux or macOS. Use one `--case` glob per call.
+- Evidence: every run refused with "sandbox required but unavailable"; two `--case` flags ran only outcome-1.
+
 ### L-002 · 2026-12-18 · `mono-float-double`
 - Trigger: UniverseGenerator capture on Unity 6000.6.0f1.
 - Rule: compute in double and round once; never compare single-precision float results across editor and player.

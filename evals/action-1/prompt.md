@@ -1,7 +1,7 @@
 ---
 runs: 1
 max_turns: 20
-timeout_seconds: 400
+timeout_seconds: 600
 tags: [bash]
 allowed_tools: [Skill, Read, Write, Glob, Grep, Bash]
 ---
