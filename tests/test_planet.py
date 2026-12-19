@@ -1,6 +1,7 @@
 """Tests for planet.py (needs numpy, scipy, Pillow; skipped without them).
 Provenance: written for procwright 2026-12-18, terrain harvest.
-Harvest ids: hesiod (https://github.com/ottolink-dev/Hesiod), top100 (https://www.redblobgames.com/maps/terrain-from-noise/)."""
+Harvest ids: hesiod (https://github.com/ottolink-dev/Hesiod), top100 (https://www.redblobgames.com/maps/terrain-from-noise/).
+Harvest id hesiod-coast (https://github.com/otto-link/Hesiod): coast_profile test, 2026-12-19."""
 import os, sys, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "skills", "procwright", "scripts"))
