@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.18.1"
+VERSION = "0.19.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -1857,6 +1857,65 @@ def populate(seed, g, enemies=8, treasure=4, spawns=2, ramp=1.5, safe=0.15, gap=
     return ["".join(r) for r in g], stats
 
 
+def patrol(seed, g, points=3, leash=8, keep=3):
+    """Looped patrol routes for every enemy (m) on a populated grid. Each enemy gets `points`
+    waypoints on floor within `leash` path steps of its post, at least `keep` steps from any
+    checkpoint P or start S (checkpoints stay safe; paths route round that zone); waypoints are ordered by angle round the
+    post and joined by shortest 4-connected paths, closing the loop back at the post.
+    Own RNG stream, so populate output never moves. Returns (routes, stats); each route is the
+    full cell list, first cell = post, last step returns to it."""
+    rng = Rng(seed, "patrol")
+    h, w = len(g), len(g[0])
+    walk = lambda c: 0 <= c[0] < w and 0 <= c[1] < h and g[c[1]][c[0]] != WALL
+
+    def bfs(src, limit=None, avoid=()):
+        prev, q, i = {src: None}, [src], 0
+        dist = {src: 0}
+        while i < len(q):
+            c = q[i]; i += 1
+            if limit is not None and dist[c] >= limit:
+                continue
+            for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)):
+                if n not in prev and walk(n) and n not in avoid:
+                    prev[n] = c; dist[n] = dist[c] + 1; q.append(n)
+        return dist, prev
+
+    safe = [(x, y) for y in range(h) for x in range(w) if g[y][x] in "PS"]
+    near = {}
+    for s in safe:
+        for c, d in bfs(s, keep)[0].items():
+            near[c] = min(near.get(c, d), d)
+    posts = [(x, y) for y in range(h) for x in range(w) if g[y][x] == "m"]
+    routes, lens, spans, intr = [], [], [], 0
+    for post in posts:
+        avoid = {c for c in near if c != post}
+        dist, _ = bfs(post, leash, avoid)
+        cands = sorted(c for c, d in dist.items() if d >= 2 and c not in near and g[c[1]][c[0]] != "m")
+        picks = []
+        for _ in range(min(points, len(cands))):
+            c = cands.pop(rng.below(len(cands)))
+            picks.append(c)
+        picks.sort(key=lambda c: (math.atan2(c[1] - post[1], c[0] - post[0]), c))
+        route, cur = [post], post
+        for tgt in picks + [post]:
+            _, prev = bfs(cur, None, avoid)
+            seg, c = [], tgt
+            while c != cur:
+                seg.append(c); c = prev[c]
+            route += seg[::-1]
+            cur = tgt
+        routes.append(route)
+        lens.append(len(route) - 1)
+        spans.append(max(dist.get(c, leash) for c in route) if len(route) > 1 else 0)
+        intr += sum(1 for c in route[1:-1] if c in avoid)
+    sl = sorted(lens)
+    stats = {"routes": len(routes), "static": sum(1 for n in lens if n == 0),
+             "loop_len_p50": sl[len(sl) // 2] if sl else None, "loop_len_max": sl[-1] if sl else None,
+             "span_max": max(spans) if spans else None, "safe_intrusions": intr,
+             "covered_cells": len({c for r in routes for c in r})}
+    return routes, stats
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -2013,6 +2072,9 @@ def main(argv=None):
     s.add_argument("--ramp", type=float, default=1.5, help="enemy weight exponent on depth (0 = flat)")
     s.add_argument("--safe", type=float, default=0.15, help="no enemies within this depth fraction of S")
     s.add_argument("--range", type=int, metavar="N", help="with --gen: stats over seeds 1..N instead of one grid")
+    s.add_argument("--patrol", type=int, default=0, metavar="K",
+                   help="give each enemy a looped patrol of K waypoints (drawn as ',' on floor; routes in JSON)")
+    s.add_argument("--leash", type=int, default=8, help="patrol waypoints within this many steps of the post")
     s.add_argument("--out")
 
     s = sub.add_parser("determinism", help="run a pcg.py command twice and compare")
@@ -2203,19 +2265,39 @@ def main(argv=None):
         if a.range:
             if not a.gen:
                 p.error("populate: --range needs --gen")
-            rows = [populate(sd, GENERATORS[a.gen](sd, a.width, a.height), **kw)[1] for sd in range(1, a.range + 1)]
+            rows, pats = [], []
+            for sd in range(1, a.range + 1):
+                out, st = populate(sd, GENERATORS[a.gen](sd, a.width, a.height), **kw)
+                rows.append(st)
+                if a.patrol:
+                    pats.append(patrol(sd, out, a.patrol, a.leash)[1])
             far = sorted(r["enemy_thirds"][2] / max(1, r["enemies"]) for r in rows)
             dep = sorted(r["enemy_depth_p50"] or 0 for r in rows)
-            print(json.dumps({"seeds": a.range, "enemies_placed_min": min(r["enemies"] for r in rows),
+            res = {"seeds": a.range, "enemies_placed_min": min(r["enemies"] for r in rows),
                               "treasure_placed_min": min(r["treasure"] for r in rows),
                               "far_third_share_p50": round(far[len(far) // 2], 3),
                               "enemy_depth_p50": round(dep[len(dep) // 2], 3),
                               "min_enemy_depth": min(r["min_enemy_depth"] or 0 for r in rows),
                               "treasure_dead_end_share": round(sum(r["treasure_dead_ends"] for r in rows) /
-                                                               max(1, sum(r["treasure"] for r in rows)), 3)}))
+                                                               max(1, sum(r["treasure"] for r in rows)), 3)}
+            if pats:
+                ln = sorted(q["loop_len_p50"] or 0 for q in pats)
+                res["patrol"] = {"loop_len_p50": ln[len(ln) // 2], "loop_len_min": ln[0], "loop_len_max": ln[-1],
+                                 "static_total": sum(q["static"] for q in pats),
+                                 "safe_intrusions_total": sum(q["safe_intrusions"] for q in pats)}
+            print(json.dumps(res))
             return 0
         g = GENERATORS[a.gen](a.seed, a.width, a.height) if a.gen else read_grid(a.grid, p)
         out, st = populate(a.seed, g, **kw)
+        if a.patrol and "error" not in st:
+            routes, st["patrol"] = patrol(a.seed, out, a.patrol, a.leash)
+            st["routes"] = [[list(c) for c in r] for r in routes]
+            out = [list(r) for r in out]
+            for r in routes:
+                for x, y in r:
+                    if out[y][x] == FLOOR:
+                        out[y][x] = ","
+            out = ["".join(r) for r in out]
         print(json.dumps(st))
         if a.out:
             emit_grid(out, a.out)
