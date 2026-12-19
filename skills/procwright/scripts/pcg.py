@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.57.0"
+VERSION = "0.58.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -7710,6 +7710,208 @@ def kakuro_range(n, w, h, white, sym, tries, edits):
             "white_p50": p50(wh), "runs_p50": p50(rn)}
 
 
+
+# --- racetrack: closed spline circuit from a perturbed convex hull ---------------------------
+
+def _rt_hull(pts):
+    """Andrew monotone chain, counter-clockwise, no collinear points."""
+    pts = sorted(set(pts))
+    if len(pts) < 3:
+        return pts
+    cross = lambda o, a, b: (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+    lo, hi = [], []
+    for q in pts:
+        while len(lo) >= 2 and cross(lo[-2], lo[-1], q) <= 0:
+            lo.pop()
+        lo.append(q)
+    for q in reversed(pts):
+        while len(hi) >= 2 and cross(hi[-2], hi[-1], q) <= 0:
+            hi.pop()
+        hi.append(q)
+    return lo[:-1] + hi[:-1]
+
+
+def _rt_seg_cross(p1, p2, p3, p4):
+    """Proper or touching intersection of segments p1p2 and p3p4."""
+    def o(a, b, c):
+        v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+        return (v > 1e-12) - (v < -1e-12)
+
+    def on(a, b, c):
+        return (min(a[0], b[0]) - 1e-12 <= c[0] <= max(a[0], b[0]) + 1e-12 and
+                min(a[1], b[1]) - 1e-12 <= c[1] <= max(a[1], b[1]) + 1e-12)
+    d1, d2, d3, d4 = o(p3, p4, p1), o(p3, p4, p2), o(p1, p2, p3), o(p1, p2, p4)
+    if d1 * d2 < 0 and d3 * d4 < 0:
+        return True
+    return ((d1 == 0 and on(p3, p4, p1)) or (d2 == 0 and on(p3, p4, p2)) or
+            (d3 == 0 and on(p1, p2, p3)) or (d4 == 0 and on(p1, p2, p4)))
+
+
+def _rt_self_crossings(poly):
+    """Pairs of non-adjacent edges of a closed polyline that touch or cross (brute force)."""
+    n, out = len(poly), []
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue
+            if _rt_seg_cross(a, b, poly[j], poly[(j + 1) % n]):
+                out.append((i, j))
+    return out
+
+
+def _rt_catmull(ctrl, per):
+    """Closed uniform Catmull-Rom through every control point, `per` samples per span."""
+    n, out = len(ctrl), []
+    for i in range(n):
+        p0, p1, p2, p3 = ctrl[i - 1], ctrl[i], ctrl[(i + 1) % n], ctrl[(i + 2) % n]
+        for k in range(per):
+            t = k / float(per)
+            t2, t3 = t * t, t * t * t
+            out.append(tuple(0.5 * (2 * p1[d] + (-p0[d] + p2[d]) * t
+                                    + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t2
+                                    + (-p0[d] + 3 * p1[d] - 3 * p2[d] + p3[d]) * t3) for d in (0, 1)))
+    return out
+
+
+def _rt_turn(p, q, r):
+    """Signed heading change at q in degrees (left positive)."""
+    a1 = math.atan2(q[1] - p[1], q[0] - p[0])
+    a2 = math.atan2(r[1] - q[1], r[0] - q[0])
+    return (math.degrees(a2 - a1) + 540.0) % 360.0 - 180.0
+
+
+def _rt_signed_area(poly):
+    return sum(poly[i - 1][0] * poly[i][1] - poly[i][0] * poly[i - 1][1] for i in range(len(poly))) / 2.0
+
+
+def racetrack(seed, w=100.0, h=60.0, points=12, rough=0.35, min_dist=8.0, max_turn=100.0, per=12, tries=40):
+    """Closed racing circuit. Random points -> convex hull -> a displaced midpoint inserted in every
+    hull edge (up to `rough` x edge length, in or out) -> control points pushed apart to `min_dist`
+    -> control corners turning more than `max_turn` degrees eased toward their neighbours -> closed
+    Catmull-Rom spline. A spline that touches itself or leaves the box is re-rolled (up to `tries`),
+    so the result is always a simple counter-clockwise loop inside the w x h box."""
+    if points < 3 or w <= 0 or h <= 0 or per < 2:
+        raise ValueError("need points >= 3, positive size and per >= 2")
+    for attempt in range(tries):
+        rng = Rng(seed, "racetrack", attempt)
+        pts = [(rng.unit() * w * 0.8 + w * 0.1, rng.unit() * h * 0.8 + h * 0.1) for _ in range(points)]
+        hull = _rt_hull(pts)
+        if len(hull) < 3:
+            continue
+        ctrl = []
+        for i, a in enumerate(hull):
+            b = hull[(i + 1) % len(hull)]
+            ex, ey = b[0] - a[0], b[1] - a[1]
+            ln = math.hypot(ex, ey)
+            off = (rng.unit() * 2 - 1) * rough * ln
+            ctrl.append(a)
+            ctrl.append(((a[0] + b[0]) / 2 + ey / ln * off, (a[1] + b[1]) / 2 - ex / ln * off))
+        for _ in range(4):
+            for i in range(len(ctrl)):
+                for j in range(i + 1, len(ctrl)):
+                    dx, dy = ctrl[j][0] - ctrl[i][0], ctrl[j][1] - ctrl[i][1]
+                    d = math.hypot(dx, dy)
+                    if 0 < d < min_dist:
+                        s = (min_dist - d) / d / 2
+                        ctrl[i] = (ctrl[i][0] - dx * s, ctrl[i][1] - dy * s)
+                        ctrl[j] = (ctrl[j][0] + dx * s, ctrl[j][1] + dy * s)
+            for i in range(len(ctrl)):
+                p, q, r = ctrl[i - 1], ctrl[i], ctrl[(i + 1) % len(ctrl)]
+                if abs(_rt_turn(p, q, r)) > max_turn:
+                    ctrl[i] = ((p[0] + r[0]) / 4 + q[0] / 2, (p[1] + r[1]) / 4 + q[1] / 2)
+        ctrl = [(min(max(x, 0.0), w), min(max(y, 0.0), h)) for x, y in ctrl]
+        path = _rt_catmull(ctrl, per)
+        if _rt_signed_area(path) < 0:
+            path.reverse()
+            ctrl.reverse()
+        if all(0 <= x <= w and 0 <= y <= h for x, y in path) and not _rt_self_crossings(path) and \
+                min(math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]) for i in range(len(path))) > 0:
+            return {"seed": str(seed), "w": w, "h": h, "attempt": attempt,
+                    "control": [[round(x, 3), round(y, 3)] for x, y in ctrl],
+                    "path": [[round(x, 3), round(y, 3)] for x, y in path]}
+    raise ValueError("no simple track in %d tries; lower --rough or --max-turn" % tries)
+
+
+def racetrack_stats(tr, corner_turn=4.0, min_radius=6.0):
+    """Re-checks a track from its path alone: simple closed loop (brute-force edge crossings), inside
+    the box, counter-clockwise, total heading change 360. Radius per sample is mean segment length
+    over the turn in radians; a corner is a run of samples turning over `corner_turn` degrees each;
+    tightest radius, longest straight, left/right corners. Radii under `min_radius` are counted, not
+    rule breaks."""
+    p = [tuple(v) for v in tr["path"]]
+    n, breaks = len(p), []
+    if n < 3:
+        return {"rule_breaks": ["fewer than 3 points"]}
+    cr = _rt_self_crossings(p)
+    if cr:
+        breaks.append("self-crossing edges %s" % (cr[:3],))
+    if any(not (0 <= x <= tr["w"] and 0 <= y <= tr["h"]) for x, y in p):
+        breaks.append("point outside the box")
+    if _rt_signed_area(p) <= 0:
+        breaks.append("not counter-clockwise")
+    seg = [math.hypot(p[(i + 1) % n][0] - p[i][0], p[(i + 1) % n][1] - p[i][1]) for i in range(n)]
+    if min(seg) <= 0:
+        return {"rule_breaks": breaks + ["repeated point"]}
+    turns = [_rt_turn(p[i - 1], p[i], p[(i + 1) % n]) for i in range(n)]
+    total = sum(turns)
+    if abs(total - 360.0) > 1e-3:
+        breaks.append("total turning %.2f, not 360" % total)
+    radii = []
+    for i in range(n):
+        t = math.radians(abs(turns[i]))
+        if t > 1e-9:
+            radii.append((seg[i - 1] + seg[i]) / 2 / t)
+    sharp = [abs(t) > corner_turn for t in turns]
+    corners = []
+    if all(sharp):
+        corners = [(0, n)]
+    elif any(sharp):
+        start = sharp.index(False)
+        i = 0
+        while i < n:
+            if sharp[(start + i) % n]:
+                j = i
+                while j < n and sharp[(start + j) % n]:
+                    j += 1
+                corners.append(((start + i) % n, j - i))
+                i = j
+            else:
+                i += 1
+    left = sum(1 for c0, ln in corners if sum(turns[(c0 + k) % n] for k in range(ln)) >= 0)
+    run, best = 0.0, 0.0
+    for i in range(2 * n):
+        if not sharp[i % n]:
+            run += seg[i % n]
+            best = max(best, run)
+        else:
+            run = 0.0
+    return {"rule_breaks": breaks, "points": n, "length": round(sum(seg), 2),
+            "corners": len(corners), "left": left, "right": len(corners) - left,
+            "tightest_radius": round(min(radii), 2) if radii else None,
+            "tight_samples": sum(1 for r in radii if r < min_radius),
+            "longest_straight": round(min(best, sum(seg)), 2),
+            "total_turn": round(total, 3)}
+
+
+def racetrack_ascii(tr, cols=60, rows=24):
+    """Text render: '#' track on '.' ground, 'S' at the first sample, y up."""
+    g = [["."] * cols for _ in range(rows)]
+    p = tr["path"]
+
+    def cell(x, y):
+        return rows - 1 - min(rows - 1, int(y / tr["h"] * rows)), min(cols - 1, int(x / tr["w"] * cols))
+    for i in range(len(p)):
+        a, b = p[i], p[(i + 1) % len(p)]
+        for k in range(8):
+            t = k / 8.0
+            r, c = cell(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
+            g[r][c] = "#"
+    r, c = cell(*p[0])
+    g[r][c] = "S"
+    return ["".join(row) for row in g]
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="pcg.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--version", action="version", version=VERSION)
@@ -7799,6 +8001,17 @@ def main(argv=None):
     s.add_argument("--mode", choices=PIECE_MODES, default="bag7")
     s.add_argument("--stats", action="store_true", help="stats only, no sequence")
     s.add_argument("--compare", type=int, default=0, help="compare every mode over seeds 1..N")
+
+    s = sub.add_parser("racetrack", help="closed racing circuit: perturbed convex hull, Catmull-Rom spline, no self-crossing, corner/curvature stats")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--size", default="100x60", help="box WxH")
+    s.add_argument("--points", type=int, default=12)
+    s.add_argument("--rough", type=float, default=0.35, help="midpoint displacement as a share of hull edge length")
+    s.add_argument("--min-dist", type=float, default=8.0)
+    s.add_argument("--max-turn", type=float, default=100.0, help="ease control corners turning more than this (degrees)")
+    s.add_argument("--json", action="store_true", help="print control points and path")
+    s.add_argument("--stats", action="store_true", help="stats only")
+    s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
 
     s = sub.add_parser("platform", help="Spelunky-style platformer level: room-grid solution path, random chunks, jump-reachability check and repair")
     s.add_argument("--seed", default="0")
@@ -8524,6 +8737,36 @@ def main(argv=None):
         res = piece_stats(seq)
         if not a.stats:
             res["sequence"] = "".join(seq)
+        print(json.dumps(res))
+    elif a.cmd == "racetrack":
+        try:
+            tw, th = (float(v) for v in a.size.lower().split("x"))
+            kw = dict(w=tw, h=th, points=a.points, rough=a.rough, min_dist=a.min_dist, max_turn=a.max_turn)
+            if a.range:
+                rows, shapes = [], set()
+                for sd in range(1, a.range + 1):
+                    tr = racetrack(sd, **kw)
+                    shapes.add(json.dumps(tr["path"]))
+                    st = racetrack_stats(tr)
+                    st["attempt"] = tr["attempt"]
+                    rows.append(st)
+                med = lambda k: sorted(r[k] for r in rows)[len(rows) // 2]
+                print(json.dumps({"seeds": a.range, "distinct": len(shapes),
+                                  "rule_breaks": sum(len(r["rule_breaks"]) for r in rows),
+                                  "corners_p50": med("corners"), "corners_min": min(r["corners"] for r in rows),
+                                  "corners_max": max(r["corners"] for r in rows), "length_p50": med("length"),
+                                  "tightest_radius_p50": med("tightest_radius"),
+                                  "longest_straight_p50": med("longest_straight"),
+                                  "rerolled": sum(1 for r in rows if r["attempt"])}))
+                return 0
+            tr = racetrack(a.seed, **kw)
+        except ValueError as e:
+            p.error("racetrack: %s" % e)
+        res = racetrack_stats(tr)
+        if a.json:
+            res.update(control=tr["control"], path=tr["path"])
+        elif not a.stats:
+            print(chr(10).join(racetrack_ascii(tr)))
         print(json.dumps(res))
     elif a.cmd == "platform":
         try:

@@ -1437,6 +1437,31 @@ class TestPlatform(unittest.TestCase):
         self.assertRaises(ValueError, pcg.platform, 1, 2, 2, 6, 8)
 
 
+class TestRacetrack(unittest.TestCase):
+    def test_deterministic_simple_valid(self):
+        self.assertEqual(pcg.racetrack(7), pcg.racetrack(7))
+        self.assertNotEqual(pcg.racetrack(7)["path"], pcg.racetrack(8)["path"])
+        for kw in ({}, {"rough": 0.6, "points": 20}):
+            for sd in range(1, 31):
+                tr = pcg.racetrack(sd, **kw)
+                st = pcg.racetrack_stats(tr)
+                self.assertEqual(st["rule_breaks"], [], (sd, kw))
+                self.assertGreaterEqual(st["corners"], 3)
+
+    def test_checker_rejects_bad_loops(self):
+        eight = {"w": 10, "h": 10, "path": [[0, 0], [10, 10], [10, 0], [0, 10]]}
+        self.assertTrue(any("self-crossing" in b for b in pcg.racetrack_stats(eight)["rule_breaks"]))
+        cw = {"w": 10, "h": 10, "path": [[0, 0], [0, 10], [10, 10], [10, 0]]}
+        self.assertIn("not counter-clockwise", pcg.racetrack_stats(cw)["rule_breaks"])
+        sq = {"w": 10, "h": 10, "path": [[0, 0], [5, 0], [10, 0], [10, 5], [10, 10], [5, 10], [0, 10], [0, 5]]}
+        st = pcg.racetrack_stats(sq)
+        self.assertEqual((st["rule_breaks"], st["corners"], st["left"], st["length"]), ([], 4, 4, 40.0))
+
+    def test_bad_args(self):
+        self.assertRaises(ValueError, pcg.racetrack, 1, 100, 60, 2)
+        self.assertRaises(ValueError, pcg.racetrack, 1, 100, 60, 12, 5.0, 8.0, 100.0, 12, 1)
+
+
 class TestPieces(unittest.TestCase):
     def test_deterministic_and_modes(self):
         for m in pcg.PIECE_MODES:
