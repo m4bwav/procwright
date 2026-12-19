@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.19.0"
+VERSION = "0.21.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -551,6 +551,9 @@ def grid_metrics(g):
         m["solve_steps"] = keylock(g)["steps"]
         if any(ch in "<>" for r in g for ch in r):
             m["valves"] = sum(r.count("<") + r.count(">") for r in g)
+        if any("%" in r for r in g):
+            m["secrets"] = sum(r.count("%") for r in g)
+            m["solve_steps_no_secrets"] = keylock(g, secrets=False)["steps"]
     return m
 
 
@@ -873,7 +876,7 @@ def cyclic(seed, w, h, cell=4):
     return ["".join(r) for r in g]
 
 
-def mission_graph(seed, length=4, locks=2, loops=1):
+def mission_graph(seed, length=4, locks=2, loops=1, valves=0):
     """Dormans-style mission graph by rewriting, before any space exists. Start:
     S - t1 .. t`length` - E (a chain of task nodes). Rule `lock` (applied `locks`
     times, earliest edge first): turn a main-path edge after the previous lock
@@ -881,8 +884,11 @@ def mission_graph(seed, length=4, locks=2, loops=1):
     the previous lock and this one. Rule `loop` (applied `loops` times): beside an
     unlocked main-path edge u-v add two nodes x, y as u - x - y - v, an even
     4-cycle that a grid can embed. Locked edges are never on a loop, so every lock
-    is a bridge: a true gate. Returns {"nodes": [kind], "edges": [(a, b, door)],
-    "rules": [applied rule names]}; kind is S, E, t, or a key letter."""
+    is a bridge: a true gate. Rule `valve` (applied `valves` times, at most once per
+    loop): mark a loop to get a one-way valve on its side path when rendered, so the
+    side path is a return shortcut (Dormans valve). Returns {"nodes": [kind],
+    "edges": [(a, b, door)], "rules": [applied rule names], "loops": [[u, x, y, v]],
+    "valve_loops": [loop index]}; kind is S, E, t, or a key letter."""
     rng = Rng(seed, "mission")
     nodes = ["S"] + ["t"] * length + ["E"]
     main = list(range(len(nodes)))
@@ -898,13 +904,20 @@ def mission_graph(seed, length=4, locks=2, loops=1):
         rules.append("lock")
         prev = c + 1
     free = [i for i in range(len(main) - 1) if not edges[i][2]]
+    cycles = []
     for i in sorted(rng.shuffle(free)[:loops]):
         u, v = edges[i][0], edges[i][1]
         nodes += ["t", "t"]
         x, y = len(nodes) - 2, len(nodes) - 1
         edges += [[u, x, ""], [x, y, ""], [y, v, ""]]
         rules.append("loop")
-    return {"nodes": nodes, "edges": [tuple(e) for e in edges], "rules": rules}
+        cycles.append([u, x, y, v])
+    vl = []
+    if valves and cycles:  # own stream: graphs without valves are unchanged
+        vl = sorted(Rng(seed, "mission", "valve").shuffle(list(range(len(cycles))))[:valves])
+        rules += ["valve"] * len(vl)
+    return {"nodes": nodes, "edges": [tuple(e) for e in edges], "rules": rules,
+            "loops": cycles, "valve_loops": vl}
 
 
 def _embed(graph, cols, rows, rng, cap=20000):
@@ -951,14 +964,25 @@ def _embed(graph, cols, rows, rng, cap=20000):
     return pos if go(0) else None
 
 
-def mission(seed, w, h, length=5, locks=2, loops=2, cell=7):
+def mission(seed, w, h, length=5, locks=2, loops=2, cell=7, valves=0, secrets=0):
+    """Grid only; see mission_plan for the graph."""
+    return mission_plan(seed, w, h, length, locks, loops, cell, valves, secrets)[0]
+
+
+def mission_plan(seed, w, h, length=5, locks=2, loops=2, cell=7, valves=0, secrets=0):
     """Mission graph rendered onto rooms (Dormans: mission first, then space). A
     `mission_graph` is embedded on a coarse grid of `cell`-tile cells, one room per
     node with a random inset, one corridor per edge; a door edge gets its door
     glyph where the corridor crosses the cell boundary, a key node holds its key.
     Graph edges are the only connections, so locks stay true gates and loops stay
     loops. If the graph does not fit, loops then locks then length are dropped;
-    a grid too small for S and E stays all wall. `keylock` checks it."""
+    a grid too small for S and E stays all wall. `keylock` checks it.
+    `valves`: valve loops get `>`/`<` on a horizontal side-path corridor, pointing
+    from the deeper node back toward S, so the side path is one-way home.
+    `secrets`: hidden shortcuts `%` between rooms on 4-adjacent cells that share a
+    lock region but are 3+ graph steps apart (never across a door, so gates hold).
+    Returns (grid, graph): graph has nodes, edges [a, b, kind] (kind "" corridor,
+    A-Z door, ">" valve passable only from a to b, "%" secret), rules and pos."""
     g = [[WALL] * w for _ in range(h)]
     cols, rows = (w - 1) // cell, (h - 1) // cell
     rng = Rng(seed, "mission", "embed")
@@ -967,12 +991,49 @@ def mission(seed, w, h, length=5, locks=2, loops=2, cell=7):
         L, k, o = tries[-1]
         tries.append((L, k, o - 1) if o else (L, k - 1, 0) if k else (L - 1, 0, 0))
     for L, k, o in tries:
-        mg = mission_graph(seed, L, k, o)
+        mg = mission_graph(seed, L, k, o, min(valves, o))
         pos = _embed(mg, cols, rows, rng) if cols * rows >= 2 else None
         if pos:
             break
     else:
-        return ["".join(r) for r in g]
+        return ["".join(r) for r in g], None
+    edges = [list(e) for e in mg["edges"]]
+    for li in mg["valve_loops"]:
+        u, x, y, v = mg["loops"][li]
+        for a, b in ((v, y), (y, x), (x, u)):  # side path, walked home: deeper to shallower
+            if pos[a][1] == pos[b][1]:
+                e = next(e for e in edges if {e[0], e[1]} == {a, b})
+                e[0], e[1], e[2] = a, b, ">"
+                break
+    if secrets:
+        srng = Rng(seed, "mission", "secret")
+        adj = collections.defaultdict(set)
+        for a, b, d in edges:
+            if d in ("", ">"):
+                adj[a].add(b)
+                adj[b].add(a)
+        at = {c: u for u, c in pos.items()}
+
+        def dist(a):
+            d, q = {a: 0}, collections.deque([a])
+            while q:
+                x = q.popleft()
+                for y in sorted(adj[x]):
+                    if y not in d:
+                        d[y] = d[x] + 1
+                        q.append(y)
+            return d
+        linked = {frozenset((a, b)) for a, b, _ in edges}
+        cand = []
+        for u in sorted(pos):
+            du = dist(u)
+            cx, cy = pos[u]
+            for c in ((cx + 1, cy), (cx, cy + 1)):
+                v = at.get(c)
+                if v is not None and frozenset((u, v)) not in linked and du.get(v, 0) >= 3:
+                    cand.append((u, v))
+        for u, v in srng.shuffle(cand)[:secrets]:
+            edges.append([u, v, "%"])
     rect = {}
     for u, (cx, cy) in pos.items():
         x0, y0 = cx * cell + 1, cy * cell + 1
@@ -985,8 +1046,10 @@ def mission(seed, w, h, length=5, locks=2, loops=2, cell=7):
         for ty in range(y0, y1 + 1):
             for tx in range(x0, x1 + 1):
                 g[ty][tx] = FLOOR
-    for a, b, door in mg["edges"]:
+    for a, b, door in edges:
         (ax, ay), (bx, by) = pos[a], pos[b]
+        if door == ">" and ax > bx:
+            door = "<"
         if (ax, ay) > (bx, by):
             a, b, ax, ay, bx, by = b, a, bx, by, ax, ay
         ma, mb = rect[a][4], rect[b][4]
@@ -1008,7 +1071,9 @@ def mission(seed, w, h, length=5, locks=2, loops=2, cell=7):
             spots = [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1) if (x, y) != mid]
             x, y = spots[rng.below(len(spots))] if spots else mid
             g[y][x] = kind
-    return ["".join(r) for r in g]
+    graph = {"nodes": mg["nodes"], "edges": edges, "rules": mg["rules"] + ["secret"] * sum(
+        e[2] == "%" for e in edges), "pos": {str(u): list(c) for u, c in sorted(pos.items())}}
+    return ["".join(r) for r in g], graph
 
 
 GENERATORS = {
@@ -1483,10 +1548,10 @@ def _valve_ok(ch, dx):
     return ch not in "<>" or dx == (1 if ch == ">" else -1)
 
 
-def keylock(g):
+def keylock(g, secrets=True):
     """BFS over (cell, keys held). Grid: # wall, S start, E exit, a-z key, A-Z door opened by its
     lower-case key (no door S or E), > and < one-way valves (enter and leave only moving
-    in the arrow's direction). Returns steps to E and the keys picked up on that path, or None if unsolvable."""
+    in the arrow's direction), % secret passage (walkable; a wall when secrets=False). Returns steps to E and the keys picked up on that path, or None if unsolvable."""
     start = goal = None
     for y, row in enumerate(g):
         for x, ch in enumerate(row):
@@ -1513,7 +1578,7 @@ def keylock(g):
             ch = g[ny][nx]
             if not (_valve_ok(ch, nx - x) and _valve_ok(g[y][x], nx - x)):
                 continue
-            if ch == WALL or (ch not in "SE" and "A" <= ch <= "Z" and not keys >> (ord(ch) - 65) & 1):
+            if ch == WALL or (ch == "%" and not secrets) or (ch not in "SE" and "A" <= ch <= "Z" and not keys >> (ord(ch) - 65) & 1):
                 continue
             nk = keys | (1 << (ord(ch) - 97)) if "a" <= ch <= "z" else keys
             st = ((nx, ny), nk)
@@ -2153,6 +2218,13 @@ def main(argv=None):
         s.add_argument("--width", type=int, default=60)
         s.add_argument("--height", type=int, default=30)
         s.add_argument("--out")
+        if name == "mission":
+            s.add_argument("--length", type=int, default=5)
+            s.add_argument("--locks", type=int, default=2)
+            s.add_argument("--loops", type=int, default=2)
+            s.add_argument("--valves", type=int, default=0, help="one-way valves on loop side paths")
+            s.add_argument("--secrets", type=int, default=0, help="hidden shortcuts %% inside a lock region")
+            s.add_argument("--json", action="store_true", help="print the mission graph and grid as JSON")
 
     s = sub.add_parser("wfc", help="simple tiled WFC")
     s.add_argument("tileset")
@@ -2314,6 +2386,18 @@ def main(argv=None):
             print(json.dumps({k: v for k, v in res.items() if k != "points"}))
         else:
             print(text)
+    elif a.cmd == "mission":
+        grid, graph = mission_plan(a.seed, a.width, a.height, a.length, a.locks, a.loops,
+                                   valves=a.valves, secrets=a.secrets)
+        if a.json:
+            text = json.dumps({"graph": graph, "grid": grid, "keylock": keylock(grid) if graph else None})
+            if a.out:
+                with open(a.out, "w", encoding="utf-8") as f:
+                    f.write(text)
+            else:
+                print(text)
+        else:
+            emit_grid(grid, a.out)
     elif a.cmd in GENERATORS:
         emit_grid(GENERATORS[a.cmd](a.seed, a.width, a.height), a.out)
     elif a.cmd == "wfc":
