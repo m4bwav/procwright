@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.58.0] · 2026-12-19
+- C-20261219-racetrack · New `racetrack` command: closed racing circuits. Random points, convex hull (monotone chain), a displaced midpoint per hull edge, control points pushed apart, sharp control corners eased, closed Catmull-Rom spline; re-rolled (up to 40 tries) until the sampled loop is simple and inside the box. `racetrack_stats` re-checks from the path (brute-force crossings, box, counter-clockwise, total turning 360) and gives corners, left/right, tightest radius, longest straight. `--range 50`: 0 rule breaks, 50 distinct, corners p50 10. No existing output moved.
+- T-20261219-racetrack · TestRacetrack: deterministic, simple and valid over 30 seeds in two settings, checker catches a figure-eight and a clockwise loop, hand square stats, bad args; trigger-42 eval case.
+
 ## [0.57.0] · 2026-12-19
 - C-20261219-platform · New `platform` command: Spelunky-style side-view levels. A solution path through a room grid (start in the top row, wander, drop, exit in the bottom row; drop gaps offset so a fall lands in each room), side rooms opened at random, rooms filled with ledges and floor blocks, then a 0-1 BFS of platformer moves (walk, fall, jump up to `--jump`, across up to `--reach`) must reach E from S; the break room and its predecessor are re-rolled, then cleared to bare floor. `platform_stats` re-checks from the text (one S/E, solid border, E reachable, path steps adjacent and downward, every path room stood in) and gives fewest jumps. `--range 50`: 0 rule breaks, 50 distinct, jumps p50 4. No existing output moved.
 - T-20261219-platform · TestPlatform: deterministic and valid over 20 seeds, harsh physics forces cleared rooms and still passes, checker rejects a wall, jump height gates a 2-high step, small grids; trigger-41 eval case.

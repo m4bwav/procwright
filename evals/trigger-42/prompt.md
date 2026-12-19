@@ -1,0 +1,1 @@
+I'm building a top-down arcade racer and want a fresh circuit every run from a seed. My random spline loops sometimes cross over themselves or have hairpins nobody can drive. How should I generate closed tracks that never self-intersect and measure how many corners and how tight they are?
