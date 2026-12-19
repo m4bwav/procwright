@@ -1,0 +1,1 @@
+Write me a seeded city street generator: grow roads from the centre with highways and side streets, snap near-misses to intersections, keep the road graph planar, and pull out the city blocks. Prove over many seeds that no roads cross and everything connects.

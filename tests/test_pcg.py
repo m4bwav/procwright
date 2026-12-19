@@ -191,6 +191,33 @@ class TestGrids(unittest.TestCase):
             self.assertIn("galaxy:", r.stderr)
             self.assertNotIn("Traceback", r.stderr)
 
+    def test_streets_planar_connected_and_golden(self):
+        for sd in range(1, 13):
+            for br in (10, 35, 70):
+                g = pcg.streets(sd, 500, branch=br)
+                st = pcg.streets_stats(g)
+                self.assertEqual((st["crossings"], st["near_duplicate_nodes"], st["out_of_bounds"], st["components"]),
+                                 (0, 0, 0, 1), (sd, br))
+                self.assertTrue(st["euler_ok"], (sd, br))
+                self.assertGreaterEqual(st["edge_len_min"], 1.0)
+        st = pcg.streets_stats(pcg.streets(1, 400))
+        self.assertGreater(st["blocks"], 50)
+        # a square with a tail: one block, area 100
+        sq = {"size": 100.0, "nodes": [[0, 0], [10, 0], [10, 10], [0, 10], [20, 0]],
+              "edges": [[0, 1, False], [1, 2, False], [2, 3, False], [0, 3, False], [1, 4, False]]}
+        blocks, outer = pcg.street_faces(sq)
+        self.assertEqual([b[0] for b in blocks], [100.0])
+        self.assertEqual(len(outer), 1)
+        self.assertEqual(pcg.streets(3, 200), pcg.streets(3, 200))
+        golden = hashlib.sha256(json.dumps(pcg.streets(7, 300), sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "28be843e0e07d4e3")
+        for extra in (["--segments", "3"], ["--branch", "101"]):
+            r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "streets"] + extra,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, extra)
+            self.assertIn("streets:", r.stderr)
+            self.assertNotIn("Traceback", r.stderr)
+
     def test_rhythm_bad_args_are_clean_errors(self):
         for extra in (["--scale", "nope"], ["--voices", "kick:9"], ["--low", "60", "--high", "61"]):
             r = subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "rhythm", "--steps", "8"] + extra,
