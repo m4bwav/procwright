@@ -73,6 +73,24 @@ class TestPlanet(unittest.TestCase):
         s = planet.ARCH["superearth"]; m = planet.ARCH["mars"]
         self.assertLess(9 * 9.81 / s["g"], 9 * 9.81 / m["g"])
 
+    def test_coast_profile_shelf_and_plain(self):
+        # harvest hesiod-coast: sea next to land is a shallow shelf, coastal land is low
+        from scipy import ndimage
+        pl = planet.generate("earthlike", 1, 1024, log=self.quiet)
+        h, px = pl["h"], pl["A"]["px_km"]
+        sea = h <= 0
+        ds = ndimage.distance_transform_edt(sea) * px
+        near = sea & (ds > 25) & (ds <= 80) & (abs(pl["LAT"]) < 60)
+        self.assertLess(float(np.median(-h[near])), 0.3)
+        self.assertGreater(float(np.median(-h[sea & (ds > 400)])), 2.5)
+        self.assertTrue((h[sea] < 0).all())
+        planet.ARCH["earthlike"]["coast"] = False
+        try:
+            h0 = planet.generate("earthlike", 1, 1024, log=self.quiet)["h"]
+        finally:
+            planet.ARCH["earthlike"].pop("coast")
+        self.assertGreater(float(np.median(-h0[near])), 0.6)
+
     def test_simple_complex_transition(self):
         r = np.linspace(0, 0.5, 50)
         simple, _, _ = planet.crater_profile(r, 10.0, 18.0)
