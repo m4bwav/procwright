@@ -64,6 +64,15 @@ class TestGrids(unittest.TestCase):
         self.assertEqual(h(pcg.dla(3, 40, 20)), h(pcg.dla(3, 40, 20)))
         self.assertNotEqual(h(pcg.dla(3, 40, 20)), h(pcg.dla(4, 40, 20)))
 
+    def test_spacecol_one_tree(self):
+        for s in range(1, 6):
+            g = pcg.spacecol(s, 40, 20)
+            m = pcg.grid_metrics(g)
+            self.assertEqual(m["regions"], 1, s)
+            self.assertGreaterEqual(m["floor_share"], 0.1, s)
+        self.assertEqual(h(pcg.spacecol(3, 40, 20)), h(pcg.spacecol(3, 40, 20)))
+        self.assertNotEqual(h(pcg.spacecol(3, 40, 20)), h(pcg.spacecol(4, 40, 20)))
+
     def test_deterministic_and_varied(self):
         self.assertEqual(h(pcg.cave(5, 40, 20)), h(pcg.cave(5, 40, 20)))
         self.assertNotEqual(h(pcg.cave(5, 40, 20)), h(pcg.cave(6, 40, 20)))

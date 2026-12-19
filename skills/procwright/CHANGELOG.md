@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.7.0] · 2026-12-18
+- C-20261218-7 · added `spacecol` generator to pcg.py: space colonization (Runions et al. 2007), attractor points pull branch tips from the bottom middle, tips remove attractors within 2 cells. Registered in GENERATORS so `range spacecol` and `sheet spacecol` work. Test proves one region, floor share >= 0.1, seeded determinism. No existing seeded output moved. 30 unit tests. because: HANDOFF Next was blocked; space colonization is the standard branching-tree technique missing from the hub.
+
 ## [0.6.0] · 2026-12-18
 - C-20261218-6 · added `dla` generator to pcg.py: diffusion-limited aggregation (walkers stick on touching the cluster, 30% floor share), registered in GENERATORS so `range dla` and `sheet dla` work. Test proves one region, floor share >= 0.2, seeded determinism. No existing seeded output moved. 29 unit tests. because: HANDOFF Next was blocked; DLA was a missing classic branching-structure technique.
 
