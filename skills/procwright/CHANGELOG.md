@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.50.0] · 2026-12-19
+- C-20261219-voxcave · new `scripts/voxcave.py` (stdlib): 3D voxel caves by CA smoothing on the 26-neighbourhood (separable 3x3x3 box sums, tested against brute force) or branching Perlin worms; 6-connected region stats, `--connect keep|tunnel`, Z-slice contact sheet, `range`. ca 48x48x16 0.4 s; `range --seeds 8` ca connected 1/8 raw (largest p50 0.99), worms 8/8. pcg.py outputs unchanged. Reason: new generator concept (3D caves).
+
 ## [0.49.0] · 2026-12-19
 - C-20261219-popmaps · `populate_stats`: independent re-check of any populate pass (only floor changed, only to m/$/P, every item reachable from S by a fresh BFS); printed as `rule_breaks` per grid and summed in `populate --range` (prefab `--range 30` 0 breaks). `sokoban --populate` (`--enemies`, `--treasure`): enemies `m` act as walls and are kept only if the level re-solves in the same push count; treasure `t` only on cells walkable at the start that no box crosses; `sokoban_populate_stats` re-reads the text, replays and re-solves; `--range 20 --populate` 0 rule breaks, 40/40 enemies, 54 treasure. Existing outputs unchanged (populate golden holds; populate JSON gains a `rule_breaks` key). Reason: place enemies/items on prefab and sokoban outputs with reachability checks.
 

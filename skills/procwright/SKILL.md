@@ -3,7 +3,7 @@ name: procwright
 description: "Procedural generation for games and art, with the checks that prove it works: seeded RNG and hashing that replay anywhere, noise (Perlin, value, fBm, ridged, domain warp), Poisson-disc scatter, cellular-automata caves, BSP and drunkard-walk dungeons, wave function collapse, L-systems, Tracery grammars, rhyming metered verse, Markov names, loot tables, NPC dialogue graphs, plus determinism tests, connectivity and solvability checks, expressive range over seeds and contact sheets, all from one standard-library Python CLI. Use on 'procedurally generate', 'procgen', 'make a level/dungeon/cave generator', 'noise terrain', 'wave function collapse', 'L-system tree', 'random names', 'streaky loot drops', 'why does my seed give different output', 'is my generator samey', 'check my generator'. Also 'refresh procwright'. Not for world, region or campaign maps with cities, rivers or kingdoms, or D&D and tabletop maps (mapwright), fractal art (fractalwright), or whether a game should use procgen at all (ludowright)."
 license: MIT
 metadata:
-  version: "0.49.0"
+  version: "0.50.0"
 ---
 
 # procwright
@@ -28,6 +28,7 @@ Ask at most three questions together only if the request leaves them open: what 
 | terrain, textures, clouds | noise, fBm, domain warp, redistribution, erosion | [kb/noise-and-terrain.md](kb/noise-and-terrain.md) |
 | whole planets, moons, gas giants (26 archetypes) and photoreal game backgrounds: base on the ground, low orbit, ship's view | sphere noise, plates or stagnant lid, crater SFD, 1/g relief, stream power, physical sky and tone mapping; `scripts/planet.py make`, `ground`, `orbit`, `space`, `sheet`, `check` | [kb/planetary-terrain.md](kb/planetary-terrain.md) |
 | caves, dungeons, levels, lock and key | CA, BSP, walk, maze, DLA, Delaunay+MST, templates, mission graphs | [kb/levels.md](kb/levels.md) |
+| 3D voxel caves (mining games, block worlds) | 3D CA on the 26-neighbourhood or Perlin worms, 6-connected flood fill, `--connect keep/tunnel`, Z-slice contact sheet; `scripts/voxcave.py ca`, `worms`, `range` | [kb/levels.md](kb/levels.md) |
 | tiles that must fit, towns from a sample | WFC, model synthesis, MarkovJunior | [kb/wfc-and-constraints.md](kb/wfc-and-constraints.md) |
 | scatter, plants, buildings | Poisson-disc, Voronoi/Lloyd, L-systems, space colonisation, shape grammars | [kb/placement-plants-buildings.md](kb/placement-plants-buildings.md) |
 | names, descriptions, quests, loot text | Tracery, Markov, tagged tables | [kb/text-and-tables.md](kb/text-and-tables.md) |
