@@ -2,6 +2,10 @@
 """Render the wiki Gallery images from pcg.py output.
 
 Usage: python tools/wiki_gallery.py <wiki-clone>/images [--only NAME ...]
+Audio examples (AUDIO jobs) go to the sibling <wiki-clone>/audio folder as WAV,
+plus MP3 when ffmpeg is on PATH; the wiki links the MP3 (GitHub wikis strip
+<audio>/<video> tags, so a link to the file is what plays; see
+ai-docs/notes/2026-12-19-wiki-audio-players.md).
 
 Every image is a pcg.py run with a fixed seed, so a rerun on the same version
 gives the same files. Add a generator by adding one entry to JOBS: the name
@@ -579,6 +583,34 @@ SVG_RENDERS = {
 }
 
 
+# (audio file stem, pcg.py args); "{out}" is the WAV path.
+AUDIO = [
+    ("rhythm-seed1", ["rhythm", "--seed", "1", "--wav", "{out}"]),
+    ("rhythm-seed2-dorian", ["rhythm", "--seed", "2", "--scale", "dorian", "--bars", "4", "--wav", "{out}"]),
+    ("chords-seed1", ["chords", "--seed", "1", "--wav", "{out}"]),
+    ("chords-seed3-minor", ["chords", "--seed", "3", "--minor", "--key", "A", "--wav", "{out}"]),
+]
+
+
+def render_audio(outdir, only):
+    """Render AUDIO jobs to WAV (+ MP3 if ffmpeg exists); returns failures."""
+    import shutil
+    bad = 0
+    os.makedirs(outdir, exist_ok=True)
+    for stem, args in AUDIO:
+        if only and stem.split("-")[0] not in only:
+            continue
+        wav = os.path.join(outdir, stem + ".wav")
+        r = subprocess.run([sys.executable, PCG] + [x.replace("{out}", wav) for x in args], capture_output=True, text=True)
+        ok = r.returncode == 0 and os.path.exists(wav)
+        if ok and shutil.which("ffmpeg"):
+            ok = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", wav, "-b:a", "96k",
+                                 os.path.join(outdir, stem + ".mp3")]).returncode == 0
+        bad += not ok
+        print(("ok  " if ok else "FAIL") + " audio/" + stem + ("" if ok else " " + r.stderr[-300:]))
+    return bad
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("outdir")
@@ -615,6 +647,7 @@ def main():
         except Exception as e:  # report and carry on, like the CLI jobs
             bad += 1
             print("FAIL " + name + ".svg " + repr(e))
+    bad += render_audio(os.path.join(os.path.dirname(os.path.abspath(a.outdir)), "audio"), a.only)
     return 1 if bad else 0
 
 
