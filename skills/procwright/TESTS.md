@@ -4,6 +4,12 @@ Test runs for [SKILL.md](SKILL.md). Cases live in `evals/evals.json`. A test pas
 
 ## Runs
 
+### T-20261219-1 · 2026-12-19 · claude plugin eval (--ablation none) · Windows 11 · 5/5 new cases after one tune
+- New cases for the newer pcg.py commands and the other two "Not for" siblings: trigger-4 (streaky loot, pity, shuffle bag), trigger-5 (seeded maze plus Dijkstra flee map), trigger-6 (hydraulic erosion of fBm), decoy-2 (Mandelbrot poster, fractalwright), decoy-3 (procedural vs handcrafted levels, ludowright).
+- trigger-5, trigger-6, decoy-2, decoy-3: 3/3 each.
+- trigger-4: 0/3 at first (description never named loot); added "loot tables (shuffle bag, pity)" and 'streaky loot drops' to the description; rerun 3/3.
+- Existing cases still match the description (decoy-1 maps, triggers on caves, seeds, WFC). One `--case` flag per run: the CLI keeps only the last, and a `[456]` glob matched nothing.
+
 ### T-20261218-1 · 2026-12-18 · claude plugin eval (--ablation none) · Windows 11 · 5/5 run, action-1 not runnable here
 - trigger-1, trigger-2, trigger-3: 3/3 each (trigger-1 hit the 3-turn cap after firing; the Skill call is the evidence).
 - outcome-1: 1/1 (judge: hash() salting and chunk-order points both made).
