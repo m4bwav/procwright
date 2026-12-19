@@ -2,6 +2,9 @@
 
 Every change with its reason. Newest first.
 
+## [0.10.0] · 2026-12-18
+- C-20261218-13 · added `rogue` generator to pcg.py: classic Rogue (1980) layout, a 3x3 grid of cells with one random room each, joined by a random spanning tree (Prim over cells) plus one extra loop link, L-shaped corridors between room centres. Registered in GENERATORS so `range rogue` and `sheet rogue` work. Test proves one region over 7 seeds, floor share >= 0.1, seeded determinism, all-wall output for a too-small map. No existing seeded output moved. 36 unit tests. because: HANDOFF Next was blocked; the grid-of-rooms layout is the oldest roguelike dungeon technique and was missing from the hub.
+
 ## [0.9.2] · 2026-12-18
 - C-20261218-12 · fixed `wfc`, `grammar`, `loot` and `markov` with a missing, unreadable or non-JSON input file: they printed a raw traceback; new `read_text`/`read_json` helpers exit 2 with `cannot read <kind> file ...` or `... is not valid JSON`. `range` takes no input file. No seeded output moved. 35 unit tests. because: HANDOFF Next item.
 
