@@ -5,6 +5,10 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.47.0] · 2026-12-19
+- C-20261219-forest · `forest` command: individual-based forest gap model with light competition (shading by taller neighbours, shade tolerance, stress death, old age, seed dispersal, outside seed rain, storms). `forest_stats` checks a per-species ledger and re-counts every final tree's light by brute force, then reports succession, dominance, self-thinning, canopy; `--range 20 --years 300` 0 rule breaks, 20 distinct, succession 20/20. Existing outputs unchanged. Reason: plant growth beyond L-systems and space colonization.
+- T-20261219-forest · test_forest_succession_and_checks: determinism, succession, tampered census/light/height caught, map shape, range.
+
 ## [0.46.0] · 2026-12-19
 - C-20261219-sagadlg · `saga --dialogue`: each quest giver's ruler gets a `dialogue`-format conversation offering its hooks (event told in the seed's names, then the quest; accepting ends `quest:<n>`). `saga_dialogue_stats` runs `dialogue_stats` per graph and checks each hook is offered once, by its own giver, with a reachable quest ending; `--stats`/`--range` include it, `--range 30` 0 rule breaks, 30 distinct. Reason: HANDOFF saga/dialogue follow-up.
 - C-20261219-glottal · `cl_cap`: conlang and saga names capitalise the first letter after a leading glottal mark (`'Adu`, was `'adu`). Outputs moved: conlang place/person names and saga names that start with `'`. Everything else unchanged.

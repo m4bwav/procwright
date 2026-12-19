@@ -654,6 +654,29 @@ class TestGrids(unittest.TestCase):
             self.assertGreaterEqual(r["distinct"], 19)
         self.assertEqual(pcg.dialogue(5, role="guard")["role"], "guard")
 
+    def test_forest_succession_and_checks(self):
+        x = pcg.forest(1, w=24, h=24, years=200)
+        self.assertEqual(x, pcg.forest(1, w=24, h=24, years=200))
+        st = pcg.forest_stats(x)
+        self.assertEqual(st["rule_breaks"], [])
+        self.assertTrue(st["succession"])
+        self.assertEqual(st["pioneer"], "birch")
+        # a census that does not match births and deaths, a wrong light value, or an over-tall tree is caught
+        bad = json.loads(json.dumps(x))
+        bad["series"][40]["oak"] += 1
+        self.assertTrue(pcg.forest_stats(bad)["rule_breaks"])
+        bad = json.loads(json.dumps(x))
+        bad["final"][0]["light"] += 1
+        self.assertTrue(pcg.forest_stats(bad)["rule_breaks"])
+        bad = json.loads(json.dumps(x))
+        bad["final"][0]["h"] = 999
+        self.assertTrue(pcg.forest_stats(bad)["rule_breaks"])
+        m = pcg.forest_map(x)
+        self.assertEqual((len(m), len(m[0])), (24, 24))
+        r = pcg.forest_range(4, w=20, h=20, years=150)
+        self.assertEqual(r["rule_breaks"], 0)
+        self.assertEqual(r["distinct"], 4)
+
     def test_ecosim_ledger_and_range(self):
         x = pcg.ecosim(1)
         self.assertEqual(x, pcg.ecosim(1))
