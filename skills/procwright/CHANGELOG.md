@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.68.0] · 2026-12-19
+- `polymaze`: mazes on hex (odd-r offset, 6 neighbours), polar/circular (centre cell, 6 cells in ring 1, a ring doubles when cells would pass 1.5 units wide) and square cell graphs, carved by recursive backtracker, Prim or Wilson's loop-erased walk (uniform spanning tree); `--braid` opens that share of dead ends into loops. Start cell 0 (the centre on polar), exit the farthest cell. `polymaze_check` proves passages join neighbours, connected, solvable, perfect = connected and passages == cells - 1, loops, solution length and share, dead-end share; `--range` over seeds, `--svg` (`--path` draws the solution). 30 seeds x 3 shapes x 3 algorithms: 0 rule breaks; dead ends backtrack ~0.1, Wilson ~0.3, Prim ~0.35. TestPolymaze: grid symmetry and ring counts, perfect and deterministic for all 9 combinations, braid loops, cut and illegal passages caught, goldens, CLI. No existing seeded output moved. Description: trimmed 'that replay anywhere' and 'all ... standard-library', added 'hex or circular maze' (1010/1024). Reason: owner's next generator concept.
+
 ## [0.67.1] · 2026-12-19
 - planet.py `profile`: skyTop/skyBottom now come from the sky render_ground draws (sky_dir, star colour, exposure 1.25, the same sun elevation) instead of a cruder gradient at exposure 2.2. The game's lava colony had a pale daylight sky while its ground render is dark red under a K star; mars and venus were too pale as well. Reason: SpaceDeckBuilder2 colony-per-archetype snapshots (harvest-terrain).
 

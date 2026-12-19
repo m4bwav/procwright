@@ -9,6 +9,7 @@ Which `PCG` command to prototype with. Grid generators print `#`/`.` rows (plus 
 | walk | drunkard walk | winding tunnels |
 | maze | perfect maze (recursive backtracker), one path between any two cells | long corridors |
 | prim | perfect maze by randomized Prim | bushy mazes, many short dead ends |
+| polymaze | maze on a hex, polar (circular) or square cell graph by backtracker, Prim or Wilson (uniform spanning tree); `--braid` opens dead ends into loops; checks legal passages, connected, perfect (passages = cells - 1), solution length and dead-end share; `--svg --path` | hex and round mazes, theta mazes, maze puzzles off the square grid |
 | dla | diffusion-limited aggregation | branching tunnels, coral, cracks |
 | spacecol | space-colonization tree | roots, veins, rivers |
 | rogue | 3x3 grid of rooms, spanning tree plus one loop | classic Rogue layouts |

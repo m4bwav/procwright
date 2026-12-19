@@ -1962,3 +1962,50 @@ class TestMinesweeper(unittest.TestCase):
         os.unlink(f.name)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(json.loads(r.stdout)["no_guess"])
+
+
+class TestPolymaze(unittest.TestCase):
+    def test_grids(self):
+        cells, nb = pcg.polymaze_grid("polar", 4, 0)
+        self.assertEqual([sum(1 for c in cells if c[0] == i) for i in range(4)], [1, 6, 12, 24])
+        self.assertEqual(len(nb[0]), 6)
+        for shape in ("hex", "square", "polar"):
+            cells, nb = pcg.polymaze_grid(shape, 6, 5)
+            for c, ns in enumerate(nb):
+                for m in ns:
+                    self.assertIn(c, nb[m])
+        _, nb = pcg.polymaze_grid("hex", 6, 5)
+        self.assertEqual(max(len(n) for n in nb), 6)
+
+    def test_perfect_and_deterministic(self):
+        for shape in ("hex", "polar", "square"):
+            for algo in ("backtrack", "prim", "wilson"):
+                for seed in (1, 2, 3):
+                    m = pcg.polymaze(seed, shape, 7, 6, algo)
+                    self.assertEqual(m, pcg.polymaze(seed, shape, 7, 6, algo))
+                    c = pcg.polymaze_check(m)
+                    self.assertTrue(c["legal"] and c["perfect"] and c["solvable"], (shape, algo, seed))
+                    p = pcg.polymaze_path(m)
+                    self.assertEqual((p[0], p[-1]), (m["start"], m["end"]))
+
+    def test_braid_loops_and_broken_maze(self):
+        c = pcg.polymaze_check(pcg.polymaze(1, "hex", 10, 8, braid=1.0))
+        self.assertTrue(c["connected"] and c["loops"] > 0 and not c["perfect"])
+        m = pcg.polymaze(1, "square", 5, 5)
+        cut = m["links"][0][0]
+        m["links"][0].remove(cut)
+        m["links"][cut].remove(0)
+        self.assertFalse(pcg.polymaze_check(m)["connected"])
+        m = pcg.polymaze(1, "square", 5, 5)
+        m["links"][0].append(24)
+        self.assertFalse(pcg.polymaze_check(m)["legal"])
+
+    def test_golden_svg_and_cli(self):
+        h = lambda m: hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest()[:16]
+        self.assertEqual(h(pcg.polymaze(7, "polar", 8)), "e154068e7758af42")
+        self.assertEqual(h(pcg.polymaze(7, "hex", 9, 7, "wilson")), "a700346f0e4e2116")
+        self.assertTrue(pcg.polymaze_svg(pcg.polymaze(2, "polar", 5), path=True).startswith("<svg"))
+        r = subprocess.run([sys.executable, pcg.__file__, "polymaze", "--shape", "polar", "--range", "5"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["rule_breaks"], 0)
