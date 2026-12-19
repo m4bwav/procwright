@@ -447,6 +447,42 @@ class TestGrids(unittest.TestCase):
         self.assertTrue(d["keylock"]["solvable"])
         self.assertIn("valve", d["graph"]["rules"])
 
+    def test_texsynth_quilt_and_efros(self):
+        import tempfile
+        PCG = os.path.join(SK, "scripts", "pcg.py")
+        ex = [list(r) for r in pcg.TEXSYNTH_EXEMPLARS["bricks"]]
+        dig = lambda r: hashlib.sha256(json.dumps(r["out"]).encode()).hexdigest()[:16]
+        q = pcg.texsynth(ex, 48, 24, 1)
+        self.assertEqual(q, pcg.texsynth(ex, 48, 24, 1))
+        self.assertEqual(dig(q), "896160b5097b9114")
+        self.assertEqual(dig(pcg.texsynth(ex, 48, 24, 1, "efros")), "a52caa07b6c6657d")
+        st = pcg.texsynth_stats(ex, q["out"], q["src"])
+        self.assertEqual(st["rule_breaks"], [])
+        self.assertGreater(st["window_match"], 0.95)
+        self.assertLess(st["baseline_match"], 0.1)
+        # a cell that differs from its claimed source is caught
+        bad = [r[:] for r in q["out"]]
+        bad[0][0] = "." if bad[0][0] == "#" else "#"
+        self.assertTrue(pcg.texsynth_stats(ex, bad, q["src"])["rule_breaks"])
+        r = pcg.texsynth_range(ex, 10)
+        self.assertEqual((r["rule_breaks"], r["distinct"]), (0, 10))
+        # RGB exemplar from a P3 PPM, PNG out
+        d = tempfile.mkdtemp()
+        ppm = os.path.join(d, "ex.ppm")
+        px = [(255 * ((x // 2 + y // 2) % 2), 40 * x % 256, 30 * y % 256) for y in range(8) for x in range(8)]
+        with open(ppm, "w") as f:
+            f.write("P3\n# test\n8 8\n255\n" + " ".join(str(v) for p in px for v in p) + "\n")
+        ex2, rgb = pcg.texsynth_read(ppm)
+        self.assertTrue(rgb)
+        r2 = pcg.texsynth(ex2, 20, 12, 3, rgb=True)
+        self.assertEqual(pcg.texsynth_stats(ex2, r2["out"], r2["src"], rgb=True)["rule_breaks"], [])
+        out = subprocess.run([sys.executable, PCG, "texsynth", "--exemplar", ppm, "--out", os.path.join(d, "o.png")],
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        bad = subprocess.run([sys.executable, PCG, "texsynth", "--exemplar", os.path.join(d, "none.ppm")],
+                             capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2)
+
     def test_conlang_phonotactics_and_distinct(self):
         x = pcg.conlang(1)
         self.assertEqual(x, pcg.conlang(1))

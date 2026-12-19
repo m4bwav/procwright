@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.38.0] · 2026-12-19
+- C-20261219-texsynth · added the `texsynth` command (`pcg.texsynth`, `pcg.texsynth_quilt`, `pcg.texsynth_efros`, `pcg.texsynth_read`, `pcg.texsynth_stats`, `pcg.texsynth_range`): texture synthesis from an exemplar (text grid, PPM or built-in), Efros-Freeman image quilting with a minimum-error boundary cut or Efros-Leung per-cell sampling; every cell records its exemplar source; `--stats` checks source equality, palette, k x k window match against a shuffled baseline and seam error. `--range 20` bricks: 0 rule breaks, 20 distinct, window match p50 0.99 vs baseline 0.03. Trigger eval trigger-24. Reason: chain steering (new generator concept). No existing output moved.
+
 ## [0.37.0] · 2026-12-19
 - C-20261219-conlang · added the `conlang` command (`pcg.conlang`, `pcg.conlang_lang`, `pcg.conlang_valid`, `pcg.conlang_spell`, `pcg.conlang_stats`, `pcg.conlang_cross`, `pcg.conlang_range`, `pcg.conlang_text`): constructed languages with phoneme inventory, syllable pattern, phonotactic bans and spelling, producing a glossed lexicon, compound place names and person names. `conlang_valid` is an independent syllable parse; `--range 30`: 0 rule breaks, 30 distinct, cross_pass p50 0.05. Trigger eval trigger-23. Reason: chain steering (new generator concept). No existing output moved.
 
