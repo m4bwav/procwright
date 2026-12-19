@@ -1,0 +1,19 @@
+# Levels, caves and dungeons
+
+## Methods
+- **Cellular automata caves** (`PCG cave`): about 45% wall, solid border, 4-5 smoothing steps of wall at >=5 of 8 neighbours, floor at <=3. Then flood fill and keep the largest region or tunnel the rest together; agents skip this and ship disconnected caves.
+- **BSP** (`PCG bsp`): split until leaves reach a minimum size, a room per leaf, join sibling rooms. Always connected; looks gridded.
+- **Drunkard walk** (`PCG walk`): dig until a floor share; organic, connected by construction; cap steps.
+- **Rooms + graph**: scatter rooms, separate overlaps, Delaunay on centres, minimum spanning tree, add back about 15% of the other edges as loops (or only edges shorter than about 2.2x the mean tree edge). Place difficulty by BFS depth from the start.
+- **Templates (Spelunky)**: a small grid of rooms, draw the guaranteed path first, fill each room from a template typed by its openings, with random chunks inside. Side rooms may stay sealed if the player can dig in.
+- **Mission graphs (Dormans)**: generate the lock-and-key graph first, then the space. Keys precede locks in topological order. Solvability = BFS over (position, keys held), not plain BFS.
+- **Constrained growth** for building interiors: seed cells grow rooms rectangularly, then into L shapes.
+
+## Guarantees
+- Start connected to exit with no consumable spent (no bomb needed to finish).
+- Necessary items reachable before their locks.
+- Spawn not in view of enemies; early needs present in quantity inside a ring around the start, checked at the 10th percentile over seeds, not the mean (ludowright procgen 25).
+- Generated entities placed at generation, from a separate record than the layout, so layout and contents test apart.
+
+## Checks
+`PCG connect grid.txt [--start x,y --goal x,y]` gives regions, largest share, path length and exits 1 when no path. Run it over every seed in a sweep.

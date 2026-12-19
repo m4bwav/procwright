@@ -1,0 +1,23 @@
+{
+  "evergreen": "1.0",
+  "name": "procwright",
+  "kind": "skill",
+  "main": "SKILL.md",
+  "files": { "research": "RESEARCH.md", "changelog": "CHANGELOG.md", "learnings": "LEARNINGS.md", "tests": "TESTS.md" },
+  "protocol": "plugin",
+  "source": null,
+  "topic": "procedural content generation: seeded RNG and determinism, noise and terrain, levels and dungeons, WFC and constraint solving, placement, plants and buildings, text and names, and generator evaluation (expressive range, diversity, solvability)",
+  "tier": "moderate",
+  "interval_days": 45,
+  "last_checked": "2026-12-18",
+  "next_due": "2027-02-01",
+  "verify_at_use": false,
+  "volatile_claims": ["library licences and maintenance (kb/libraries.md)", "competing agent skills (RESEARCH R-20261218-1)", "LLM-driven PCG papers"],
+  "contradiction": null,
+  "events": [],
+  "streak": { "quiet": 0, "pinned_min": 0, "pinned_max": 0, "vau_quiet": 0 },
+  "history": [ { "date": "2026-12-18", "m": null, "interval_after": 45, "note": "created" } ],
+  "counts": { "learnings": 6, "changes": 1, "research": 5, "tests": 0 },
+  "consolidate_every": 25,
+  "tests": { "last_run": null, "harness": "claude plugin eval", "env": null, "cases": 6, "passed": 0, "failed": 0, "failing": [], "last_failure": null, "research_after_days": null }
+}

@@ -1,0 +1,6 @@
+{"tiles": {"empty": 6, "h": 2, "v": 2, "cross": 1},
+ "adj": {"empty": {"R": ["empty", "v"], "D": ["empty", "h"]},
+         "h": {"R": ["h", "cross"], "D": ["empty", "h"]},
+         "v": {"R": ["empty", "v"], "D": ["v", "cross"]},
+         "cross": {"R": ["h", "cross"], "D": ["v", "cross"]}},
+ "glyphs": {"empty": ".", "h": "-", "v": "|", "cross": "+"}}

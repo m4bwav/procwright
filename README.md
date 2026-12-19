@@ -1,0 +1,53 @@
+# procwright
+
+Procedural generation for games and art, with the checks that prove it works. An agent skill for Claude Code, Copilot, Codex, Cursor and Gemini CLI.
+
+Most procgen advice stops at "here is a noise function". procwright also makes the generator **replay from its seed on every platform** and **proves its output over hundreds of seeds**: connected, solvable, varied, not oatmeal.
+
+## What it does
+
+- Picks the method for the artefact: noise and terrain, caves and dungeons, wave function collapse, Poisson-disc scatter, L-systems, shape grammars, Tracery text, Markov names, loot tables.
+- Applies the rules agents usually get wrong: no global RNG, no per-process string hashes, coordinate hashing for chunked worlds, integer decisions, one stream per subsystem, versioned generators with golden seeds.
+- Evaluates generators by distribution: determinism, invariant sweeps, expressive range, diversity, contact sheets.
+
+## pcg.py
+
+One standard-library Python file (3.9+), no dependencies. Every command is seeded and deterministic.
+
+```sh
+python skills/procwright/scripts/pcg.py cave --seed 7 --width 60 --height 30
+python skills/procwright/scripts/pcg.py connect level.txt
+python skills/procwright/scripts/pcg.py range cave --seeds 500 --csv range.csv
+python skills/procwright/scripts/pcg.py sheet bsp --seeds 16 --out sheet.png
+python skills/procwright/scripts/pcg.py determinism bsp --seed 4
+python skills/procwright/scripts/pcg.py noise --seed a --warp 3 --out terrain.png
+python skills/procwright/scripts/pcg.py wfc skills/procwright/examples/pipes.json --seed 2
+python skills/procwright/scripts/pcg.py lsys --axiom F --rules '{"F":"F[+F]F[-F]F"}' -n 4 --svg tree.svg
+python skills/procwright/scripts/pcg.py grammar skills/procwright/examples/tale.json -n 3
+python skills/procwright/scripts/pcg.py markov skills/procwright/examples/names.txt -n 10
+```
+
+Also `seed` (stable sub-seeds) and `poisson` (Bridson scatter with a spacing check).
+
+## Install
+
+Claude Code:
+
+```sh
+claude plugin marketplace add m4bwav/procwright
+claude plugin install procwright@procwright
+```
+
+Other agents: copy `skills/procwright/` into the agent's skills folder, or point the agent at `skills/procwright/SKILL.md`.
+
+## Neighbours
+
+mapwright (world maps, cities, tabletop maps), fractalwright (fractal art) and ludowright (whether and why to generate) are separate plugins; procwright links to them rather than copying them.
+
+## Self-maintaining
+
+procwright is an evergreen skill: it carries its research, lessons, changelog and tests, and refreshes its sources on a schedule.
+
+## Licence
+
+MIT.

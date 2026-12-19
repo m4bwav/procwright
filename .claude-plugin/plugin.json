@@ -1,0 +1,13 @@
+{
+  "name": "procwright",
+  "version": "0.1.0",
+  "description": "Procedural generation with the proof: seeded generators that replay on every platform, noise and terrain, Poisson-disc scatter, caves, BSP and walk dungeons, wave function collapse, L-systems, Tracery grammars and Markov names, checked by determinism tests, connectivity and solvability checks, expressive range over many seeds and seed contact sheets. Standard-library Python CLI plus a technique knowledge base with the gotchas agents get wrong. Evergreen.",
+  "author": { "name": "Mark Rogers" },
+  "license": "MIT",
+  "keywords": ["procedural-generation", "procgen", "pcg", "wave-function-collapse", "noise", "level-generation", "agent-skills", "evergreen"],
+  "skills": "./skills",
+  "repository": "https://github.com/m4bwav/procwright",
+  "homepage": "https://github.com/m4bwav/procwright",
+  "documentationUrl": "https://github.com/m4bwav/procwright#readme",
+  "supportUrl": "https://github.com/m4bwav/procwright/issues"
+}

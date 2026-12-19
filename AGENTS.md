@@ -1,0 +1,29 @@
+# AGENTS.md
+
+Rules for any AI agent working in this repository. `CLAUDE.md` imports this file and `.github/copilot-instructions.md` points here.
+
+## What this is
+
+procwright: a cross-agent plugin with one skill, `skills/procwright/`, for procedural content generation. SKILL.md holds the rules and routing; `kb/` holds technique knowledge read on demand (start at `kb/INDEX.md`); `scripts/pcg.py` is the single standard-library CLI; `examples/` holds a tileset, a grammar and a name list. Evergreen companions sit beside SKILL.md (RESEARCH, CHANGELOG, LEARNINGS, TESTS, MAINTENANCE, `evergreen.json`, `evals/evals.json`). Unit tests are in `tests/`; research, the log and the handoff are under `ai-docs/` (start with `ai-docs/HANDOFF.md`).
+
+## Rules
+
+- **The seed promise.** For a given pcg.py version, a command and seed give byte-identical output on every OS. A change that alters any existing command's output is a minor version bump with a CHANGELOG line saying which outputs moved; golden values in `tests/test_pcg.py` change only in that commit.
+- pcg.py stays one standard-library Python file (3.9+), UTF-8, LF. Use `Rng` and `seed_int`, never `random`, `hash()` or time. Every change gets a test. Run `python -m unittest discover -s tests` before committing.
+- The kb paraphrases sources with citations; quotes under about ten words.
+- Keep SKILL.md under 200 lines.
+- Evergreen unit: read `skills/procwright/evergreen.json` before editing; log every change in the skill's `CHANGELOG.md`, lessons in `LEARNINGS.md` with Trigger and Hypothesis.
+- A release bumps the version in `.claude-plugin/plugin.json`, `plugin.json`, `VERSION` in pcg.py, `metadata.version` in SKILL.md and the CHANGELOG together, then tags `vX.Y.Z` and publishes a GitHub Release.
+- Neighbours: mapwright, fractalwright, ludowright, pixelwright, polywright, threewright, sfxwright. Link, never copy.
+- Public repository: no person named other than the author credit and published authors, no machine, no absolute local path, no credential. Plain short sentences, relative markdown links. Never brand the plugin as one agent product's.
+- No AI attribution anywhere.
+
+## Commands
+
+- Tests: `python -m unittest discover -s tests`
+- Plugin manifest: `claude plugin validate .`
+- Evals: `claude plugin eval . --no-publish --trust-plugin --case "trigger-*"`
+
+## everlast (session knowledge, load on demand)
+
+- `ai-docs/INDEX.md` lists what past sessions learned here; read `ai-docs/HANDOFF.md` when continuing unfinished work.

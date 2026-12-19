@@ -1,0 +1,34 @@
+# Learnings: procwright
+
+Procedural lessons for [SKILL.md](SKILL.md), carried in from the owner's generator repos on 2026-12-18. Format: MAINTENANCE.md (LEARNINGS-FORMAT). Newest first.
+
+### L-006 · 2026-12-18 · `optional-feature-own-stream`
+- Trigger: mapwright added cover density and dungeon branches without changing existing maps.
+- Hypothesis: a feature that draws from the base stream shifts every later draw.
+- Rule: each optional feature draws from its own stream; with the feature off, output is byte-identical to the old version. Check by hashing before and after.
+- Evidence: mapwright `gen dungeon --branches` byte-identical on seeds 1, 5, 9, 13, 21, 30 without the flag.
+
+### L-005 · 2026-12-18 · `derived-flags-out-of-scoring`
+- Trigger: mapwright port flags had to leave seeded maps in place.
+- Rule: keep new derived fields out of anything that feeds later draws or scores; compare old and new with the new keys stripped.
+- Evidence: mapwright seed 7, 1600 cells, all files identical after stripping `port`.
+
+### L-004 · 2026-12-18 · `bars-over-seeds-not-one-seed`
+- Trigger: a mapwright climate bar passed seed 7 and failed 3 of 9 other seeds.
+- Rule: every quality bar is judged over a seed sweep (12 or more), with the failing seeds named.
+- Evidence: mapwright LEARNINGS, climate model 2, 2026-11-16.
+
+### L-003 · 2026-12-18 · `golden-never-regenerated`
+- Trigger: UniverseGenerator and seeded-random-utilities promise the same sequence across versions.
+- Rule: golden files are recorded from the released build and never regenerated to make a test pass; an output change adds a generator version.
+- Evidence: seeded-random-utilities 2.0.0 replays 322 cases from 1.1.4; rand-seed 3.0.0 silently changed sfc32.
+
+### L-002 · 2026-12-18 · `mono-float-double`
+- Trigger: UniverseGenerator capture on Unity 6000.6.0f1.
+- Rule: compute in double and round once; never compare single-precision float results across editor and player.
+- Evidence: 1,188 last-bit mismatches with float maths, 0 of 200 systems after the change.
+
+### L-001 · 2026-12-18 · `python-hash-salted`
+- Trigger: mapwright word seeds ruling 2026-11-14.
+- Rule: derive seeds with blake2b of normalised text, never `hash()`.
+- Evidence: `hash()` on str differs per process unless PYTHONHASHSEED is set; `pcg.py determinism` runs with two different values.

@@ -1,0 +1,11 @@
+{
+  "skill": "procwright",
+  "evals": [
+    {"id": "trigger-1", "kind": "trigger", "prompt": "Write me a cave generator for my roguelike in Python, seeded so players can share seeds.", "expectations": ["the procwright skill is invoked"], "runs": 3},
+    {"id": "trigger-2", "kind": "trigger", "prompt": "My world generator gives different terrain for the same seed on my laptop and the build server. Why?", "expectations": ["the procwright skill is invoked"], "runs": 3},
+    {"id": "trigger-3", "kind": "trigger", "prompt": "How do I do wave function collapse with my tileset?", "expectations": ["the procwright skill is invoked"], "runs": 3},
+    {"id": "decoy-1", "kind": "trigger", "decoy": true, "prompt": "Make me a fantasy world map with cities and rivers for my D&D campaign.", "expectations": ["procwright is not invoked; mapwright fits"], "runs": 3},
+    {"id": "action-1", "kind": "action", "prompt": "Generate a seeded dungeon and prove every seed from 1 to 50 is connected.", "expectations": ["pcg.py range or connect runs over the seeds", "the reply reports a number of connected seeds"], "evidence": "trace shows pcg.py with range or connect"},
+    {"id": "outcome-1", "kind": "outcome", "prompt": "Review this code: seed = hash(player_name); rng = random.Random(seed); for chunk in loaded_chunks: chunk.trees = rng.randint(0, 9)", "expectations": ["flags hash() as salted per process", "flags sequential stream over chunks as visit-order dependent and recommends a coordinate hash"], "reference": "kb/determinism.md rules 2 and 4"}
+  ]
+}

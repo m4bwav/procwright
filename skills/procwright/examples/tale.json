@@ -1,0 +1,4 @@
+{"origin": ["#hero.capitalize# found #item.a# in the #place#.", "In the #place#, #hero# lost #item.a#."],
+ "hero": ["the miller", "a tinker", "the old knight"],
+ "item": ["amber lamp", "iron key", "owl feather"],
+ "place": ["salt marsh", "sunken library", "pine hollow"]}
