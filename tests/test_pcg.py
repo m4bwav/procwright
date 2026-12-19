@@ -1745,3 +1745,38 @@ class TestCards(unittest.TestCase):
         d = pcg.deck_build(3, pool, "midrange")
         d["cards"] = d["cards"][:29] + [d["cards"][0]] * 2
         self.assertTrue(any("copies" in b or "wants" in b for b in pcg.deck_stats(d, sims=10)["rule_breaks"]))
+
+
+class TestShip(unittest.TestCase):
+    def test_ship_deterministic_sealed_connected(self):
+        self.assertEqual(pcg.ship(4), pcg.ship(4))
+        for kind in sorted(pcg.SH_KINDS):
+            for sd in range(1, 15):
+                sh = pcg.ship(sd, kind)
+                st = pcg.ship_stats(sh)
+                self.assertEqual(st["rule_breaks"], [], (kind, sd))
+                self.assertEqual(st["reachable"], 1.0)
+                types = [r["type"] for r in sh["rooms"]]
+                self.assertIn("bridge", types)
+                self.assertIn("engine", types)
+                for req in set(pcg.SH_KINDS[kind][5]):
+                    self.assertIn(req, types, (kind, sd))
+
+    def test_checker_catches_breaks(self):
+        sh = pcg.ship(3)
+        g = [list(r) for r in sh["grid"]]
+        door = next(r["door"] for r in sh["rooms"] if r["side"] == "starboard" and r["door"])
+        g[door[1]][door[0]] = pcg.SH_WALL  # seal a room
+        bad = dict(sh, grid=["".join(r) for r in g])
+        self.assertTrue(any("no door" in b for b in pcg.ship_stats(bad)["rule_breaks"]))
+        g = [list(r) for r in sh["grid"]]
+        g[0] = [pcg.SH_WALL] * len(g[0])  # asymmetric hull
+        self.assertTrue(any("symmetric" in b for b in pcg.ship_stats(dict(sh, grid=["".join(r) for r in g]))["rule_breaks"]))
+
+    def test_wreck_keeps_bridge_reachable(self):
+        self.assertEqual(pcg.ship_wreck(pcg.ship(9)), pcg.ship_wreck(pcg.ship(9)))
+        r = pcg.ship_range(60, wreck=True)
+        self.assertEqual(r["rule_breaks"], 0)
+        self.assertLess(r["reachable_p50"], 1.0)
+        self.assertGreater(r["reachable_min"], 0.2)
+        self.assertEqual(r["distinct"], 60)

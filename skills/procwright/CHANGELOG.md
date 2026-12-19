@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.64.0] · 2026-12-19
+- `ship`: ship/vehicle deck plan generator (freighter, warship, yacht): symmetric hull from a half-width profile, spine corridor, rooms packed along both sides with doors onto it, engine aft, bridge at the bow, airlock; `ship_stats` checks sealed hull, symmetry, doors and reachability from the grid alone; `--wreck` adds a shear, hull holes, debris and jammed doors, then digs the fewest debris cells to keep the bridge reachable. Reason: new generator concept (vehicle/shipwreck layouts), trigger-48.
+
 ## [0.63.0] · 2026-12-19
 - C-20261219-cards · New `cards` command: card/deck generator. Cards are priced against a vanilla budget 2c+1 (+0/0.5/1/1.5 by rarity); stats cost 1 point, keywords (taunt, charge, lifesteal, shield, poison, stealth, ranged) and effects (damage, aoe, heal, draw, armor, buff, summon) have fixed prices; generation spends the budget then re-rolls until `card_stats` finds |value - budget| <= 0.5. `card_pool` makes a cost-weighted pool; `deck_build` fills aggro/midrange/control curve targets greedily (most-under bin first, best value with archetype tilt, 2 copies, 1 legendary); `deck_stats` reports curve vs target, mean cost, copy breaks and a seeded opening-hand Monte Carlo of on-curve plays per turn.
 - T-20261219-cards · TestCards: 59 seeds on budget, vanilla 3/4 passes, over-statted and out-of-range effects caught, decks deterministic with 0 breaks and curve error < 0.15 for all archetypes, aggro cheaper than control, copy limit caught; trigger-47 eval case.

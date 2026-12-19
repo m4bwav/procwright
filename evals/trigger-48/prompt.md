@@ -1,0 +1,1 @@
+For my space salvage game I need to procedurally generate derelict ship interiors: a hull outline, rooms along a central corridor with doors, then a damage pass that rips the hull open and blocks some doors, while guaranteeing the player can still reach the bridge. How do I build and check that generator?

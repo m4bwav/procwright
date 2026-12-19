@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.63.0"
+VERSION = "0.64.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -8401,6 +8401,332 @@ def constellation_ascii(sky, cols=72, rows=24):
 
 
 
+# ---------------------------------------------------------------- ship / vehicle deck plan
+# Top-down deck plan, bow to the right: a mirror-symmetric hull from a half-width profile, a spine corridor on the
+# centre line, rooms packed along both sides of it with one door each onto the spine, engine room at the stern and
+# bridge at the bow. `--wreck` shears the hull, holes it, scatters debris and jams doors, then checks which rooms a
+# salvager reaches from the airlock or a breach and digs the cheapest path to the bridge if it is cut off.
+SH_KINDS = {  # length range, max half-width range, bow taper share, bow power, stern width share, required rooms, filler weights
+    "freighter": ((40, 60), (6, 8), 0.18, 0.6, 0.85, ("cargo", "cargo", "quarters", "galley"),
+                  (("cargo", 6), ("storage", 3), ("quarters", 2), ("life support", 1), ("workshop", 1))),
+    "warship": ((44, 64), (5, 7), 0.40, 1.0, 0.7, ("armoury", "medbay", "quarters", "turret"),
+                (("turret", 3), ("armoury", 2), ("quarters", 2), ("sensors", 1), ("magazine", 2), ("medbay", 1))),
+    "yacht": ((30, 44), (5, 7), 0.30, 1.6, 0.55, ("lounge", "cabin", "cabin", "galley"),
+              (("cabin", 4), ("lounge", 2), ("bath", 2), ("observation", 1), ("storage", 1))),
+}
+SH_WALL, SH_FLOOR, SH_DOOR, SH_LOCK, SH_DEBRIS, SH_OUT = "#", ".", "+", "A", "%", " "
+
+
+def _sh_profile(rng, kind, L, hw):
+    p = SH_KINDS[kind]
+    bow, bpow, stern = p[2], p[3], p[4]
+    raw = []
+    for x in range(L):
+        t = x / (L - 1.0)
+        h = hw
+        if t > 1 - bow:
+            h = hw * ((1 - t) / bow) ** (1.0 / bpow)
+        if t < 0.12:
+            h = hw * (stern + (1 - stern) * t / 0.12)
+        raw.append(h)
+    bumps = [rng.range(-1, 1) for _ in range(L // 6 + 2)]  # coarse plate steps, held over 6 columns
+    return [max(1, min(hw, int(round(raw[x] + 0.5 * bumps[x // 6])))) for x in range(L)]
+
+
+def ship(seed, kind=None, tries=30):
+    """One seeded deck plan that passes ship_stats with no breaks; re-rolls on a failed check."""
+    last = None
+    for t in range(tries):
+        rng = Rng(seed, "ship", t)
+        k = kind or rng.pick(sorted(SH_KINDS))
+        if k not in SH_KINDS:
+            raise ValueError("unknown ship kind %s (freighter, warship, yacht)" % k)
+        p = SH_KINDS[k]
+        L, hw = rng.range(*p[0]), rng.range(*p[1])
+        half = _sh_profile(rng, k, L, hw)
+        H, c = 2 * hw + 3, hw + 1
+        g = [[SH_OUT] * L for _ in range(H)]
+        for x in range(L):
+            for y in range(c - half[x], c + half[x] + 1):
+                g[y][x] = SH_FLOOR
+        inside = [[g[y][x] == SH_FLOOR for x in range(L)] for y in range(H)]
+        for y in range(H):  # hull plating: inside cells touching outside or the grid edge
+            for x in range(L):
+                if inside[y][x] and any(not (0 <= y + dy < H and 0 <= x + dx < L) or not inside[y + dy][x + dx]
+                                        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                    g[y][x] = SH_WALL
+        cols = [x for x in range(L) if g[c][x] == SH_FLOOR]
+        x0, x1 = cols[0], cols[-1]
+        e = rng.range(3, 5)
+        b = rng.range(3, 5)
+        x1w = max(x for x in cols if half[x] >= 3)  # the bridge starts where the bow is still wide enough for side rooms
+        xe, xb = x0 + e, x1w - b  # wall columns closing the engine room and the bridge
+        rooms = []
+        for wx in (xe, xb):
+            for y in range(H):
+                if g[y][wx] == SH_FLOOR:
+                    g[y][wx] = SH_WALL
+            g[c][wx] = SH_DOOR
+        rooms.append({"type": "engine", "x": [x0, xe - 1], "side": "aft", "door": [xe, c]})
+        rooms.append({"type": "bridge", "x": [xb + 1, x1], "side": "bow", "door": [xb, c]})
+        for x in range(xe + 1, xb):  # spine walls
+            for y in (c - 1, c + 1):
+                if g[y][x] == SH_FLOOR:
+                    g[y][x] = SH_WALL
+        side_rooms = []
+        for side, sgn in (("port", -1), ("starboard", 1)):
+            x = xe + 1
+            while x < xb:
+                w = rng.range(3, 6)
+                r0, r1 = x, min(xb - 1, x + w - 1)
+                if xb - 1 - r1 < 3:  # never leave a sliver too thin for a room
+                    r1 = xb - 1
+                cells = [(xx, y) for xx in range(r0, r1 + 1) for y in range(H) if g[y][xx] == SH_FLOOR and (y - c) * sgn >= 2]
+                if len(cells) >= 4:
+                    doors = [xx for xx in range(r0, r1 + 1) if g[c + 2 * sgn][xx] == SH_FLOOR]
+                    dx = doors[len(doors) // 2] if doors else None
+                    if dx is not None:
+                        g[c + sgn][dx] = SH_DOOR
+                    side_rooms.append({"type": None, "x": [r0, r1], "side": side, "door": None if dx is None else [dx, c + sgn], "area": len(cells)})
+                else:
+                    for xx, y in cells:
+                        g[y][xx] = SH_WALL
+                if r1 + 1 < xb:
+                    for y in range(H):
+                        if g[y][r1 + 1] == SH_FLOOR and (y - c) * sgn >= 2:
+                            g[y][r1 + 1] = SH_WALL
+                x = r1 + 2
+        order = sorted(range(len(side_rooms)), key=lambda i: (-side_rooms[i]["area"], i))
+        req = list(p[5])
+        for i in order:
+            side_rooms[i]["type"] = req.pop(0) if req else p[6][rng.weighted([w for _, w in p[6]])][0]
+        rooms += side_rooms
+        port = [r for r in side_rooms if r["side"] == "port"]
+        if port:  # airlock in the outer hull of the aft-most port room
+            r = port[0]
+            for xx in range(r["x"][0], r["x"][1] + 1):
+                ys = [y for y in range(H) if g[y][xx] == SH_FLOOR and y < c - 1]
+                if ys and g[ys[0] - 1][xx] == SH_WALL and ys[0] - 2 >= 0 and g[ys[0] - 2][xx] == SH_OUT:
+                    g[ys[0] - 1][xx] = SH_LOCK
+                    r["airlock"] = [xx, ys[0] - 1]
+                    break
+        for r in rooms:
+            r.pop("area", None)
+        sh = {"seed": str(seed), "kind": k, "length": L, "beam": 2 * max(half) + 1, "centre": c,
+              "grid": ["".join(row) for row in g], "rooms": rooms, "wreck": None}
+        last = sh
+        if not ship_stats(sh)["rule_breaks"]:
+            return sh
+    return last
+
+
+def _sh_rooms(grid):
+    """Room regions: floor (debris counts as floor) components with doors, airlocks and walls as boundaries."""
+    H, W = len(grid), len(grid[0])
+    lab = [[-1] * W for _ in range(H)]
+    regs = []
+    for y in range(H):
+        for x in range(W):
+            if grid[y][x] in (SH_FLOOR, SH_DEBRIS) and lab[y][x] < 0:
+                stack, cells = [(x, y)], []
+                lab[y][x] = len(regs)
+                while stack:
+                    cx, cy = stack.pop()
+                    cells.append((cx, cy))
+                    for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                        if 0 <= nx < W and 0 <= ny < H and grid[ny][nx] in (SH_FLOOR, SH_DEBRIS) and lab[ny][nx] < 0:
+                            lab[ny][nx] = len(regs)
+                            stack.append((nx, ny))
+                regs.append(cells)
+    return lab, regs
+
+
+def _sh_reach(grid, starts):
+    H, W = len(grid), len(grid[0])
+    seen = set(starts)
+    stack = list(starts)
+    while stack:
+        cx, cy = stack.pop()
+        for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+            if 0 <= nx < W and 0 <= ny < H and (nx, ny) not in seen and grid[ny][nx] in (SH_FLOOR, SH_DOOR, SH_LOCK):
+                seen.add((nx, ny))
+                stack.append((nx, ny))
+    return seen
+
+
+def _sh_entries(grid):
+    """Airlocks, plus floor cells open to space (breaches) in a wreck."""
+    H, W = len(grid), len(grid[0])
+    out = []
+    for y in range(H):
+        for x in range(W):
+            ch = grid[y][x]
+            if ch == SH_LOCK:
+                out.append((x, y))
+            elif ch in (SH_FLOOR, SH_DOOR) and any(not (0 <= y + dy < H and 0 <= x + dx < W) or grid[y + dy][x + dx] == SH_OUT
+                                        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                out.append((x, y))
+    return out
+
+
+def ship_stats(sh):
+    """Checks a deck plan from its grid alone: intact hulls are mirror-symmetric and sealed (no floor touches space),
+    every room has a door, a bridge sits at the bow, one airlock exists, and everything is reachable from it.
+    Wrecks report the share of rooms reachable from the airlock or a breach, and break only if the bridge is cut off."""
+    grid = sh["grid"]
+    H, W = len(grid), len(grid[0])
+    breaks = []
+    lab, regs = _sh_rooms(grid)
+    doors = [(x, y) for y in range(H) for x in range(W) if grid[y][x] in (SH_DOOR, SH_LOCK)]
+    doored = set()
+    for x, y in doors:
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < W and 0 <= ny < H and lab[ny][nx] >= 0 and grid[y][x] != SH_DEBRIS:
+                doored.add(lab[ny][nx])
+    bow = max(((x, y) for cells in regs for x, y in cells), default=None)
+    wreck = sh.get("wreck")
+    entries = _sh_entries(grid)
+    seen = _sh_reach(grid, entries)
+    reached = {lab[y][x] for x, y in seen if lab[y][x] >= 0}
+    bridge_reg = lab[bow[1]][bow[0]] if bow else -1
+    if not wreck:
+        if any((grid[y][x] == SH_OUT) != (grid[H - 1 - y][x] == SH_OUT) for y in range(H) for x in range(W)):
+            breaks.append("hull is not mirror-symmetric")
+        if sum(grid[y][x] == SH_LOCK for y in range(H) for x in range(W)) != 1:
+            breaks.append("needs exactly one airlock")
+        if any(grid[y][x] == SH_FLOOR for x, y in entries):
+            breaks.append("floor open to space on an intact hull")
+        for i, cells in enumerate(regs):
+            if i not in doored:
+                breaks.append("room at %d,%d has no door" % cells[0])
+        if len(reached) < len(regs):
+            breaks.append("%d of %d rooms unreachable from the airlock" % (len(regs) - len(reached), len(regs)))
+    elif bridge_reg not in reached:
+        breaks.append("bridge unreachable from any entry")
+    sizes = sorted(len(c) for c in regs)
+    res = {"kind": sh.get("kind"), "length": W, "beam": H - 2, "rooms": len(regs),
+           "room_area_p50": sizes[len(sizes) // 2] if sizes else 0, "doors": len(doors),
+           "reachable": round(len(reached) / max(1, len(regs)), 3), "entries": len(entries),
+           "rule_breaks": breaks}
+    if wreck:
+        res.update({k: wreck[k] for k in ("breaches", "debris", "jammed", "dug")})
+    return res
+
+
+def ship_wreck(sh, seed=None):
+    """Damage pass on an intact plan: a jagged shear through the hull (both halves keep their rooms, the gap is space),
+    hull holes, debris thickest near the shear, a share of doors jammed. Then dig the fewest debris/jam cells that
+    reconnect the bridge to an entry (0-1 BFS), so the salvage target is always reachable."""
+    rng = Rng(sh["seed"] if seed is None else seed, "wreck")
+    g = [list(r) for r in sh["grid"]]
+    H, W = len(g), len(g[0])
+    b = next(r for r in sh["rooms"] if r["type"] == "bridge")
+    e = next(r for r in sh["rooms"] if r["type"] == "engine")
+    xs = rng.range(e["x"][1] + 4, max(e["x"][1] + 4, b["x"][0] - 4))
+    off = 0
+    cut = []
+    for y in range(H):
+        off = max(-2, min(2, off + rng.range(-1, 1)))
+        for x in range(xs + off, xs + off + rng.range(1, 2)):
+            if 0 <= x < W:
+                g[y][x] = SH_OUT
+                cut.append((x, y))
+    hull = [(x, y) for y in range(H) for x in range(W) if g[y][x] == SH_WALL and
+            any(0 <= y + dy < H and g[y + dy][x] == SH_OUT for dy in (-1, 1))]
+    holes = rng.range(1, 3)
+    for x, y in rng.shuffle(hull)[:holes]:
+        g[y][x] = SH_OUT
+    debris = 0
+    for y in range(H):
+        for x in range(W):
+            if g[y][x] == SH_FLOOR:
+                d = abs(x - xs)
+                if rng.unit() < 0.30 * max(0.0, 1 - d / 10.0) + 0.04:
+                    g[y][x] = SH_DEBRIS
+                    debris += 1
+    jammed = 0
+    for y in range(H):
+        for x in range(W):
+            if g[y][x] == SH_DOOR and rng.chance(1, 4):
+                g[y][x] = SH_DEBRIS
+                jammed += 1
+    grid = ["".join(r) for r in g]
+    dug = 0
+    seen = _sh_reach(grid, _sh_entries(grid))
+    target = max(((x, y) for y in range(H) for x in range(W) if g[y][x] in (SH_FLOOR, SH_DEBRIS)), default=None)
+    if target and target not in seen:
+        from collections import deque
+        dist, prev = {}, {}
+        dq = deque()
+        for s in list(seen) + [(x, y) for y in range(H) for x in range(W) if g[y][x] == SH_OUT]:  # space is open
+            dist[s] = 0
+            dq.append(s)
+        while dq:
+            cx, cy = dq.popleft()
+            if (cx, cy) == target:
+                break
+            for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                if not (0 <= nx < W and 0 <= ny < H) or g[ny][nx] not in (SH_FLOOR, SH_DOOR, SH_LOCK, SH_DEBRIS) or (nx, ny) in dist and dist[(nx, ny)] == 0:
+                    continue
+                w = 1 if g[ny][nx] == SH_DEBRIS else 0
+                nd = dist[(cx, cy)] + w
+                if nd < dist.get((nx, ny), 1 << 30):
+                    dist[(nx, ny)] = nd
+                    prev[(nx, ny)] = (cx, cy)
+                    (dq.append if w else dq.appendleft)((nx, ny))
+        cur = target if target in dist else None
+        while cur is not None and cur in prev:
+            if g[cur[1]][cur[0]] == SH_DEBRIS:
+                g[cur[1]][cur[0]] = SH_FLOOR
+                dug += 1
+            cur = prev[cur]
+    out = dict(sh)
+    out["grid"] = ["".join(r) for r in g]
+    out["wreck"] = {"shear_x": xs, "breaches": holes + 1, "debris": debris, "jammed": jammed, "dug": dug}
+    return out
+
+
+def ship_ascii(sh):
+    """Grid with each room's type initial at its centre (engine E, bridge B, ...)."""
+    g = [list(r) for r in sh["grid"]]
+    keys = ship_legend(sh)
+    for r in sh["rooms"]:
+        x = (r["x"][0] + r["x"][1]) // 2
+        side = {"port": lambda y: y < sh["centre"] - 1, "starboard": lambda y: y > sh["centre"] + 1}.get(r["side"], lambda y: True)
+        ys = [y for y in range(len(g)) if g[y][x] == SH_FLOOR and side(y)]
+        if ys:
+            y = ys[len(ys) // 2]
+            g[y][x] = keys[r["type"]]
+    return "\n".join("".join(r).rstrip() for r in g)
+
+
+def ship_legend(sh):
+    """One distinct letter per room type: its first letter not taken yet (engine E, bridge B, bath A ...)."""
+    keys, used = {}, set()
+    for t in ["engine", "bridge"] + sorted({r["type"] for r in sh["rooms"]} - {"engine", "bridge"}):
+        ch = next((c.upper() for c in t.replace(" ", "") if c.upper() not in used), "?")
+        keys[t] = ch
+        used.add(ch)
+    return keys
+
+
+def ship_range(n, kind=None, wreck=False):
+    rows = []
+    for sd in range(1, n + 1):
+        sh = ship(sd, kind)
+        if wreck:
+            sh = ship_wreck(sh)
+        st = ship_stats(sh)
+        st["sig"] = seed_int("|".join(sh["grid"]))
+        rows.append(st)
+    med = lambda f: sorted(f(r) for r in rows)[len(rows) // 2]
+    return {"seeds": n, "kind": kind or "mixed", "wreck": wreck, "rule_breaks": sum(len(r["rule_breaks"]) for r in rows),
+            "distinct": len({r["sig"] for r in rows}), "length_p50": med(lambda r: r["length"]),
+            "rooms_p50": med(lambda r: r["rooms"]), "rooms_min": min(r["rooms"] for r in rows),
+            "rooms_max": max(r["rooms"] for r in rows), "room_area_p50": med(lambda r: r["room_area_p50"]),
+            "reachable_p50": med(lambda r: r["reachable"]), "reachable_min": min(r["reachable"] for r in rows)}
+
+
 # ---------------------------------------------------------------- card / deck generator
 # Vanilla test: a card of mana cost c is worth budget(c) = 2c + 1 points (a 3-mana 3/4). Stats cost 1 point each,
 # keywords and spell effects have fixed point prices. Rarity buys a small premium, so power creep stays bounded.
@@ -9270,6 +9596,15 @@ def main(argv=None):
     s.add_argument("--stats", action="store_true", help="stats only")
     s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
 
+    s = sub.add_parser("ship", help="ship/vehicle deck plan: mirror-symmetric hull from a half-width profile, spine corridor, rooms packed along both sides with doors onto the spine, engine aft and bridge at the bow, airlock; checked sealed and connected; --wreck shears, holes, scatters debris and jams doors, then digs the bridge free")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--kind", help="freighter, warship or yacht; default picks one")
+    s.add_argument("--wreck", action="store_true", help="apply the damage pass")
+    s.add_argument("--check", help="re-check a ship JSON file ({grid:[...], wreck:null|{...}})")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--stats", action="store_true", help="stats only")
+    s.add_argument("--range", type=int, default=0, help="expressive range over seeds 1..N")
+
     s = sub.add_parser("cards", help="card/deck generator: cards priced against a mana budget (vanilla 2c+1 curve, keyword and effect point costs, rarity premium), curve-targeted deck building, balance stats and an opening-hand Monte Carlo")
     s.add_argument("--seed", default="0")
     s.add_argument("--pool", type=int, default=120, help="cards in the generated pool")
@@ -10082,6 +10417,28 @@ def main(argv=None):
         if not a.stats:
             res["sequence"] = "".join(seq)
         print(json.dumps(res))
+    elif a.cmd == "ship":
+        if a.check:
+            obj = json.load(open(a.check, encoding="utf-8"))
+            print(json.dumps(ship_stats(obj.get("ship", obj))))
+            return 0
+        try:
+            if a.range:
+                print(json.dumps(ship_range(a.range, a.kind, a.wreck)))
+                return 0
+            sh = ship(a.seed, a.kind)
+        except ValueError as e:
+            p.error("ship: %s" % e)
+        if a.wreck:
+            sh = ship_wreck(sh)
+        res = ship_stats(sh)
+        if a.json:
+            res["ship"] = sh
+        elif not a.stats:
+            print(ship_ascii(sh))
+            print("  ".join("%s=%s" % (k, t) for t, k in ship_legend(sh).items()))
+        print(json.dumps(res))
+        return 0
     elif a.cmd == "cards":
         if a.check:
             obj = json.load(open(a.check, encoding="utf-8"))
