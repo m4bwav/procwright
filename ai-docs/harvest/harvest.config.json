@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "project": "procwright",
+  "workdir": ".",
+  "targets": [
+    {
+      "name": "procwright",
+      "path": "D:\\m4bwa\\Claude\\Projects\\Ai\\procwright-harvest18\\skills\\procwright",
+      "keep": "Procedural generation for games and art, with the checks that prove it works: seeded RNG and coordinate hashing that replay on every platform, noise (Perlin, va"
+    }
+  ],
+  "reddit": [
+    "proceduralgeneration"
+  ],
+  "papers": {
+    "arxiv": [],
+    "match": []
+  },
+  "games": {
+    "topics": [
+      "js13k",
+      "js13kgames",
+      "html5-game",
+      "webgame",
+      "gamejam"
+    ]
+  },
+  "books": {
+    "dirs": [],
+    "read_notes": []
+  },
+  "local": {
+    "dirs": []
+  },
+  "tools": {
+    "readwright": "auto",
+    "everscout": "auto",
+    "askwright": "auto",
+    "evergreen": "auto",
+    "releasewright": "auto"
+  },
+  "harvest_json": true,
+  "plugin_targets": true
+}
