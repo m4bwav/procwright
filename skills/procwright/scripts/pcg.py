@@ -38,7 +38,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.18.0"
+VERSION = "0.18.1"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -395,19 +395,44 @@ def dla(seed, w, h, share=30):
     g[h // 2][w // 2] = FLOOR
     target = max(1, (w - 2) * (h - 2) * share // 100)
     dug, budget = 1, w * h * 400
+    # Hot loop, inlined for speed (same RNG draws as rng.pick over four steps,
+    # since 2**64 % 4 == 0 makes below(4) a plain next64() & 3). near[y*w+x] is
+    # true when a 4-neighbour is floor; byte-identical to the plain version.
+    near = bytearray(w * h)
+    c = h // 2 * w + w // 2
+    for o in (1, -1, w, -w):
+        near[c + o] = 1
+    steps = ((1, 0), (-1, 0), (0, 1), (0, -1))
+    xmax, ymax, M = w - 2, h - 2, MASK64
     while dug < target and budget > 0:
         x, y = 1 + rng.below(w - 2), 1 + rng.below(h - 2)
         if g[y][x] == FLOOR:
             continue
+        st = rng.s
         while budget > 0:
             budget -= 1
-            if any(g[y + dy][x + dx] == FLOOR for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            i = y * w + x
+            if near[i]:
                 g[y][x] = FLOOR
+                for o in (1, -1, w, -w):
+                    near[i + o] = 1
                 dug += 1
                 break
-            dx, dy = rng.pick([(1, 0), (-1, 0), (0, 1), (0, -1)])
-            x = min(w - 2, max(1, x + dx))
-            y = min(h - 2, max(1, y + dy))
+            st = (st + 0x9E3779B97F4A7C15) & M
+            z = ((st ^ (st >> 30)) * 0xBF58476D1CE4E5B9) & M
+            z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & M
+            dx, dy = steps[(z ^ (z >> 31)) & 3]
+            x += dx
+            y += dy
+            if x < 1:
+                x = 1
+            elif x > xmax:
+                x = xmax
+            if y < 1:
+                y = 1
+            elif y > ymax:
+                y = ymax
+        rng.s = st
     return ["".join(r) for r in g]
 
 
@@ -424,21 +449,25 @@ def spacecol(seed, w, h, attractors=0, step=1, kill=2, radius=0):
     pts = [(1 + rng.below(w - 2), 1 + rng.below(h - 3)) for _ in range(n)]
     nodes = [(w // 2, h - 2)]
     g[h - 2][w // 2] = FLOOR
+    # Each attractor keeps its nearest node (lowest index on ties) and only new
+    # nodes are checked each round; same result as the full rescan, far faster.
+    r2, k2 = radius * radius + 1, kill * kill
+    near = []
+    for p in pts:
+        d = (nodes[0][0] - p[0]) ** 2 + (nodes[0][1] - p[1]) ** 2
+        near.append((0, d) if d < r2 else (None, r2))
+    keep = [k for k in range(len(pts)) if (nodes[0][0] - pts[k][0]) ** 2 + (nodes[0][1] - pts[k][1]) ** 2 > k2]
+    pts, near = [pts[k] for k in keep], [near[k] for k in keep]
     for _ in range(w * h):
         if not pts:
             break
         pull = {}
-        for p in pts:
-            best, bd = None, radius * radius + 1
-            for i, (nx, ny) in enumerate(nodes):
-                d = (nx - p[0]) ** 2 + (ny - p[1]) ** 2
-                if d < bd:
-                    best, bd = i, d
+        for p, (best, _bd) in zip(pts, near):
             if best is not None:
                 pull.setdefault(best, []).append(p)
         if not pull:
             break
-        grown = False
+        first = len(nodes)
         for i in sorted(pull):
             nx, ny = nodes[i]
             sx = sum(p[0] - nx for p in pull[i])
@@ -451,10 +480,24 @@ def spacecol(seed, w, h, attractors=0, step=1, kill=2, radius=0):
             if g[cy][cx] != FLOOR:
                 g[cy][cx] = FLOOR
                 nodes.append((cx, cy))
-                grown = True
-        pts = [p for p in pts if all((nx - p[0]) ** 2 + (ny - p[1]) ** 2 > kill * kill for nx, ny in nodes)]
-        if not grown:
+        if len(nodes) == first:
             break
+        new = list(enumerate(nodes))[first:]
+        np_, nn = [], []
+        for p, (best, bd) in zip(pts, near):
+            px, py = p
+            dead = False
+            for j, (nx, ny) in new:
+                d = (nx - px) ** 2 + (ny - py) ** 2
+                if d <= k2:
+                    dead = True
+                    break
+                if d < bd:
+                    best, bd = j, d
+            if not dead:
+                np_.append(p)
+                nn.append((best, bd))
+        pts, near = np_, nn
     return ["".join(r) for r in g]
 
 

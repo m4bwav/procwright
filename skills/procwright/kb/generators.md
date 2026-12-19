@@ -23,3 +23,23 @@ Non-grid commands: `rooms` (Poisson rooms, Delaunay, MST plus loops; `range room
 Placement on any grid: `populate grid.txt` or `populate --gen NAME` puts checkpoints `P` at even Dijkstra depths from S, treasure `$` weighted by depth and dead ends, and enemies `m` weighted by (depth/max)^`--ramp` outside a `--safe` radius, with a gap between items; only `.` is overwritten. `populate --gen NAME --range 20` reports pacing (far-third share, enemy depth p50, min enemy depth).
 
 Checks for lock-and-key grids: `keylock` (BFS over cell and keys held; honours valves), `range` adds `locks`, `solve_steps` and `valves`.
+
+## Performance (0.18.1, seed 1, Windows, CPython 3, wall seconds incl. ~0.1 s start-up)
+
+| generator | 256x256 | 512x512 | 1024x1024 |
+|---|---|---|---|
+| cave | 0.6 | 2.1 | 8.2 |
+| bsp | 0.2 | 0.2 | 0.2 |
+| walk | 0.3 | 0.9 | 2.7 |
+| maze | 0.3 | 0.3 | 0.8 |
+| prim | 0.3 | 0.3 | 1.0 |
+| dla | 11.7 (was 23.4) | 45 (was 105) | 141 |
+| spacecol | 5.9 (was >300) | 104 (was >300) | >300 |
+| rogue | 0.2 | 0.2 | 0.2 |
+| sieve | 0.2 | 0.7 | 6.9 |
+| ruin | 0.5 | 1.5 | 10.3 |
+| lockkey | 0.3 | 0.6 | 6.4 |
+| cyclic | 0.3 | 0.7 | 6.7 |
+| mission | 0.2 | 0.2 | 0.2 |
+
+bsp, rogue and mission cap their room counts, so they stay flat. dla is a random walk per tile (budget w*h*400), inherently slow; 0.18.1 inlined its SplitMix64 step and keeps a "touches floor" byte grid. spacecol 0.18.1 keeps each attractor's nearest node and checks only new nodes each round (was every node every round). Both stay byte-identical. Past 256x256, prefer cave/walk/sieve or grow dla/spacecol at low resolution and upscale. Re-time with a loop over `python pcg.py GEN --seed 1 --width W --height H --out NUL`.
