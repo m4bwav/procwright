@@ -7,3 +7,17 @@ Findings that shaped the skill. Full survey with sources and confidence marks: [
 - R-20261218-3 · 2026-12-18 · LLMs write and tune generators well and hold exact constraints badly (arXiv 2412.04057, 2512.10501): pair them with validators. → kb/text-and-tables.md, evaluation.
 - R-20261218-2 · 2026-12-18 · Licences: WaveFunctionCollapse MIT, OpenSimplex2 CC0-1.0, FastNoiseLite MIT, simplex-noise MIT, rot.js BSD-3, opensimplex and vnoise MIT; Python `noise` stale. Unconfirmed: MarkovJunior, pyfastnoiselite, tracery-grammar (ISC vs Apache-2.0). → kb/libraries.md.
 - R-20261218-1 · 2026-12-18 · Competing skill: skills.sh gamedev-skills/awesome-gamedev-agent-skills `procedural-gen` (~28K installs, Apache-2.0; seeded RNG, dungeons, WFC, noise, loot, reachability checks; no evals seen). Also Godot-only and small noise skills; no procgen MCP server found. procwright differs by scripts that prove output (determinism, range, sheet) and the technique gotchas. → README positioning.
+
+### R-20261219-1 · 2026-12-19 · What game developers actually want from procedural level generation tools
+- Summary: Survey of 120 professionals on why procedural level tools are unevenly adopted: barriers, preferred controls and future needs across roles. For procwright: designer control and editability matter more than novelty; use as a checklist for generator UX.
+- Track: subject
+- Sources: https://doi.org/10.1145/3815598.3815682
+- Magnitude: minor
+- Applied: none (note from the institutions backfill, technique-harvest candidates/inst-2026-backfill-b2-keepers.json)
+
+### R-20261219-2 · 2026-12-19 · InfiniDream: Open-Ended Photorealistic 3D Worlds Through Procedural Generation
+- Summary: VLM writes new procedural asset generators instead of filling predefined factories, for open-ended photorealistic 3D worlds. Watch item for procwright: agent-written generators as a technique.
+- Track: subject
+- Sources: https://arxiv.org/abs/2610.26853
+- Magnitude: minor
+- Applied: none (note from the institutions backfill, technique-harvest candidates/inst-2026-backfill-b2-keepers.json)
