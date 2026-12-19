@@ -382,6 +382,53 @@ def dla(seed, w, h, share=30):
     return ["".join(r) for r in g]
 
 
+def spacecol(seed, w, h, attractors=0, step=1, kill=2, radius=0):
+    """Space colonization (Runions et al. 2007): scattered attractor points pull
+    branch tips toward them; a tip that reaches one removes it. Grows a tree from
+    the bottom middle: roots, rivers, veins, cave branches. One region by construction."""
+    rng = Rng(seed, "spacecol")
+    g = [[WALL] * w for _ in range(h)]
+    if w < 3 or h < 3:
+        return ["".join(r) for r in g]
+    n = attractors or max(4, (w - 2) * (h - 2) // 12)
+    radius = radius or max(w, h)
+    pts = [(1 + rng.below(w - 2), 1 + rng.below(h - 3)) for _ in range(n)]
+    nodes = [(w // 2, h - 2)]
+    g[h - 2][w // 2] = FLOOR
+    for _ in range(w * h):
+        if not pts:
+            break
+        pull = {}
+        for p in pts:
+            best, bd = None, radius * radius + 1
+            for i, (nx, ny) in enumerate(nodes):
+                d = (nx - p[0]) ** 2 + (ny - p[1]) ** 2
+                if d < bd:
+                    best, bd = i, d
+            if best is not None:
+                pull.setdefault(best, []).append(p)
+        if not pull:
+            break
+        grown = False
+        for i in sorted(pull):
+            nx, ny = nodes[i]
+            sx = sum(p[0] - nx for p in pull[i])
+            sy = sum(p[1] - ny for p in pull[i])
+            if abs(sx) >= abs(sy):
+                cand = (nx + (step if sx > 0 else -step if sx < 0 else 0), ny)
+            else:
+                cand = (nx, ny + (step if sy > 0 else -step))
+            cx, cy = min(w - 2, max(1, cand[0])), min(h - 2, max(1, cand[1]))
+            if g[cy][cx] != FLOOR:
+                g[cy][cx] = FLOOR
+                nodes.append((cx, cy))
+                grown = True
+        pts = [p for p in pts if all((nx - p[0]) ** 2 + (ny - p[1]) ** 2 > kill * kill for nx, ny in nodes)]
+        if not grown:
+            break
+    return ["".join(r) for r in g]
+
+
 def flood_regions(g):
     h, w = len(g), len(g[0])
     seen, regions = set(), []
@@ -436,6 +483,7 @@ GENERATORS = {
     "walk": lambda s, w, h: walk(s, w, h),
     "maze": lambda s, w, h: maze(s, w, h),
     "dla": lambda s, w, h: dla(s, w, h),
+    "spacecol": lambda s, w, h: spacecol(s, w, h),
 }
 
 
