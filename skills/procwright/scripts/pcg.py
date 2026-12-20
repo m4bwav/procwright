@@ -48,7 +48,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.101.0"
+VERSION = "0.102.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -6689,21 +6689,54 @@ def emit_grid(g, out):
         sys.stdout.write(text)
 
 
+def _marker_rgb(ch):
+    """Sheet colour for a non-wall, non-floor glyph (None = plain floor): S start green,
+    E exit blue, A-Z locks red, a-z keys gold, + doors brown, > stairs purple."""
+    if ch == "S":
+        return b"\x30\xa0\x50"
+    if ch == "E":
+        return b"\x30\x60\xd0"
+    if ch == "+":
+        return b"\x9a\x6a\x3a"
+    if ch == ">":
+        return b"\x90\x40\xc0"
+    if "A" <= ch <= "Z":
+        return b"\xd0\x30\x30"
+    if "a" <= ch <= "z":
+        return b"\xe8\xb0\x20"
+    return None
+
+
 def grid_png(path, grids, cols, scale=3, gap=2):
+    """Contact sheet: walls dark, floor paper; marker glyphs (start, exit, locks, keys,
+    doors, stairs) drawn in colour, start/exit/locks/keys as a 3x3-cell blob so they
+    read at sheet scale (since 0.102.0; before, every non-wall glyph was floor)."""
     gh, gw = len(grids[0]), len(grids[0][0])
     rows_n = (len(grids) + cols - 1) // cols
     W, H = cols * (gw * scale + gap) + gap, rows_n * (gh * scale + gap) + gap
     img = [bytearray(b"\x60\x60\x60" * W) for _ in range(H)]
+
+    def cell(ox, oy, x, y, col):
+        for yy in range(scale):
+            line = img[oy + y * scale + yy]
+            for xx in range(scale):
+                p = (ox + x * scale + xx) * 3
+                line[p:p + 3] = col
+
     for k, g in enumerate(grids):
         ox, oy = gap + (k % cols) * (gw * scale + gap), gap + (k // cols) * (gh * scale + gap)
+        marks = []
         for y, row in enumerate(g):
             for x, ch in enumerate(row):
-                col = b"\x20\x22\x2a" if ch == WALL else b"\xe8\xe0\xcc"
-                for yy in range(scale):
-                    line = img[oy + y * scale + yy]
-                    for xx in range(scale):
-                        p = (ox + x * scale + xx) * 3
-                        line[p:p + 3] = col
+                cell(ox, oy, x, y, b"\x20\x22\x2a" if ch == WALL else b"\xe8\xe0\xcc")
+                m = _marker_rgb(ch) if ch not in (WALL, FLOOR) else None
+                if m:
+                    marks.append((x, y, ch, m))
+        for x, y, ch, m in marks:
+            r = 0 if ch in "+>" else 1
+            for yy in range(max(0, y - r), min(gh, y + r + 1)):
+                for xx in range(max(0, x - r), min(gw, x + r + 1)):
+                    cell(ox, oy, xx, yy, m)
     write_png(path, W, H, img, rgb=True)
 
 
@@ -11277,7 +11310,7 @@ def main(argv=None):
     s.add_argument("--lacunarity", type=float, default=2.0)
     s.add_argument("--gain", type=float, default=0.5)
     s.add_argument("--ridged", action="store_true")
-    s.add_argument("--warp", type=float, default=0.0, help="domain-warp strength (try 2-4)")
+    s.add_argument("--warp", type=float, default=0.0, help="domain-warp strength (try 0.5-2; above 3 it turns to static)")
     s.add_argument("--out")
 
     s = sub.add_parser("scatter", help="layered rock and plant scatter on a noise terrain (Infinigen-style density masks)")

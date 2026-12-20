@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.102.0] · 2026-12-20
+- Gallery quality pass (child 116). `sheet` contact sheets now colour marker glyphs (S start green, E exit blue, A-Z locks red, a-z keys gold as 3x3-cell blobs; `+` doors brown, `>` stairs purple); before, every non-wall glyph drew as floor, so the lockkey sheet was byte-identical to the sieve sheet. Moved outputs: `sheet` PNGs of lockkey, cyclic, mission, floorplan, prefab (others byte-identical; text/JSON outputs unchanged). New `examples/tubes.json` (16 pipe tiles named by open sides) for WFC; `pipes.json` unchanged. Gallery: wfc re-rendered with tubes (pipes.json has only straights, so the old image was a plain grid of lines), noise-warp at `--warp 1` (40 was static; the help text now says 0.5-2). Tests: TestQualityPass. Reason: quality pass, fix dull gallery images, wfc first.
+
 ## [0.101.0] · 2026-12-20
 - `scripts/icon.py` (new, 0.1.0): seeded pixel-art item icons (potion, sword, shield, gem, or `--kind mix`) on a 16x16 canvas: the seed sets the silhouette parameters (bottle shape, neck, cork, fill level; blade length, tip, guard width and curl, grip, pommel; shield outline, size and emblem; gem cut, size, table and crown), the left half is drawn as material labels and mirrored, sprite.py's outline pass adds the border, colours come per material, a rarity roll sets saturation, gold fittings and a socket gem, and a short name comes from the hue. `gen`, `sheet`, `range`; tests/test_icon.py. `range --seeds 200`: 0 failures per kind, distinct potion 164, sword 177, shield 126, gem 115. pcg.py outputs unchanged. Reason: HANDOFF new concept "item icon generator" (child 115).
 
