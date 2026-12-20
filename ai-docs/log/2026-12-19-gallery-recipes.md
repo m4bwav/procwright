@@ -1,0 +1,3 @@
+# 2026-12-19 gallery recipes (child 95)
+
+Owner rule: every gallery item has a description before and its command or prompt after. wikiwright 1.4.0 `check` enforces it (L-174 `gallery-item-recipe`); procwright 0.84.1 `tools/wiki_gallery.py --recipes` backfilled all 9 Gallery sub-pages (158 errors to 0, live 97 pages 0 failures). Learned: drawn pictures get their command by recording the `_cli`/`_cliu` calls while rendering to a temp folder; pictures drawn in-process list the pcg library calls and the render docstring. Chrome was not connected, so the 8 SNES players are still pending upload. Next: sfxwright, mapwright, musicwright gallery backfill. See [HANDOFF](../HANDOFF.md).
