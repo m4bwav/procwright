@@ -67,6 +67,17 @@ Render with a heightfield column renderer (the Comanche "voxel space" method): n
 
 An equirect map wastes pixels at the poles and pinches there; a cube spends them evenly and splits into a quadtree per face, which is what a zoom-to-surface LOD sphere (GPU Gems 2 clipmaps, Hoimar's Planet-Generator) needs. `planet.py cubemap ARCH --lod 2` writes the faces, a strip, and tiles. Keep one direction convention for the globe shader, the cube and any game code (here lon = atan2(x, -z), latitude from y), and prove it with a round trip back to equirect rather than by eye. Tangent-space normals do not carry over to cube space without a rotation per texel.
 
+## Learned terrain: diffusion as an alternative to fractal detail (2026-12-19, kb only)
+
+Two 2025 papers show where learned models beat fBm, and why procwright still ships fractal detail:
+
+- **InfiniteDiffusion / Terrain Diffusion** (Goslin, arXiv 2512.08309, Dec 2025): a training-free sampler that extends MultiDiffusion to unbounded domains, so a diffusion model keeps what made Perlin noise useful: infinite extent, seed consistency and constant-time random access to any tile. A stack of diffusion models runs coarse-to-fine (planetary context, then local detail), and elevation is stored as a Laplacian-style pyramid to cover Earth's dynamic range. Reported real-time on a consumer GPU (Minecraft streaming demo).
+- **Earthbender** (Barazandeh and Zachmann, MIG 2025): a guided diffusion model turns a rough 2D sketch (ridges, valleys, rivers) into a detailed heightmap, for editing without satellite data or hand sculpting.
+
+What to borrow without a model: (1) the coarse-to-fine split itself: planet.py already makes the globe first and close-ups that agree with it; keep detail a pure function of (seed, tile) so any tile is computable alone. (2) A Laplacian (band) encoding of height when mixing scales, so fine detail never shifts the coarse mean. (3) Sketch-guided amplification: treat a user or game sketch as the low band and let the generator add only the high bands.
+
+When to reach for a real model: when realism of eroded relief matters more than speed, cost and determinism across GPUs. They need trained weights, a GPU and PyTorch; their output is not bit-identical across hardware, which breaks procwright's determinism tests, and they do not know non-Earth physics (Mars, ice moons) unless trained on those DEMs. procwright stays stdlib: verdict kb only.
+
 ## Pitfalls found while building it
 
 - A vegetation canopy added inside the nested levels is inherited by every finer level and stacks into 100 m mesas: keep bare ground for nesting and add the canopy on top per level.
