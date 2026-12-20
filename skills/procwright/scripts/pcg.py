@@ -4,11 +4,13 @@
 Every generator is seeded and deterministic: the same command, seed and version
 give byte-identical output on every OS and Python 3.9+. Integer decisions,
 stable hashes (blake2b), no built-in hash(), no global random.
+Layered scatter (scatter): harvest id infinigen-scatter, https://arxiv.org/abs/2306.09310 (Infinigen, BSD-3), method only, 2026-12-19.
 
 Commands (run `pcg.py <cmd> -h`):
   seed      derive a stable sub-seed from a master seed and labels
   noise     value/perlin/worley/simplex noise, fBm, ridged, domain warp -> PNG/PGM + stats
   poisson   Bridson Poisson-disc points -> JSON, with a spacing check
+  scatter   layered rocks and plants: density = noise x slope x altitude masks, clearance, camera culling
   cave      cellular-automata cave grid
   bsp       BSP rooms-and-corridors dungeon grid
   walk      drunkard-walk grid
@@ -46,7 +48,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.76.1"
+VERSION = "0.77.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -255,6 +257,81 @@ def min_spacing(pts):
             d = math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1])
             best = min(best, d)
     return best
+
+
+# ---------------------------------------------------------------- scatter
+# Infinigen (Raistrick et al. 2023, BSD-3) style layered scatter, method only: each layer's density is a product
+# of masks (noise, slope, altitude) on the terrain; points come from a Poisson set thinned by that density, so the
+# spacing floor survives; later layers keep clear of earlier ones; an optional camera drops what it cannot see.
+SCATTER_LAYERS = [
+    # name, radius, max slope (rise per cell), altitude band (0..1), noise scale, clearance from earlier layers, share
+    ("boulder", 6.0, 0.9, (0.0, 1.0), 0.05, 0.0, 0.12),
+    ("tree", 4.0, 0.35, (0.15, 0.7), 0.04, 1.0, 0.8),
+    ("rock", 2.5, 1.2, (0.0, 1.0), 0.12, 1.0, 0.4),
+    ("shrub", 1.5, 0.6, (0.1, 0.85), 0.09, 0.5, 0.8),
+]
+
+
+def scatter(seed, w, h, camera=None, view=None, fov=None):
+    hs = seed_int(seed, "height")
+    H = [[fbm(perlin, hs, i * 0.03, j * 0.03, 5) for i in range(w + 1)] for j in range(h + 1)]
+    flat = [v for r in H for v in r]
+    lo, hi = min(flat), max(flat)
+    span = (hi - lo) or 1.0
+    H = [[(v - lo) / span for v in r] for r in H]
+    relief = 12.0  # height units of the full 0..1 range, per cell of 1
+
+    def slope(x, y):
+        i, j = min(int(x), w - 1), min(int(y), h - 1)
+        return relief * math.hypot(H[j][i + 1] - H[j][i], H[j + 1][i] - H[j][i])
+
+    placed, report = [], []
+    for name, r, smax, (alo, ahi), nsc, clear, share in SCATTER_LAYERS:
+        ns = seed_int(seed, "dens", name)
+        cand = poisson(seed_int(seed, "pts", name), w, h, r)
+        rng = Rng(seed_int(seed, "keep", name), "keep")
+        got = []
+        for x, y in cand:
+            a = H[min(int(y), h)][min(int(x), w)]
+            d = share * (0.5 + 0.5 * math.tanh(4 * fbm(perlin, ns, x * nsc, y * nsc, 3)))
+            if slope(x, y) > smax or not (alo <= a <= ahi):
+                d = 0.0
+            if clear and any((x - q["x"]) ** 2 + (y - q["y"]) ** 2 < (clear + q["r"]) ** 2 for q in placed):
+                d = 0.0
+            if camera is not None:
+                dx, dy = x - camera[0], y - camera[1]
+                dist = math.hypot(dx, dy)
+                if view and dist > view:
+                    d = 0.0
+                if fov and dist > 0 and abs((math.degrees(math.atan2(dy, dx)) - camera[2] + 180) % 360 - 180) > fov / 2:
+                    d = 0.0
+            if rng.unit() < d:
+                got.append({"kind": name, "x": x, "y": y, "r": r, "alt": round(a, 3), "slope": round(slope(x, y), 3),
+                            "scale": round(0.7 + 0.6 * rng.unit(), 3), "yaw": round(rng.unit() * 360, 1)})
+        placed += got
+        sp = min_spacing([(q["x"], q["y"]) for q in got]) if len(got) > 1 else None
+        report.append({"layer": name, "candidates": len(cand), "placed": len(got), "radius": r,
+                       "min_spacing": round(sp, 3) if sp is not None else None,
+                       "max_slope_seen": max((q["slope"] for q in got), default=None), "slope_limit": smax})
+    ok = all((l["min_spacing"] is None or l["min_spacing"] >= l["radius"] - 1e-6)
+             and (l["max_slope_seen"] is None or l["max_slope_seen"] <= l["slope_limit"]) for l in report)
+    starved = [l["layer"] for l in report if l["placed"] == 0]
+    return {"ok": ok and not starved, "starved": starved, "layers": report, "count": len(placed), "points": placed}
+
+
+def scatter_png(path, res, w, h):
+    rows = []
+    col = {"boulder": (90, 80, 70), "rock": (150, 140, 130), "tree": (30, 110, 40), "shrub": (120, 170, 60)}
+    img = [[(235, 230, 215)] * w for _ in range(h)]
+    for q in res["points"]:
+        rr = max(1, int(q["r"] * 0.4))
+        for yy in range(int(q["y"]) - rr, int(q["y"]) + rr + 1):
+            for xx in range(int(q["x"]) - rr, int(q["x"]) + rr + 1):
+                if 0 <= xx < w and 0 <= yy < h and (xx - q["x"]) ** 2 + (yy - q["y"]) ** 2 <= rr * rr:
+                    img[yy][xx] = col[q["kind"]]
+    for r in img:
+        rows.append(bytes(c for px in r for c in px))
+    write_png(path, w, h, rows, rgb=True)
 
 
 # ---------------------------------------------------------------- grids
@@ -11011,6 +11088,16 @@ def main(argv=None):
     s.add_argument("--warp", type=float, default=0.0, help="domain-warp strength (try 2-4)")
     s.add_argument("--out")
 
+    s = sub.add_parser("scatter", help="layered rock and plant scatter on a noise terrain (Infinigen-style density masks)")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=128)
+    s.add_argument("--height", type=int, default=128)
+    s.add_argument("--camera", help="x,y,heading_deg: drop what the camera cannot see")
+    s.add_argument("--view", type=float, help="view distance with --camera")
+    s.add_argument("--fov", type=float, help="field of view in degrees with --camera")
+    s.add_argument("--png")
+    s.add_argument("--out")
+
     s = sub.add_parser("poisson", help="Bridson Poisson-disc points")
     s.add_argument("--seed", default="0")
     s.add_argument("--width", type=float, default=100)
@@ -11595,6 +11682,15 @@ def main(argv=None):
         print(seed_int(*a.parts))
     elif a.cmd == "noise":
         noise_field(a)
+    elif a.cmd == "scatter":
+        cam = [float(v) for v in a.camera.split(",")] if a.camera else None
+        res = scatter(a.seed, a.width, a.height, cam, a.view, a.fov)
+        if a.png:
+            scatter_png(a.png, res, a.width, a.height)
+        if a.out:
+            with open(a.out, "w", encoding="utf-8") as f:
+                f.write(json.dumps(res))
+        print(json.dumps({k: v for k, v in res.items() if k != "points"}))
     elif a.cmd == "poisson":
         pts = poisson(a.seed, a.width, a.height, a.radius)
         res = {"count": len(pts), "min_spacing": round(min_spacing(pts), 4) if len(pts) > 1 else None,
