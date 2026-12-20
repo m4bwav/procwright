@@ -636,6 +636,14 @@ AUDIO = [
     ("nes-hit-seed1", ["sfx", "--chip", "NES", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
     ("nes-blip-seed1", ["sfx", "--chip", "NES", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("nes-jingle-seed1", ["sfx", "--chip", "NES", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
+    ("gb-jump-seed1", ["sfx", "--chip", "GB", "--preset", "jump", "--seed", "1", "--mp4", "{out}"]),
+    ("gb-coin-seed1", ["sfx", "--chip", "GB", "--preset", "coin", "--seed", "1", "--mp4", "{out}"]),
+    ("gb-laser-seed1", ["sfx", "--chip", "GB", "--preset", "laser", "--seed", "1", "--mp4", "{out}"]),
+    ("gb-explosion-seed1", ["sfx", "--chip", "GB", "--preset", "explosion", "--seed", "1", "--mp4", "{out}"]),
+    ("gb-powerup-seed1", ["sfx", "--chip", "GB", "--preset", "powerup", "--seed", "1", "--mp4", "{out}"]),
+    ("gb-hit-seed1", ["sfx", "--chip", "GB", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
+    ("gb-blip-seed1", ["sfx", "--chip", "GB", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
+    ("gb-jingle-seed1", ["sfx", "--chip", "GB", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-blip-seed1", ["sfx", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-laser-mutate-seed7", ["sfx", "--preset", "laser", "--seed", "7", "--mutate", "0.8", "--mp4", "{out}"]),
     ("melody-seed3-minor-song", ["melody", "--seed", "3", "--minor", "--key", "A", "--bpm", "90", "--song", "{wav}", "--mp4", "{out}"]),
@@ -675,7 +683,7 @@ CATEGORIES = [
     ("Mazes and levels", "Levels", "Levels, tracks and courses", "platformers, golf, racetracks, ships, "
      "paths and pacing", ["platform", "golf", "racetrack", "ship", "path", "dmap", "populate"]),
     ("Audio", "Audio", "Audio", "chords, drum rhythms, melodies and sound effects, each with a player",
-     ["rhythm", "chords", "melody", "sfx"]),
+     ["rhythm", "chords", "melody", "sfx", "chip-NES", "chip-GB"]),
     ("Visual", "Terrain-and-nature", "Terrain and nature", "noise, erosion, regions, roads, planets, "
      "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
                                     "poisson", "forest", "ecosim"]),

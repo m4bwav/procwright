@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.81.0] · 2026-12-19
+- `sfx --chip GB`: Game Boy DMG APU joins the chip-era catalog (scripts/chip.py 0.2.0, CHIPS dispatch). 2 pulse (x 11-bit, f = 131072/(2048-x), 4 duties, 4-bit volume), wave channel with one 32 x 4-bit wave-RAM table per sound and only a 4-step output level, noise LFSR clock (r 0..7, s 0..13) with the 7-bit width for hit; saw and sine map to the wave channel (saw / sine tables) instead of the NES's thin pulse and triangle; linear DAC sum and the ~28 Hz output capacitor high-pass. `gb_check` 0 breaks over 25 seeds x 11 categories; jingle uses all four channels with a seeded wave table. NES outputs byte-identical (test pins the WAV hash).
+
 ## [0.80.0] · 2026-12-19
 - `sfx --chip NES`: chip-era constraint layer (new scripts/chip.py 0.1.0). Seeded sounds become 60 Hz 2A03 driver frames (2 pulse with 4 duties, volume-less triangle, 16-period LFSR noise with 93-step mode), every value checked (`breaks` 0 over 25 seeds x 11 categories in tests/test_chip.py), rendered through the nonlinear APU mixer and its filters; new `jingle` preset uses all four channels; `--mp4` lights one row per channel. kb/chip-era.md with NESdev/Blargg sources. Reason: owner series item 0b, chip-era catalog, NES first. Existing seeded outputs unchanged.
 

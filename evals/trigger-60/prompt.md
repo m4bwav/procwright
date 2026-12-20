@@ -1,0 +1,1 @@
+I'm making a Game Boy homebrew and want seeded sound effects (coin, laser, hit) plus a short level-clear jingle that only use what the DMG sound hardware can do: the two pulse channels, a 4-bit wave RAM table with its coarse output levels, and the noise LFSR. Generate them, prove no register value is out of range, and give me WAVs.

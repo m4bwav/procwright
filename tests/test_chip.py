@@ -62,5 +62,61 @@ class TestChipNES(unittest.TestCase):
         self.assertNotEqual(bad.returncode, 0)
 
 
+class TestChipGB(unittest.TestCase):
+    def test_register_formulas(self):
+        self.assertEqual(chip.gb_pulse_x(440.0), 1750)        # 131072 / (2048 - 1750) = 439.8 Hz
+        self.assertEqual(chip.gb_wave_x(440.0), 1899)         # 65536 / 149 = 439.8 Hz
+        self.assertLess(abs(chip.cents(chip.gb_hz("pulse1", 1750), 440.0)), 2)
+        self.assertEqual(chip.gb_noise_hz(0, 0), 524288.0)    # r = 0 counts as 0.5
+        self.assertTrue(all(len(w) == 32 and max(w) <= 15 and min(w) >= 0 for w in chip.GB_WAVES.values()))
+
+    def test_every_category_obeys_the_chip(self):
+        for pr in chip.CATEGORIES:
+            r = chip.gb_range(25, pr, 0.0, pcg)
+            self.assertEqual(r["breaks"], 0, pr)
+            self.assertGreaterEqual(r["distinct"], 20, pr)
+        self.assertEqual(chip.gb_range(5, "jingle", 0.0, pcg)["channels"], ["noise", "pulse1", "pulse2", "wave"])
+
+    def test_check_catches_illegal_values(self):
+        row = {c: {"on": 0} for c in chip.GB_CHANNELS}
+        row["pulse1"] = {"on": 1, "x": 2048, "duty": 0.5, "vol": 8}       # x is 11-bit
+        row["wave"] = {"on": 1, "x": 100, "level": 1, "vol": 8}            # wave has no volume, only a level
+        row["noise"] = {"on": 1, "r": 0, "s": 14, "width": 0, "vol": 3}    # s 14, 15 stop the clock
+        self.assertEqual(len(chip.gb_check([row])), 3)
+        self.assertEqual(len(chip.gb_check([], [16] * 32)), 1)             # wave RAM is 4-bit
+        self.assertEqual(len(chip.gb_check([], [1] * 31)), 1)              # and 32 samples
+
+    def test_deterministic_and_nes_unchanged(self):
+        a, b = chip.gb(7, "jingle", 0.0, pcg), chip.gb(7, "jingle", 0.0, pcg)
+        self.assertEqual(json.dumps(a, sort_keys=True), json.dumps(b, sort_keys=True))
+        tmp = tempfile.mkdtemp()
+        h = []
+        for i in range(2):
+            p = os.path.join(tmp, "%d.wav" % i)
+            ev = []
+            chip.render_gb(chip.gb(3, "laser", 0.0, pcg), p, pcg, events=ev)
+            h.append(hashlib.sha1(open(p, "rb").read()).hexdigest())
+            self.assertTrue(ev and all(e["row"] in chip.GB_CHANNELS for e in ev))
+        self.assertEqual(h[0], h[1])
+        p = os.path.join(tmp, "nes.wav")
+        chip.render_nes(chip.nes(4, "jingle", 0.0, pcg), p, pcg)
+        self.assertEqual(hashlib.md5(open(p, "rb").read()).hexdigest(), "58bfae1d522b97d95dff17d28db69f2c")
+
+    def test_saw_and_sine_use_the_wave_channel(self):
+        for sd in range(1, 40):
+            res = pcg.sfx(sd, "laser")
+            if res["params"]["wave"] in ("saw", "sine"):
+                frames, _, table = chip.gb_from_sfx(res)
+                self.assertTrue(any(f["wave"]["on"] for f in frames))
+                self.assertEqual(table, "saw" if res["params"]["wave"] == "saw" else "sine")
+                return
+        self.skipTest("no saw/sine laser in seeds 1..39")
+
+    def test_cli(self):
+        out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "gb",
+                              "--preset", "coin", "--range", "5"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout)["chip"], "GB")
+
+
 if __name__ == "__main__":
     unittest.main()

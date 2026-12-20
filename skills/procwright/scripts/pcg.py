@@ -48,7 +48,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.80.0"
+VERSION = "0.81.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2989,18 +2989,20 @@ def _chip_sfx(a):
     """sfx --chip NAME: the chip constraint layer in scripts/chip.py."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import chip
-    if a.chip.upper() != "NES":
-        raise ValueError("--chip must be NES (more chips to come)")
+    name = a.chip.upper()
+    if name not in chip.CHIPS:
+        raise ValueError("--chip must be one of " + ", ".join(chip.CHIPS))
+    one, many, render = chip.CHIPS[name]
     if a.preset not in chip.CATEGORIES:
         raise ValueError("preset must be one of " + ", ".join(chip.CATEGORIES))
     base = sys.modules[__name__]
     if a.range:
-        return chip.nes_range(a.range, a.preset, a.mutate, base)
-    res = chip.nes(a.seed, a.preset, a.mutate, base)
+        return many(a.range, a.preset, a.mutate, base)
+    res = one(a.seed, a.preset, a.mutate, base)
     if a.wav or a.mp4:
         ev = []
-        res["audio"] = chip.render_nes(res, _wav_for(a), base, events=ev)
-        _mp4_out(a, res, ev, "roll" if a.preset == "jingle" else "wave", "NES %s seed %s" % (a.preset, a.seed))
+        res["audio"] = render(res, _wav_for(a), base, events=ev)
+        _mp4_out(a, res, ev, "roll" if a.preset == "jingle" else "wave", "%s %s seed %s" % (name, a.preset, a.seed))
     return res
 
 
@@ -11480,7 +11482,7 @@ def main(argv=None):
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one sound")
     s.add_argument("--wav", metavar="PATH", help="render the sound to a 16-bit mono WAV")
     s.add_argument("--mp4", metavar="PATH", help="also write an H.264+AAC MP4 whose video lights each part as it plays (avclip.py, needs ffmpeg)")
-    s.add_argument("--chip", metavar="NAME", help="obey a chip's limits (NES: 2A03 2 pulse, triangle, noise, 60 Hz driver frames) and render through its channel model and mixer; adds preset jingle (scripts/chip.py)")
+    s.add_argument("--chip", metavar="NAME", help="obey a chip's limits (NES: 2A03 2 pulse, triangle, noise; GB: DMG 2 pulse, 4-bit wave RAM, noise LFSR; 60 Hz driver frames) and render through its channel model and mixer; adds preset jingle (scripts/chip.py)")
 
     s = sub.add_parser("melody", help="lead melody over a chords progression (chord tones on strong beats, arch contour, cadence); --song layers chords+drums+melody")
     s.add_argument("--seed", default="0")

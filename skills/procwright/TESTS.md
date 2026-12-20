@@ -67,3 +67,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261219-c92 trigger-59 (0.80.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-59 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.41, 641 s). SKILL.md change: `--chip NES` on sfx. Unit tests tests/test_chip.py (6), full suite 217+ OK.
+
+## T-20261219-c93 trigger-60 (0.81.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-60 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.20, 1321 s; some runs hit the 300 s cap after the Skill call, score unaffected). SKILL.md change: `--chip NES|GB`. tests/test_chip.py 12, full suite 223 OK.
