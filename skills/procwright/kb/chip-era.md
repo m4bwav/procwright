@@ -29,6 +29,25 @@ Recipe per category: jump = pulse, upward slide 0.8-1.5 octaves, 25-50 % duty; c
 
 Mapping choices (GB): the wave channel takes saw (a saw table) and sine (a sine table), so those sounds keep their timbre where the NES had to use a thin pulse or the triangle; volume slides on the wave channel step through only 4 levels, so its sounds fade in coarse steps; hit uses the 7-bit noise. Jingle: pulse 1 lead (duty seeded from 12.5/25/50 %), pulse 2 a third below at 25 % and 6 steps quieter, wave-channel bass from a seeded table (triangle, sine, organ, 25 % square), noise tick per beat alternating 15- and 7-bit. The frame rate is really 59.73 Hz (VBlank); 60 is used for both chips. Tuning is finer than the NES in the bass (x counts down from 2048) and coarser at the top: `max_cents_off` reaches about 40 cents on high teleport sweeps.
 
+## SNES (S-SMP SPC700 + S-DSP) - `--chip SNES` since 0.84.0
+
+| Part | Limits the generator obeys |
+|---|---|
+| voices | 8; each plays a BRR sample from the 64 KB audio RAM at a 14-bit pitch P (0..0x3FFF): f = 32000 P / 4096 / L for a looped L-sample cycle; volume signed 8-bit |
+| BRR | 9-byte blocks: header shift 0..12, filter 0..3 (0, p1 15/16, p1 61/32 - p2 15/16, p1 115/64 - p2 13/16), loop/end flags, 16 signed 4-bit nibbles; block 0 of a loop uses filter 0 |
+| envelope | ADSR: attack 0..15, decay 0..7, sustain level 0..7, sustain rate 0..31 on an 11-bit level, steps from one shared rate table (samples per step) |
+| noise | one global LFSR at rate 0..31 (same table); a voice switched to noise plays it, so all noise voices share one rate |
+| echo | delay EDL 0..15 (16 ms and 2 KB of ARAM per step), feedback and echo volume signed 8-bit, 8-tap signed FIR (keep the tap sum <= 128 or the loop blows up) |
+| budget | BRR samples (9 bytes per 16 samples) + 4-byte directory entries + echo buffer within the free ARAM (48 KB kept here; the rest is driver and sequence data) |
+
+Mapping choices (SNES): there are no oscillators, only samples, so every sound starts as a procedural single-cycle wave (32 samples) encoded to BRR: square, saw and sine keep their timbre, and the jingle's lead is a seeded additive wave (6 harmonics); noise sounds use the DSP noise. Echo is what makes the console sound like itself: laser, coin, powerup, teleport and explosion get a seeded delay (32-96 ms), feedback and FIR (flat, lowpass, soft, bright). Jingle: lead and a third-below harmony on the additive instrument, sine bass, a noise snare tick, echo on the lead. The DSP mixes at 32 kHz, so the WAVs are 32 kHz. Simplified: linear interpolation where the chip uses its 4-tap Gaussian table (real output is a little duller), and left = right volume.
+
+Sources for the SNES:
+- fullsnes (Martin Korth), "SNES APU" (DSP registers, BRR, ADSR/GAIN, noise, echo, rate table): https://problemkaputt.de/fullsnes.htm#snesapudspbrrsamples
+- SNESdev wiki, "S-DSP" and "BRR samples": https://snes.nesdev.org/wiki/S-DSP_registers , https://snes.nesdev.org/wiki/BRR_samples
+- Nintendo, SNES Development Manual, Book 1, chapter on the sound system (period developer document)
+- Anomie's S-DSP doc (cycle-accurate behaviour): https://www.romhacking.net/documents/191/
+
 Sources for the Game Boy:
 - Pan Docs, "Audio", "Audio Registers" and "Audio details": https://gbdev.io/pandocs/Audio.html , https://gbdev.io/pandocs/Audio_Registers.html , https://gbdev.io/pandocs/Audio_details.html
 - gbdev wiki, "Gameboy sound hardware" (frame sequencer, LFSR, wave RAM quirks): https://gbdev.gg8.se/wiki/articles/Gameboy_sound_hardware

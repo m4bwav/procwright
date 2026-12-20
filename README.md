@@ -40,6 +40,7 @@ python skills/procwright/scripts/pcg.py sfx --preset laser --seed 1 --wav laser.
 python skills/procwright/scripts/pcg.py chords --seed 1 --mp4 chords.mp4   # MP4 whose video lights each chord as it plays (rhythm, melody, sfx too; avclip.py)
 python skills/procwright/scripts/pcg.py sfx --chip NES --preset jingle --seed 1 --mp4 jingle.mp4   # chip-era: sounds that obey the NES 2A03's channels and limits
 python skills/procwright/scripts/pcg.py sfx --chip GB --preset jingle --seed 1 --mp4 gb.mp4    # Game Boy: 2 pulse, 4-bit wave RAM, noise LFSR
+python skills/procwright/scripts/pcg.py sfx --chip SNES --preset jingle --seed 1 --mp4 snes.mp4  # SNES: 8 BRR sample voices, ADSR, echo + FIR
 python skills/procwright/scripts/pcg.py quest --seed 4 --depth 4   # Doran-Parberry quest tree, every leaf an atomic action
 python skills/procwright/scripts/pcg.py creature --seed 3 --budget 14   # body-plan part assembly; every socket filled or capped, limbs mirrored
 python skills/procwright/scripts/pcg.py prefab --seed 3 --stats   # room prefabs stitched door to door, overlap rejected, checked connected

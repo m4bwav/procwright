@@ -7,7 +7,8 @@ and every value is checked against the chip's limits before it is rendered by a
 model of the chip's own channels and mixer. Standard library only; pcg.py hands
 in its own module (Rng, sfx, write_wav, note_name) so seeds match pcg exactly.
 
-Chips: NES (Ricoh 2A03/2A07 APU, NTSC timing), GB (Game Boy DMG APU).
+Chips: NES (Ricoh 2A03/2A07 APU, NTSC timing), GB (Game Boy DMG APU),
+SNES (S-SMP/SPC700 + S-DSP: 8 BRR sample voices, ADSR, noise, echo + FIR).
 Later chips plug into CHIPS (name -> one, range, render).
 
 NES 2A03 facts used (kb/chip-nes.md has the sources):
@@ -26,7 +27,7 @@ NES 2A03 facts used (kb/chip-nes.md has the sources):
 """
 import math
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 NES_CPU = 1789773.0
 FRAME_HZ = 60
 DUTIES = (0.125, 0.25, 0.5, 0.75)
@@ -512,4 +513,364 @@ def render_gb(res, path, base, rate=None, events=None):
     return base.write_wav(path, out, rate)
 
 
-CHIPS = {"NES": (nes, nes_range, render_nes), "GB": (gb, gb_range, render_gb)}
+# ---------------------------------------------------------------------- SNES
+# SNES audio (S-SMP with the SPC700 CPU, 64 KB ARAM, and the S-DSP) facts used
+# (kb/chip-era.md has the sources: fullsnes "SNES APU", the SNES Development
+# Manual book 1 chapter on sound, snes.nesdev.org "S-DSP"):
+#   8 voices, each plays a BRR sample from ARAM at a 14-bit pitch P
+#            (0..0x3FFF): sample step P / 0x1000 at the 32000 Hz output rate,
+#            so a looped cycle of L samples sounds at 32000 * P / 4096 / L Hz.
+#   BRR: 9-byte blocks, a header (shift 0..12, filter 0..3, loop, end) and
+#            16 signed 4-bit nibbles; filters 1..3 add p1*15/16,
+#            p1*61/32 - p2*15/16, p1*115/64 - p2*13/16.
+#   envelope: ADSR (attack 0..15, decay 0..7, sustain level 0..7, sustain
+#            rate 0..31) on an 11-bit level; shared rate table in samples.
+#   noise: one global LFSR at rate index 0..31 (same table); a voice switched
+#            to noise (NON) plays it instead of its sample.
+#   volume: signed 8-bit per voice; master volume; echo: delay EDL 0..15
+#            (16 ms and 2 KB of ARAM per step), feedback EFB and echo volume
+#            signed 8-bit, an 8-tap signed 8-bit FIR on the echo path.
+#   ARAM budget: samples + echo buffer must fit; 64 KB minus the driver and
+#            sequence data is kept as SNES_ARAM_FREE here.
+#   Simplification: linear instead of the 4-tap Gaussian interpolation, mono
+#            mix (left = right volume); stated in the kb note.
+SNES_RATE = 32000
+SNES_VOICES = tuple("v%d" % i for i in range(8))
+SNES_ARAM_FREE = 48 * 1024
+SNES_RATES = (0, 2048, 1536, 1280, 1024, 768, 640, 512, 384, 320, 256, 192, 160, 128, 96, 80,
+              64, 48, 40, 32, 24, 20, 16, 12, 10, 8, 6, 5, 4, 3, 2, 1)   # samples per step, 0 = never
+SNES_FIRS = {"flat": (127, 0, 0, 0, 0, 0, 0, 0), "lowpass": (64, 32, 16, 8, 4, 2, 1, 0),
+             "soft": (48, 32, 24, 12, 6, 3, 1, 1), "bright": (96, 24, 8, 0, 0, 0, 0, -1)}
+SNES_WAVE_TO_INST = {"square": "square", "saw": "saw", "sine": "sine", "noise": "noise"}
+
+
+def snes_cycle(kind, r=None, n=32):
+    """One cycle of a procedural instrument as 16-bit values (no ripped samples)."""
+    if kind == "square":
+        return [12000 if i < n // 2 else -12000 for i in range(n)]
+    if kind == "saw":
+        return [int(12000 * (1 - 2.0 * i / n)) for i in range(n)]
+    if kind == "sine":
+        return [int(round(12000 * math.sin(2 * math.pi * i / n))) for i in range(n)]
+    amps = [1.0] + [r.range(0, 100) / 100.0 / (h + 1) for h in range(1, 6)]   # seeded additive
+    vals = [sum(a * math.sin(2 * math.pi * (h + 1) * i / n) for h, a in enumerate(amps)) for i in range(n)]
+    pk = max(abs(v) for v in vals) or 1.0
+    return [int(round(12000 * v / pk)) for v in vals]
+
+
+def _brr_filter(f, p1, p2):
+    if f == 1:
+        return p1 * 15 // 16
+    if f == 2:
+        return (p1 * 61) // 32 - (p2 * 15) // 16
+    if f == 3:
+        return (p1 * 115) // 64 - (p2 * 13) // 16
+    return 0
+
+
+def _clamp16(v):
+    return max(-32768, min(32767, v))
+
+
+def brr_encode(pcm):
+    """Encode 16-bit PCM (length a multiple of 16) as looping BRR blocks.
+    Each block tries every shift and filter and keeps the least error."""
+    blocks, p1, p2 = [], 0, 0
+    nb = len(pcm) // 16
+    for b in range(nb):
+        chunk = pcm[16 * b:16 * b + 16]
+        best = None
+        for f in ((0,) if b == 0 else (0, 1, 2, 3)):     # block 0 uses filter 0 so the loop restarts clean
+            for sh in range(13):
+                q1, q2, nib, err = p1, p2, [], 0
+                for x in chunk:
+                    pred = _brr_filter(f, q1, q2)
+                    n = int(round((x - pred) * 2.0 / (1 << sh)))
+                    n = max(-8, min(7, n))
+                    y = _clamp16(((n << sh) >> 1) + pred)
+                    err += (y - x) ** 2
+                    q2, q1 = q1, y
+                    nib.append(n)
+                if best is None or err < best[0]:
+                    best = (err, sh, f, nib, q1, q2)
+        _, sh, f, nib, p1, p2 = best
+        blocks.append({"shift": sh, "filter": f, "loop": 1, "end": int(b == nb - 1), "nibbles": nib})
+    return blocks
+
+
+def brr_decode(blocks):
+    out, p1, p2 = [], 0, 0
+    for bl in blocks:
+        for n in bl["nibbles"]:
+            y = _clamp16(((n << bl["shift"]) >> 1) + _brr_filter(bl["filter"], p1, p2))
+            out.append(y)
+            p2, p1 = p1, y
+    return out
+
+
+def snes_pitch(f, length=32):
+    return int(round(f * length * 4096.0 / SNES_RATE))
+
+
+def snes_hz(p, length=32):
+    return SNES_RATE * p / 4096.0 / length
+
+
+def snes_noise_rate(f):
+    """sfx noise flips ~2f times a second; the nearest global noise rate index."""
+    want = max(2.0 * f, 1.0)
+    return min(range(1, 32), key=lambda i: (abs(math.log(SNES_RATE / float(SNES_RATES[i]) / want)), i))
+
+
+def _snes_inst(kind, blocks, adsr):
+    return {"kind": kind, "brr": blocks, "adsr": adsr, "loop": 0}
+
+
+def _snes_echo(r, on):
+    if not on:
+        return {"edl": 0, "efb": 0, "evol": 0, "fir": list(SNES_FIRS["flat"]), "mvol": 127}
+    return {"edl": r.pick((2, 3, 4, 5, 6)), "efb": r.pick((32, 48, 64, 80)), "evol": r.pick((40, 56, 72)),
+            "fir": list(SNES_FIRS[r.pick(sorted(SNES_FIRS))]), "mvol": 127}
+
+
+def snes_from_sfx(res, base):
+    """One pcg.sfx result on one S-DSP voice (v0), echo seeded per sound."""
+    p = res["params"]
+    r = base.Rng(res.get("seed", 0), "chip", "snes", p["preset"])
+    kind = SNES_WAVE_TO_INST[p["wave"]]
+    insts = []
+    if kind != "noise":
+        insts.append(_snes_inst(kind, brr_encode(snes_cycle(kind)), {"ar": 15, "dr": 7, "sl": 7, "sr": 0}))
+    echo = _snes_echo(r, p["preset"] in ("laser", "powerup", "teleport", "coin", "explosion"))
+    n = max(2, int(round(p["dur"] * FRAME_HZ)))
+    peak = 1.0 + p["punch"]
+    frames, want = [], []
+    for k in range(n):
+        t = k / float(n)
+        if p["arp"]:
+            f = p["f0"] * 2 ** (p["arp"][min(len(p["arp"]) - 1, int(t * len(p["arp"])))] / 12.0)
+        else:
+            f = p["f0"] * 2 ** (p["slide_oct"] * t)
+        if p["vib"]:
+            f *= 1 + p["vib"] * math.sin(2 * math.pi * 14 * k / FRAME_HZ)
+        env = (1 + p["punch"] * math.exp(-t * 20)) * (1 - t) ** 1.5 / peak
+        vol = max(0, min(127, int(round(127 * env))))
+        row = {c: _off() for c in SNES_VOICES}
+        if kind == "noise":
+            row["v0"] = {"on": int(vol > 0), "noise": snes_noise_rate(f), "vol": vol, "echo": int(echo["edl"] > 0),
+                         "key": int(k == 0)}
+        else:
+            row["v0"] = {"on": int(vol > 0), "inst": 0, "pitch": min(0x3FFF, max(1, snes_pitch(f))), "vol": vol,
+                         "echo": int(echo["edl"] > 0), "key": int(k == 0)}
+            want.append(f)
+        frames.append(row)
+    return insts, echo, frames, want
+
+
+def snes_jingle(seed, base):
+    """Seeded fanfare over five voices: lead and a third-below harmony on a
+    seeded additive instrument, bass on a sine, a noise snare tick and the
+    lead's echo; ends on the tonic."""
+    r = base.Rng(seed, "chip", "snes", "jingle")
+    tonic = 60 + r.range(0, 11)
+    shape = list(r.pick(JINGLE_SHAPES)) + [r.pick((7, 12))]
+    bpm = r.pick((120, 132, 144, 160))
+    fpb = int(round(FRAME_HZ * 60.0 / bpm / 2))
+    notes = [(d, 4 if i == len(shape) - 1 else r.pick((1, 1, 2))) for i, d in enumerate(shape)]
+    lead_pcm = snes_cycle("additive", r)
+    insts = [_snes_inst("additive", brr_encode(lead_pcm), {"ar": 14, "dr": 5, "sl": 5, "sr": 12}),
+             _snes_inst("sine", brr_encode(snes_cycle("sine")), {"ar": 15, "dr": 6, "sl": 6, "sr": 8})]
+    echo = _snes_echo(r, True)
+
+    def third_below(d):
+        semis = d % 12
+        idx = min(range(7), key=lambda i: abs(MAJOR[i] - semis))
+        return (d - semis) + MAJOR[(idx - 2) % 7] - (12 if idx < 2 else 0)
+
+    frames, want = [], []
+    for i, (d, ln) in enumerate(notes):
+        lead, harm = tonic + 12 + d, tonic + 12 + third_below(d)
+        bass = tonic - 12 + (0 if i == len(notes) - 1 or d % 12 in (0, 4) else 7 if d % 12 in (7, 11, 2) else 5)
+        nf = ln * fpb
+        for k in range(nf):
+            row = {c: _off() for c in SNES_VOICES}
+            live = int(k < nf - 1)
+            for v, m, inst, vol in (("v0", lead, 0, 100), ("v1", harm, 0, 60), ("v2", bass, 1, 110)):
+                f = 440.0 * 2 ** ((m - 69) / 12.0)
+                row[v] = {"on": live, "inst": inst, "pitch": snes_pitch(f), "vol": vol, "echo": int(v == "v0"),
+                          "key": int(k == 0), "midi": m}
+                want.append(f)
+            nk = k % (2 * fpb)
+            row["v3"] = {"on": int(nk < 4), "noise": 26 if nk < 4 else 1, "vol": [90, 60, 30, 12][nk] if nk < 4 else 0,
+                         "echo": 0, "key": int(nk == 0)}
+            frames.append(row)
+    params = {"preset": "jingle", "tonic": base.note_name(tonic), "bpm": bpm,
+              "notes": [base.note_name(tonic + 12 + d) for d, _ in notes], "eighths": [ln for _, ln in notes]}
+    return params, insts, echo, frames, want
+
+
+def snes_aram(insts, echo):
+    """Bytes of ARAM the sound needs: 9 per BRR block, 4 per directory entry, 2 KB per echo step."""
+    return sum(9 * len(i["brr"]) + 4 for i in insts) + 2048 * echo["edl"]
+
+
+def snes_check(frames, insts, echo):
+    """Every DSP register value, BRR block and the ARAM budget inside the chip's limits."""
+    bad = []
+    for j, ins in enumerate(insts):
+        a = ins["adsr"]
+        if not (0 <= a["ar"] <= 15 and 0 <= a["dr"] <= 7 and 0 <= a["sl"] <= 7 and 0 <= a["sr"] <= 31):
+            bad.append("inst %d adsr: %s" % (j, a))
+        for b, bl in enumerate(ins["brr"]):
+            if not (0 <= bl["shift"] <= 12 and bl["filter"] in (0, 1, 2, 3) and len(bl["nibbles"]) == 16
+                    and all(-8 <= n <= 7 for n in bl["nibbles"])):
+                bad.append("inst %d brr block %d" % (j, b))
+        if not ins["brr"] or not ins["brr"][-1]["end"] or ins["brr"][0]["filter"] != 0:
+            bad.append("inst %d: brr must start with filter 0 and set end on the last block" % j)
+    e = echo
+    if not (0 <= e["edl"] <= 15 and all(-128 <= e[k] <= 127 for k in ("efb", "evol", "mvol"))
+            and len(e["fir"]) == 8 and all(-128 <= c <= 127 for c in e["fir"]) and abs(sum(e["fir"])) <= 128):
+        bad.append("echo: %s" % (e,))
+    if snes_aram(insts, echo) > SNES_ARAM_FREE:
+        bad.append("ARAM: %d bytes > %d" % (snes_aram(insts, echo), SNES_ARAM_FREE))
+    for k, row in enumerate(frames):
+        if set(row) != set(SNES_VOICES):
+            bad.append("frame %d: voices %s" % (k, sorted(row)))
+            continue
+        for v in SNES_VOICES:
+            x = row[v]
+            if not x["on"]:
+                continue
+            ok = -128 <= x["vol"] <= 127 and x.get("echo", 0) in (0, 1)
+            if "noise" in x:
+                ok = ok and 0 <= x["noise"] <= 31 and "pitch" not in x
+            else:
+                ok = ok and 0 <= x["inst"] < len(insts) and 0 < x["pitch"] <= 0x3FFF
+            if not ok:
+                bad.append("frame %d %s: %s" % (k, v, x))
+        if len({row[v]["noise"] for v in SNES_VOICES if row[v]["on"] and "noise" in row[v]}) > 1:
+            bad.append("frame %d: two noise rates (the DSP has one noise clock)" % k)
+    return bad
+
+
+def snes_stats(frames, insts, echo, want):
+    tuned = [abs(cents(snes_hz(min(0x3FFF, max(1, snes_pitch(f)))), f)) for f in want]
+    used = [c for c in SNES_VOICES if any(r[c]["on"] for r in frames)]
+    return {"frames": len(frames), "seconds": round(len(frames) / float(FRAME_HZ), 3), "channels": used,
+            "max_cents_off": round(max(tuned), 2) if tuned else 0.0,
+            "mean_cents_off": round(sum(tuned) / len(tuned), 2) if tuned else 0.0,
+            "aram_bytes": snes_aram(insts, echo), "echo_ms": 16 * echo["edl"],
+            "breaks": len(snes_check(frames, insts, echo))}
+
+
+def snes(seed, preset, mutate, base):
+    """One seeded SNES sound: params, BRR instruments, echo, voice frames, check, stats."""
+    if preset == "jingle":
+        params, insts, echo, frames, want = snes_jingle(seed, base)
+    else:
+        res = base.sfx(seed, preset, mutate)
+        params = res["params"]
+        insts, echo, frames, want = snes_from_sfx(dict(res, seed=str(seed)), base)
+    return {"seed": str(seed), "chip": "SNES", "params": params, "instruments": insts, "echo": echo,
+            "stats": snes_stats(frames, insts, echo, want), "breaks": snes_check(frames, insts, echo)[:5],
+            "frames": frames}
+
+
+def snes_range(n, preset, mutate, base):
+    return _range("SNES", snes, n, preset, mutate, base)
+
+
+def _snes_env(adsr):
+    """Per-sample ADSR levels (0..0x7FF) after key-on, as a generator."""
+    lvl, stage, cnt = 0, 0, 0
+    ar = adsr["ar"] * 2 + 1
+    dr = adsr["dr"] * 2 + 16
+    sb = (adsr["sl"] + 1) * 0x100
+    while True:
+        rate = ar if stage == 0 else dr if stage == 1 else adsr["sr"]
+        period = SNES_RATES[rate]
+        cnt += 1
+        if period and cnt >= period:
+            cnt = 0
+            if stage == 0:
+                lvl += 1024 if adsr["ar"] == 15 else 32
+                if lvl >= 0x7E0:
+                    lvl, stage = min(lvl, 0x7FF), 1
+            else:
+                lvl -= ((lvl - 1) >> 8) + 1
+                lvl = max(lvl, 0)
+                if stage == 1 and lvl <= sb:
+                    stage = 2
+        yield lvl
+
+
+def render_snes(res, path, base, rate=None, events=None):
+    """Model the S-DSP: BRR voices with ADSR, global noise, voice volume,
+    echo with an 8-tap FIR and feedback, at the DSP's own 32 kHz."""
+    rate = SNES_RATE
+    frames, insts, e = res["frames"], res["instruments"], res["echo"]
+    pcm = [brr_decode(i["brr"]) for i in insts]
+    n = int(len(frames) * rate / FRAME_HZ) + 512 * e["edl"] * 3
+    out = [0.0] * n
+    pos = {v: 0.0 for v in SNES_VOICES}
+    env = {v: None for v in SNES_VOICES}
+    lfsr, ncnt = 0x4000, 0
+    ebuf = [0.0] * max(1, 512 * e["edl"])
+    ehist = [0.0] * 8
+    ep = 0
+    for i in range(n):
+        fi = i * FRAME_HZ // rate
+        row = frames[fi] if fi < len(frames) else None
+        first = row is not None and (i * FRAME_HZ) % rate < FRAME_HZ
+        nrate = 0
+        if row:
+            for v in SNES_VOICES:
+                if row[v]["on"] and "noise" in row[v]:
+                    nrate = row[v]["noise"]
+        if nrate and SNES_RATES[nrate]:
+            ncnt += 1
+            if ncnt >= SNES_RATES[nrate]:
+                ncnt = 0
+                lfsr = (lfsr >> 1) | ((((lfsr << 13) ^ (lfsr << 14)) & 0x4000))
+        noise = (lfsr << 1) & 0xFFFE                 # the DSP outputs the LFSR doubled, as signed 16-bit
+        noise = (noise - 0x10000 if noise & 0x8000 else noise) / 32768.0
+        main = echo_in = 0.0
+        if row:
+            for v in SNES_VOICES:
+                x = row[v]
+                if not x["on"]:
+                    env[v] = None
+                    continue
+                if x.get("key") and first or env[v] is None:
+                    adsr = insts[x["inst"]]["adsr"] if "inst" in x else {"ar": 15, "dr": 7, "sl": 7, "sr": 0}
+                    env[v], pos[v] = _snes_env(adsr), 0.0
+                lv = next(env[v]) / 2047.0
+                if "noise" in x:
+                    s = noise
+                else:
+                    smp = pcm[x["inst"]]
+                    L = len(smp)
+                    a = int(pos[v]) % L
+                    fr = pos[v] - int(pos[v])
+                    s = (smp[a] * (1 - fr) + smp[(a + 1) % L] * fr) / 32768.0
+                    pos[v] += x["pitch"] / 4096.0
+                y = s * lv * x["vol"] / 128.0
+                main += y
+                if x.get("echo"):
+                    echo_in += y
+        if e["edl"]:
+            back = ebuf[ep]
+            ehist = ehist[1:] + [back]
+            fir = sum(c * h for c, h in zip(e["fir"], reversed(ehist))) / 128.0
+            ebuf[ep] = echo_in + fir * e["efb"] / 128.0
+            ep = (ep + 1) % len(ebuf)
+            out[i] = main * e["mvol"] / 128.0 + fir * e["evol"] / 128.0
+        else:
+            out[i] = main * e["mvol"] / 128.0
+    if events is not None:
+        _events(frames, [v for v in SNES_VOICES if any(r[v]["on"] for r in frames)], base, events)
+    return base.write_wav(path, out, rate)
+
+
+CHIPS = {"NES": (nes, nes_range, render_nes), "GB": (gb, gb_range, render_gb),
+         "SNES": (snes, snes_range, render_snes)}

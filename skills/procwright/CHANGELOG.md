@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.84.0] · 2026-12-19
+- `sfx --chip SNES`: the S-SMP/S-DSP joins the chip-era catalog (scripts/chip.py 0.3.0). Instruments are procedural single-cycle waves (square, saw, sine, a seeded additive lead) encoded to BRR by a per-block shift/filter search (`brr_encode`/`brr_decode`, block 0 filter 0 so the loop restarts clean); voices play them at a 14-bit pitch (f = 32000 P / 4096 / L), ADSR on the 11-bit envelope from the shared rate table, the one global noise clock (rate 0..31), signed 8-bit voice volume, echo with delay EDL x 16 ms, feedback, echo volume and an 8-tap FIR; renders at the DSP's own 32 kHz. `snes_check` covers BRR blocks, ADSR, echo/FIR (sum <= 128), one noise rate per frame and the ARAM budget (samples + 2 KB per echo step <= 48 KB): 0 breaks over 25 seeds x 11 categories. Simplified: linear interpolation (the chip uses 4-tap Gaussian) and a mono mix. NES and GB outputs unchanged.
+
 ## [0.83.0] · 2026-12-19
 - planet.py 0.7.0 `profile`: the body in the colony sky (SKY_BODY) as `skyBodyArchetype`, `skyBodyRadiusDeg`, `skyBodyAzimuth01` (mirrored to the anti-sun side of the panorama), `skyBodyElevation` and `skyBodyTransmission` (line-of-sight exp(-tau X), Earth's Moon 0.59, airless 1). Unity lights it from the sun for the right phase. Reason: SpaceDeckBuilder2 sky research item 5.
 
