@@ -54,7 +54,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -2531,6 +2531,13 @@ def colony_profile(arch, seed=1, width=1024, lat=None, lon=None, slice_n=256):
         top, bot = tonemap(sky[0], 1.25), tonemap(sky[1], 1.25)
         top = np.maximum(top, 0.01); bot = np.maximum(bot, top * 0.8)
     smap, sun = colony_sky_map(A, O, lat, lon)
+    # day/night: the same sky at golden hour, civil twilight and night (sun 4, -3, -12 deg), for a
+    # side view that blends them as the planet turns. Locked worlds keep their sun where it is.
+    states = []
+    if not A.get("locked"):
+        for el in SKY_STATE_ELEVATIONS:
+            m, s = colony_sky_map(A, O, lat, lon, sun_el=el)
+            states.append(dict(sunElevation=el, sunColor=s["sunColor"], skyMap=m))
     # colour from the ground the base stands on: a dry site ignores sea pixels in the patch
     dry = (np.asarray(ocean)[np.ix_(rr, cc)] <= 0.5).ravel()
     if dry[dry.size // 2] and dry.sum() >= 4:
@@ -2573,7 +2580,7 @@ def colony_profile(arch, seed=1, width=1024, lat=None, lon=None, slice_n=256):
         mountainFarColor=rgba(rock * 0.5, 1 - hz_far),
         hazeNear=round(hz_near, 4), hazeFar=round(hz_far, 4),
         skyMapWidth=SKYMAP_W, skyMapHeight=SKYMAP_H, skyMapTopElevation=SKYMAP_TOP,
-        skyMap=smap, **sun,
+        skyMap=smap, **sun, skyStates=states,
         mountainHeight=round(float(np.clip(0.5 + 4.5 * local_km / (0.5 * A["relief_cap"]), 0.5, 5)), 3),
         mountainParallax=0.7,
         heightSlice=[round(float(x), 4) for x in hn],
@@ -2584,6 +2591,7 @@ def colony_profile(arch, seed=1, width=1024, lat=None, lon=None, slice_n=256):
 
 
 SKYMAP_W, SKYMAP_H, SKYMAP_TOP, SKYMAP_FOV = 48, 24, 55.0, 180.0
+SKY_STATE_ELEVATIONS = (4.0, -3.0, -12.0)  # golden hour, civil twilight, night
 
 
 def colony_sky_map(A, O, lat=0.0, lon=0.0, sun_el=None, sun_x=0.62):

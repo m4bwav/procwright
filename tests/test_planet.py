@@ -51,6 +51,16 @@ class TestPlanet(unittest.TestCase):
         self.assertLess(sum(top[:3]) / 3, 0.4)
         self.assertGreater(top[0], top[2] * 2)
 
+    def test_colony_sky_states(self):
+        # 0.8.0: golden hour, twilight and night skies for a day/night blend, darker as the sun sinks
+        e = planet.colony_profile("earthlike", 1, 256)
+        st = e["skyStates"]
+        self.assertEqual([x["sunElevation"] for x in st], [4.0, -3.0, -12.0])
+        lum = [sum(x["skyMap"]) / len(x["skyMap"]) for x in st]
+        self.assertGreater(sum(e["skyMap"]) / len(e["skyMap"]), lum[0])
+        self.assertGreater(lum[0], lum[1]); self.assertGreater(lum[1], lum[2])
+        self.assertEqual(len(st[0]["skyMap"]), len(e["skyMap"]))
+
     def test_colony_sky_map(self):
         import numpy as np
         e = planet.colony_profile("earthlike", 1, 256)
