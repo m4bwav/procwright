@@ -54,7 +54,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
