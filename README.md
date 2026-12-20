@@ -74,6 +74,15 @@ python skills/procwright/scripts/pcg.py range cave --seeds 200 --diversity --hea
 
 Also `seed` (stable sub-seeds) and `poisson` (Bridson scatter with a spacing check).
 
+## pcb.py: circuit boards
+
+`skills/procwright/scripts/pcb.py` (standard library) generates circuit boards: chips, parts and an edge header, nets between them, and traces routed by two-layer grid A* with 45-degree turns and vias, never crossing. Every run re-checks its own board (no shorts, no crossings, every pin connected).
+
+```
+python pcb.py gen --seed 3 --png board.png
+python pcb.py range --seeds 25
+```
+
 ## voxcave.py: 3D caves
 
 `skills/procwright/scripts/voxcave.py` (standard library) builds voxel caves: `ca` smooths random rock with a 3D cellular automaton on the 26-neighbourhood, `worms` carves Perlin-worm tunnels that branch. Every run prints air share, 6-connected region count, largest-region share and vertical reach; `--connect keep` fills stray pockets, `--connect tunnel` digs them into the main cave; `--sheet out.png` draws every Z slice (floors you can stand on drawn brighter); `range --seeds N` gives expressive range.
