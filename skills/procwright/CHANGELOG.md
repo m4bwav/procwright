@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.80.0] · 2026-12-19
+- `sfx --chip NES`: chip-era constraint layer (new scripts/chip.py 0.1.0). Seeded sounds become 60 Hz 2A03 driver frames (2 pulse with 4 duties, volume-less triangle, 16-period LFSR noise with 93-step mode), every value checked (`breaks` 0 over 25 seeds x 11 categories in tests/test_chip.py), rendered through the nonlinear APU mixer and its filters; new `jingle` preset uses all four channels; `--mp4` lights one row per channel. kb/chip-era.md with NESdev/Blargg sources. Reason: owner series item 0b, chip-era catalog, NES first. Existing seeded outputs unchanged.
+
 ## [0.79.0] · 2026-12-19
 - pcg.py: `--mid PATH` on `rhythm`, `chords` and `melody` (with `--song` the full chords/bass/drums/melody arrangement) writes a Standard MIDI File type 1, stdlib only: tempo and 4/4 meta in track 0, one track per part, drums on channel 10 with GM keys (kick 36, snare 38, hat 42, tom 45), 480 PPQ. `write_midi`, `read_midi` (minimal reader for checks), `midi_parts_*`. Seeded outputs unchanged (new keys only when `--mid` is set). Tests: TestMidiExport (round trip of notes and timing, track names, byte-identical CLI reruns, key range); musicwright `mw.py render` reads the files (independent reader check). because: HANDOFF item 0 MIDI export, child 91.
 

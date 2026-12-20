@@ -15,3 +15,4 @@ Load only the file the job needs. Sources: [../RESEARCH.md](../RESEARCH.md) and 
 | [evaluation.md](evaluation.md) | proving a generator works: determinism, invariants, expressive range, diversity, contact sheets |
 | [libraries.md](libraries.md) | which library per language, licences |
 | [design.md](design.md) | what makes a generator good: oatmeal, control surface, authored plus generated |
+| [chip-era.md](chip-era.md) | 8/16-bit chip sounds: `sfx --chip NES` limits, per-category recipes, sources |
