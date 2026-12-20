@@ -124,3 +124,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261220-c115 trigger-77 (0.101.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-77 --ablation with-without` (RPG inventory icons): with 1.00, without 0.00, +1.00 (6 runs, $2.52, 730 s). SKILL.md change: sprite row now also names item icons (`icon.py`). Full suite 314 OK after shortening that row (test_size failed on a separate row).
+
+## T-20261220-c119 trigger-78 (0.104.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-78 --ablation with-without` (furnish BSP rooms by role, prove no path blocked): with 1.00, without 0.00, +1.00 (6 runs, $1.97, 621 s). SKILL.md change: grid row names `dress`. Full suite 325 tests OK.
