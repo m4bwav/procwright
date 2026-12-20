@@ -1,0 +1,1 @@
+My roguelike's BSP dungeons are bare walls and floor. Furnish each room by what it is for: torches on the walls, tables in the hall, chests in the treasure room, a throne for the boss, rubble in corridors, seeded so the same seed gives the same layout, and prove no piece of furniture blocks a path.

@@ -48,7 +48,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.103.0"
+VERSION = "0.104.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -4483,6 +4483,238 @@ def autotile_png(path, tiles, scale=3):
                     p = (x * k + sx * scale) * 3
                     line[p:p + 3 * scale] = b"\x20\x22\x2a" * scale
     write_png(path, w * k, h * k, img, rgb=True)
+
+
+# ---------------------------------------------------------------- dress (dungeon furniture)
+# Item glyphs. Blocking items stand on floor and must never cut the map; '!' torches sit
+# in wall cells next to a room; ',' rubble is passable clutter.
+DRESS_ITEMS = {"!": "torch", "$": "chest", "=": "table", "_": "chair", "~": "bed", '"': "bookshelf",
+               "&": "altar", "*": "throne", "%": "crate", ";": "barrel", ":": "coffin", ",": "rubble",
+               "/": "weapon rack", "^": "fire pit"}
+DRESS_PASSABLE = {",", "!"}
+# Role -> (centre items, wall-hugging items, how many per 10 floor cells). Glyphs are all
+# punctuation so letters stay free for locks, keys, S and E from lockkey/cyclic/mission.
+DRESS_ROLES = {
+    "entrance": ("", "%;", 0.3),
+    "hall": ("==_", ";", 0.8),
+    "barracks": ("^", "~~/", 0.9),
+    "library": ("=", '"""', 1.0),
+    "storage": ("", "%%;;", 1.4),
+    "shrine": ("&", "", 0.3),
+    "crypt": ("::", ":", 0.7),
+    "treasure": ("", "$$%", 0.7),
+    "boss": ("*", "/", 0.4),
+}
+DRESS_FILLER = ("hall", "barracks", "library", "storage", "shrine", "crypt")
+
+
+def dress_rooms(g):
+    """Rooms = 4-connected groups of 'open' floor cells (all 8 neighbours walkable), grown by one
+    ring of floor; everything else walkable is corridor. Returns (rooms as cell lists, owner map)."""
+    h, w = len(g), len(g[0])
+    walk_ = lambda x, y: 0 <= x < w and 0 <= y < h and g[y][x] != WALL
+    opn = {(x, y) for y in range(h) for x in range(w)
+           if walk_(x, y) and all(walk_(x + dx, y + dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1))}
+    rooms, seen = [], set()
+    for c in sorted(opn, key=lambda p: (p[1], p[0])):
+        if c in seen:
+            continue
+        q, reg = collections.deque([c]), []
+        seen.add(c)
+        while q:
+            cx, cy = q.popleft()
+            reg.append((cx, cy))
+            for n in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                if n in opn and n not in seen:
+                    seen.add(n)
+                    q.append(n)
+        if len(reg) >= 4:
+            rooms.append(reg)
+    owner = {}
+    for i, reg in enumerate(rooms):
+        for c in reg:
+            owner[c] = i
+    for i, reg in enumerate(rooms):
+        for (cx, cy) in list(reg):
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    n = (cx + dx, cy + dy)
+                    if walk_(*n) and n not in owner:
+                        owner[n] = i
+                        reg.append(n)
+    return rooms, owner
+
+
+def _dress_dist(g, start):
+    h, w = len(g), len(g[0])
+    d, q = {start: 0}, collections.deque([start])
+    while q:
+        cx, cy = q.popleft()
+        for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+            if 0 <= nx < w and 0 <= ny < h and g[ny][nx] not in (WALL,) and (nx, ny) not in d:
+                d[(nx, ny)] = d[(cx, cy)] + 1
+                q.append((nx, ny))
+    return d
+
+
+def dress(seed, g, density=1.0, clutter=12):
+    """Furniture dressing by room role on any '#'/'.' dungeon grid. Finds rooms (open floor),
+    gives roles by graph distance from the entrance (farthest = boss, next = treasure, the rest
+    from a filler list), then places centre items near the room middle and wall items against
+    walls, torches in walls and rubble in corridors. A blocking item goes down only if every
+    walkable cell stays connected and it does not touch a doorway (room cell next to corridor).
+    Returns (grid, info) with info.rule_breaks counted by an independent re-check."""
+    rng = Rng(seed, "dress")
+    h, w = len(g), len(g[0])
+    grid = [list(r.ljust(w, WALL)) for r in g]
+    rooms, owner = dress_rooms(grid)
+    info = {"rooms": [], "items": {}, "rule_breaks": 0, "rejected": 0}
+    if not rooms:
+        return ["".join(r) for r in grid], info
+    walkable = [(x, y) for y in range(h) for x in range(w) if grid[y][x] != WALL]
+    s = next(((x, y) for (x, y) in walkable if grid[y][x] == "S"), None)
+    ent = owner.get(s) if s else None
+    if ent is None:
+        ent = min(range(len(rooms)), key=lambda i: min(x + y for x, y in rooms[i]))
+    cen = [sorted(r)[len(r) // 2] for r in rooms]
+    dist = _dress_dist(grid, cen[ent])
+    order = sorted(range(len(rooms)), key=lambda i: (dist.get(cen[i], 1 << 30), i))
+    roles = {ent: "entrance"}
+    rest = [i for i in reversed(order) if i != ent]
+    if len(rest) >= 1:
+        roles[rest[0]] = "boss" if len(rooms) >= 3 else "treasure"
+    if len(rest) >= 2 and len(rooms) >= 3:
+        roles[rest[1]] = "treasure"
+    for i in range(len(rooms)):
+        if i not in roles:
+            roles[i] = rng.pick(DRESS_FILLER)
+    corridor = {c for c in walkable if c not in owner}
+    doorway = {c for c in owner for n in ((c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1))
+               if n in corridor or (n in owner and owner[n] != owner[c])}
+
+    def keeps_connected(c):
+        grid[c[1]][c[0]] = "?"
+        free = [p for p in walkable if _dress_free(grid[p[1]][p[0]])]
+        ok = not free or len(_dress_reach(grid, free[0])) == len(free)
+        grid[c[1]][c[0]] = FLOOR
+        return ok
+
+    def put(c, it):
+        x, y = c
+        if grid[y][x] != FLOOR or c in doorway:
+            return False
+        if it not in DRESS_PASSABLE and not keeps_connected(c):
+            info["rejected"] += 1
+            return False
+        grid[y][x] = it
+        info["items"][DRESS_ITEMS[it]] = info["items"].get(DRESS_ITEMS[it], 0) + 1
+        return True
+
+    for i in sorted(range(len(rooms)), key=lambda k: order.index(k)):
+        role, reg = roles[i], sorted(rooms[i])
+        mid_items, wall_items, per10 = DRESS_ROLES[role]
+        cx = sum(x for x, _ in reg) / len(reg)
+        cy = sum(y for _, y in reg) / len(reg)
+        by_mid = sorted(reg, key=lambda p: ((p[0] - cx) ** 2 + (p[1] - cy) ** 2, p))
+        placed = 0
+        for it in mid_items:
+            for c in by_mid[:9]:
+                if put(c, it):
+                    placed += 1
+                    break
+        hug = [c for c in reg if any(grid[c[1] + dy][c[0] + dx] == WALL for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))]
+        want = int(len(reg) * per10 * density / 10)
+        tries = 0
+        while wall_items and placed < want + len(mid_items) and hug and tries < 6 * len(hug):
+            tries += 1
+            if put(rng.pick(hug), rng.pick(wall_items)):
+                placed += 1
+        walls = sorted({(x + dx, y + dy) for x, y in reg for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                        if 0 <= y + dy < h and 0 <= x + dx < w and grid[y + dy][x + dx] == WALL})
+        lit = []
+        for wc in [walls[k] for k in sorted(rng.below(len(walls)) for _ in range(len(walls)))] if walls else []:
+            if len(lit) >= max(1, len(walls) // 10):
+                break
+            if all(abs(wc[0] - a) + abs(wc[1] - b) >= 5 for a, b in lit):
+                grid[wc[1]][wc[0]] = "!"
+                lit.append(wc)
+        info["items"]["torch"] = info["items"].get("torch", 0) + len(lit)
+        info["rooms"].append({"role": role, "cells": len(reg), "items": placed, "torches": len(lit)})
+    if clutter:
+        for c in sorted(corridor, key=lambda p: (p[1], p[0])):
+            if grid[c[1]][c[0]] == FLOOR and rng.chance(1, clutter):
+                put(c, ",")
+    out = ["".join(r) for r in grid]
+    info["rule_breaks"] = dress_check(g, out)
+    info["room_role"] = [roles[i] for i in range(len(rooms))]
+    info["roles"] = {r: sum(1 for x in roles.values() if x == r) for r in sorted(set(roles.values()))}
+    return out, info
+
+
+def _dress_free(ch):
+    return ch not in (WALL, "?", "!") and (ch not in DRESS_ITEMS or ch in DRESS_PASSABLE)
+
+
+def _dress_reach(grid, start):
+    h, w = len(grid), len(grid[0])
+    ok = _dress_free
+    seen, q = {start}, collections.deque([start])
+    while q:
+        cx, cy = q.popleft()
+        for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+            if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen and ok(grid[ny][nx]):
+                seen.add((nx, ny))
+                q.append((nx, ny))
+    return seen
+
+
+def dress_check(before, after):
+    """Independent check: torches only replace walls, other items only replace '.', and every cell
+    walkable before that is still walkable is in one connected piece. Returns the break count."""
+    breaks = 0
+    free = []
+    for y, (a, b) in enumerate(zip(before, after)):
+        for x, (p, q) in enumerate(zip(a.ljust(len(b), WALL), b)):
+            if p != q and not ((q == "!" and p == WALL) or (p == FLOOR and q in DRESS_ITEMS and q != "!")):
+                breaks += 1
+            if _dress_free(q):
+                free.append((x, y))
+    if free and len(_dress_reach([list(r) for r in after], free[0])) != len(free):
+        breaks += 1
+    return breaks
+
+
+DRESS_COLOURS = {WALL: (32, 30, 40), FLOOR: (214, 204, 182), ",": (150, 140, 120), "!": (255, 170, 40),
+                 "$": (240, 200, 40), "=": (140, 90, 50), "_": (170, 120, 70), "~": (90, 120, 200),
+                 '"': (110, 60, 40), "&": (230, 230, 250), "*": (200, 40, 60), "%": (160, 120, 60),
+                 ";": (120, 80, 40), ":": (90, 90, 100), "/": (150, 160, 170), "^": (230, 80, 20)}
+DRESS_ROLE_TINT = {"entrance": (200, 225, 200), "hall": (226, 210, 180), "barracks": (210, 200, 200),
+                   "library": (215, 200, 225), "storage": (205, 195, 170), "shrine": (215, 230, 240),
+                   "crypt": (190, 190, 195), "treasure": (240, 228, 170), "boss": (235, 190, 185)}
+
+
+def dress_png(path, grid, rooms_owner=None, roles=None, scale=8):
+    h, w = len(grid), len(grid[0])
+    rows = []
+    for y in range(h):
+        for yy in range(scale):
+            line = bytearray()
+            for x in range(w):
+                ch = grid[y][x]
+                base = DRESS_COLOURS.get(ch, (120, 200, 120))
+                if ch == FLOOR or ch in DRESS_ITEMS and ch != "!":
+                    i = rooms_owner.get((x, y)) if rooms_owner else None
+                    floor = DRESS_ROLE_TINT.get(roles[i], DRESS_COLOURS[FLOOR]) if i is not None and roles else DRESS_COLOURS[FLOOR]
+                else:
+                    floor = base
+                for xx in range(scale):
+                    edge = xx < 1 or yy < 1 or xx >= scale - 1 or yy >= scale - 1
+                    if ch in DRESS_ITEMS and not edge and (ch != "," or (xx + yy) % 3 == 0):
+                        line += bytes(base)
+                    else:
+                        line += bytes(floor)
+            rows.append(line)
+    write_png(path, w * scale, h * scale, rows, rgb=True)
 
 
 # Wang-16 sets (cr31 "Wang tiles"): the edge set keys a solid cell on its four
@@ -11847,6 +12079,18 @@ def main(argv=None):
     s.add_argument("--series", action="store_true", help="include the population per step")
     s.add_argument("--range", type=int, default=0, help="periods, populations and a rule check over seeds 1..N")
 
+    s = sub.add_parser("dress", help="dungeon furniture dressing by room role: tables, torches, chests, rubble on any dungeon grid, never blocking a path")
+    s.add_argument("grid", nargs="?", help="grid file (or use --gen)")
+    s.add_argument("--gen", choices=list(GENERATORS), help="dress a generator's output instead of a file")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--width", type=int, default=60)
+    s.add_argument("--height", type=int, default=30)
+    s.add_argument("--density", type=float, default=1.0, help="furniture multiplier per room (default 1)")
+    s.add_argument("--clutter", type=int, default=12, help="1 in N corridor cells gets rubble; 0 for none")
+    s.add_argument("--out", help="write the dressed grid as text (stats then go to stdout)")
+    s.add_argument("--png", help="render rooms tinted by role with items")
+    s.add_argument("--range", type=int, default=0, help="with --gen: rule breaks, roles and item counts over seeds 1..N")
+
     s = sub.add_parser("autotile", help="blob-47 autotiling bitmask pass over a grid: tile index per cell, coverage of the 47 set")
     s.add_argument("grid", nargs="?", help="grid file (or use --gen)")
     s.add_argument("--gen", choices=list(GENERATORS), help="autotile a generator's output instead of a file")
@@ -13050,6 +13294,33 @@ def main(argv=None):
         if a.png:
             life_png(a.png, g, states=rule[2])
         print(json.dumps(st))
+    elif a.cmd == "dress":
+        if not a.gen and not a.grid:
+            p.error("dress needs a grid file or --gen")
+        if a.range:
+            if not a.gen:
+                p.error("dress --range needs --gen")
+            bad, items, roles, outs = 0, {}, {}, set()
+            for sd in range(1, a.range + 1):
+                g2, inf = dress(sd, GENERATORS[a.gen](sd, a.width, a.height), a.density, a.clutter)
+                bad += inf["rule_breaks"]
+                outs.add("|".join(g2))
+                for k, v in inf["items"].items():
+                    items[k] = items.get(k, 0) + v
+                for k, v in inf.get("roles", {}).items():
+                    roles[k] = roles.get(k, 0) + v
+            print(json.dumps({"gen": a.gen, "seeds": a.range, "rule_breaks": bad, "distinct": len(outs),
+                              "roles": dict(sorted(roles.items())), "items": dict(sorted(items.items()))}))
+            return 0 if bad == 0 else 1
+        g = GENERATORS[a.gen](a.seed, a.width, a.height) if a.gen else read_grid(a.grid, p)
+        out, inf = dress(a.seed, g, a.density, a.clutter)
+        if a.png:
+            _, owner = dress_rooms([list(r) for r in g])
+            dress_png(a.png, out, owner, inf.get("room_role"))
+        emit_grid(out, a.out)
+        st = {k: inf[k] for k in ("roles", "items", "rejected", "rule_breaks") if k in inf}
+        print(json.dumps(st), file=sys.stdout if a.out else sys.stderr)
+        return 0 if inf["rule_breaks"] == 0 else 1
     elif a.cmd == "autotile":
         if not a.gen and not a.grid:
             p.error("autotile needs a grid file or --gen")

@@ -28,6 +28,7 @@ JOBS += [
     ("noise", "png", ["noise", "--seed", "7", "--octaves", "5", "--out", "{out}"]),
     ("noise-warp", "png", ["noise", "--seed", "7", "--octaves", "5", "--warp", "1", "--out", "{out}"]),
     ("erode", "png", ["erode", "--seed", "3", "--out", "{out}"]),
+    ("dress", "png", ["dress", "--gen", "lockkey", "--seed", "1", "--png", "{out}"]),
     ("voronoi", "png", ["voronoi", "--seed", "5", "--out", "{out}"]),
     ("roads", "png", ["roads", "--seed", "1", "--range", "4", "--sheet", "{out}"]),
     ("life", "png", ["life", "--seed", "2", "--width", "96", "--height", "64", "--steps", "60", "--png", "{out}"]),
@@ -945,7 +946,7 @@ CATEGORIES = [
      ["maze", "prim", "polymaze", "minesweeper", "sokoban", "nonogram", "kakuro", "slitherlink",
       "starbattle", "hashi", "norinori", "lits", "heyawake", "crossword"]),
     ("Mazes and levels", "Levels", "Levels, tracks and courses", "platformers, golf, racetracks, ships, "
-     "paths and pacing", ["platform", "golf", "racetrack", "ship", "path", "dmap", "populate"]),
+     "paths and pacing", ["platform", "golf", "racetrack", "ship", "path", "dmap", "populate", "dress"]),
     ("Audio", "Audio", "Music", "chords, drum rhythms and melodies, each with a player",
      ["rhythm", "chords", "melody"]),
     ("Audio", "Audio-Sfx", "Sound effects", "seeded retro sound effects, each with a player", ["sfx"]),
