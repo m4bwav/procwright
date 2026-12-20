@@ -2079,7 +2079,9 @@ class TestAudioRender(unittest.TestCase):
             self.assertEqual(st["noise_share"], 1.0 if pre in ("explosion", "hit") else 0.0)
             if pre in ("laser", "explosion", "hit"):
                 self.assertLess(st["sweep_oct"], 0)
-            if pre in ("jump", "coin", "powerup"):
+            if pre == "hurt":
+                self.assertLess(st["sweep_oct"], 0)
+            if pre in ("jump", "coin", "powerup", "select", "teleport"):
                 self.assertGreater(st["sweep_oct"], 0)
             rg = pcg.sfx_range(20, pre)
             self.assertEqual(rg["distinct"], 20)
