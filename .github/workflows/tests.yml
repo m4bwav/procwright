@@ -1,0 +1,37 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / py${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Optional test dependencies (planet.py)
+        run: python -m pip install --disable-pip-version-check numpy scipy Pillow
+      - name: ffmpeg (avclip tests)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+      - name: Size budget
+        run: python -m unittest discover -s tests -p test_size.py -v
+      - name: Golden outputs (seed promise)
+        run: python -m unittest discover -s tests -k golden -v
+      - name: Full suite
+        run: python -m unittest discover -s tests
