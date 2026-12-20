@@ -1,3 +1,4 @@
+# Harvest id infinigen-scatter (https://arxiv.org/abs/2306.09310): scatter layer test, 2026-12-19.
 import hashlib, json, os, subprocess, sys, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SK = os.path.join(HERE, "..", "skills", "procwright")
@@ -870,6 +871,20 @@ class TestGrids(unittest.TestCase):
 
 
 class TestOthers(unittest.TestCase):
+    def test_scatter_layers(self):
+        r = pcg.scatter("1", 96, 96)
+        self.assertTrue(r["ok"], r["layers"])
+        lim = {l[0]: l for l in pcg.SCATTER_LAYERS}
+        for q in r["points"]:
+            self.assertLessEqual(q["slope"], lim[q["kind"]][2] + 1e-9)
+            lo, hi = lim[q["kind"]][3]
+            self.assertTrue(lo <= q["alt"] <= hi)
+        cam = pcg.scatter("1", 96, 96, (48, 48, 0), 30, 90)
+        self.assertLess(cam["count"], r["count"])
+        for q in cam["points"]:
+            self.assertLessEqual((q["x"] - 48) ** 2 + (q["y"] - 48) ** 2, 30 ** 2)
+        self.assertEqual(r, pcg.scatter("1", 96, 96))
+
     def test_poisson_spacing(self):
         pts = pcg.poisson("p", 60, 60, 6)
         self.assertGreater(len(pts), 30)
