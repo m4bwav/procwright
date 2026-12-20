@@ -29,6 +29,25 @@ Recipe per category: jump = pulse, upward slide 0.8-1.5 octaves, 25-50 % duty; c
 
 Mapping choices (GB): the wave channel takes saw (a saw table) and sine (a sine table), so those sounds keep their timbre where the NES had to use a thin pulse or the triangle; volume slides on the wave channel step through only 4 levels, so its sounds fade in coarse steps; hit uses the 7-bit noise. Jingle: pulse 1 lead (duty seeded from 12.5/25/50 %), pulse 2 a third below at 25 % and 6 steps quieter, wave-channel bass from a seeded table (triangle, sine, organ, 25 % square), noise tick per beat alternating 15- and 7-bit. The frame rate is really 59.73 Hz (VBlank); 60 is used for both chips. Tuning is finer than the NES in the bass (x counts down from 2048) and coarser at the top: `max_cents_off` reaches about 40 cents on high teleport sweeps.
 
+## Commodore 64 (MOS 6581 / 8580 SID) - `--chip SID` since 0.86.0
+
+| Part | Limits the generator obeys |
+|---|---|
+| voices | 3, clock 1022727 Hz (NTSC; PAL 985248); pitch = 16-bit register Fn, f = Fn x clock / 2^24 (0.061 Hz steps, top about 3995 Hz) |
+| waveforms | triangle, sawtooth, pulse, noise per voice (combined waveforms AND together on real chips; not used); pulse width 12-bit 0..4095, duty = PW / 4096 |
+| noise | 23-bit LFSR (taps 22 and 17), clocked when oscillator bit 19 rises, so the noise pitch follows the voice frequency |
+| ring mod / sync | ring mod swaps voice N's triangle for its XOR with voice N-1's oscillator top bit (voice 1 by voice 3) and needs the triangle; hard sync resets voice N when voice N-1 wraps. The modulator voice needs a frequency but may stay silent (gate off) |
+| ADSR | 4 bits each per voice: attack 2 ms..8 s, decay and release 6 ms..24 s (3x the attack table), sustain a level 0..15; runs while GATE is set, releases when cleared, so a retrigger needs gate off for a frame |
+| filter | one multimode filter (low, band, high pass) that any voice can be routed through; cutoff 11-bit 0..2047, resonance 4-bit; master volume 4-bit |
+
+Mapping choices (SID): square sounds play as pulse with the sfx duty as PW (a `teleport` sweeps PW, the C64's pulse-width modulation); saw stays sawtooth, and a saw `laser` is hard-synced to a silent voice 3 for the sync sweep; sine becomes a triangle ring-modulated by voice 3 at a seeded ratio (metallic bell blips); noise goes through the resonant low-pass with the cutoff sweeping shut. The volume curve becomes one ADSR per sound (attack 0, decay near the sound's length), since a SID voice has no per-frame volume register. Jingle: voice 1 pulse lead with a slow PW sweep, voice 2 sawtooth bass through the low-pass at a seeded cutoff and resonance, voice 3 multiplexed: two noise frames for a hat on each eighth, then a triangle a diatonic third below the lead (the period trick for drums plus harmony on three voices). Simplified in the renderer: the 8580's near-linear cutoff curve (30 Hz + 5.8 Hz a step; every 6581 differs), a Chamberlin state-variable filter capped at rate/6, decay and release approximated as a level-proportional slope, no combined waveforms, no ADSR delay bug, no digi playback through the volume register.
+
+Sources for the C64 SID:
+- MOS Technology, "6581 Sound Interface Device (SID)" datasheet (register map, ADSR table, frequency formula)
+- Commodore, "Commodore 64 Programmer's Reference Guide" (1982), chapter 4 "Programming sound and music" and appendix O (SID registers)
+- reSID by Dag Lem (cycle-exact emulation notes: noise LFSR taps, envelope exponential counter, filter curves): https://github.com/libsidplayfp/resid
+- Codebase64, "SID" articles (ring mod, hard sync, ADSR bug): https://codebase64.org/doku.php?id=base:sid_programming
+
 ## Genesis / Mega Drive (YM2612 + SN76489 PSG) - `--chip GEN` since 0.85.0
 
 | Part | Limits the generator obeys |

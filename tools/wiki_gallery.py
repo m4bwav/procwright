@@ -667,6 +667,14 @@ AUDIO = [
     ("gen-hit-seed1", ["sfx", "--chip", "GEN", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
     ("gen-blip-seed1", ["sfx", "--chip", "GEN", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("gen-jingle-seed1", ["sfx", "--chip", "GEN", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
+    ("sid-jump-seed1", ["sfx", "--chip", "SID", "--preset", "jump", "--seed", "1", "--mp4", "{out}"]),
+    ("sid-coin-seed1", ["sfx", "--chip", "SID", "--preset", "coin", "--seed", "1", "--mp4", "{out}"]),
+    ("sid-laser-seed1", ["sfx", "--chip", "SID", "--preset", "laser", "--seed", "1", "--mp4", "{out}"]),
+    ("sid-explosion-seed1", ["sfx", "--chip", "SID", "--preset", "explosion", "--seed", "1", "--mp4", "{out}"]),
+    ("sid-powerup-seed1", ["sfx", "--chip", "SID", "--preset", "powerup", "--seed", "1", "--mp4", "{out}"]),
+    ("sid-hit-seed1", ["sfx", "--chip", "SID", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
+    ("sid-blip-seed1", ["sfx", "--chip", "SID", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
+    ("sid-jingle-seed1", ["sfx", "--chip", "SID", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-blip-seed1", ["sfx", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-select-seed1", ["sfx", "--preset", "select", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-hurt-seed1", ["sfx", "--preset", "hurt", "--seed", "1", "--mp4", "{out}"]),
@@ -712,7 +720,7 @@ CATEGORIES = [
      ["rhythm", "chords", "melody"]),
     ("Audio", "Audio-Sfx", "Sound effects", "seeded retro sound effects, each with a player", ["sfx"]),
     ("Audio", "Audio-Chips", "Chip-era sound", "seeded sounds that obey one console or computer sound chip, "
-     "each with a player", ["chip-NES", "chip-GB", "chip-SNES", "chip-GEN"]),
+     "each with a player", ["chip-NES", "chip-GB", "chip-SNES", "chip-GEN", "chip-SID"]),
     ("Visual", "Terrain-and-nature", "Terrain and nature", "noise, erosion, regions, roads, planets, "
      "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
                                     "poisson", "forest", "ecosim"]),

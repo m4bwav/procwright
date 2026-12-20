@@ -57,7 +57,7 @@ class TestChipNES(unittest.TestCase):
         out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "NES",
                               "--preset", "jingle", "--range", "5"], capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(out.stdout)["breaks"], 0)
-        bad = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "SID"],
+        bad = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "NOPE"],
                              capture_output=True, text=True)
         self.assertNotEqual(bad.returncode, 0)
 
@@ -220,6 +220,57 @@ class TestChipGEN(unittest.TestCase):
             self.assertTrue(ev)
         self.assertEqual(h[0], h[1])
         out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "gen",
+                              "--preset", "hit", "--range", "5"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout)["breaks"], 0)
+
+
+class TestChipSID(unittest.TestCase):
+    def test_register_formulas(self):
+        self.assertEqual(chip.sid_freq(440.0), 7218)                   # 7218 * 1022727 / 2^24 = 440.0 Hz
+        self.assertLess(abs(chip.cents(chip.sid_hz(7218), 440.0)), 1)
+        self.assertEqual(chip.sid_freq(9999.0), 65535)                # 16-bit register, top ~3995 Hz
+        self.assertEqual(chip.sid_ms_index(48, chip.SID_DECAY_MS), 2)
+
+    def test_every_category_obeys_the_chip(self):
+        for pr in chip.CATEGORIES:
+            r = chip.sid_range(25, pr, 0.0, pcg)
+            self.assertEqual(r["breaks"], 0, pr)
+            self.assertGreaterEqual(r["distinct"], 20, pr)
+        self.assertEqual(chip.sid_range(5, "jingle", 0.0, pcg)["channels"], ["v1", "v2", "v3"])
+
+    def test_check_catches_illegal_values(self):
+        x = chip.sid(2, "jingle", 0.0, pcg)
+        row = dict(x["frames"][0])
+        row["v1"] = dict(row["v1"], pw=4096)                          # pulse width is 12-bit
+        row["v2"] = dict(row["v2"], ring=1)                           # ring mod needs the triangle
+        row["filter"] = dict(row["filter"], fc=2048)                  # cutoff is 11-bit
+        self.assertEqual(len(chip.sid_check([row])), 3)
+        row = dict(x["frames"][0], v1=dict(x["frames"][0]["v1"], freq=70000))
+        self.assertEqual(len(chip.sid_check([row])), 1)
+
+    def test_ring_sync_and_filter_are_used(self):
+        blip = chip.sid(1, "blip", 0.0, pcg)
+        self.assertTrue(blip["stats"]["ring_or_sync"])
+        self.assertEqual(blip["frames"][0]["v1"]["wave"], "tri")
+        saw = [s for s in range(1, 40) if pcg.sfx(s, "laser")["params"]["wave"] == "saw"][0]
+        self.assertTrue(chip.sid(saw, "laser", 0.0, pcg)["frames"][0]["v1"]["sync"])
+        ex = chip.sid(1, "explosion", 0.0, pcg)["frames"]
+        self.assertEqual(ex[0]["v1"]["filt"], 1)
+        self.assertGreater(ex[0]["filter"]["fc"], ex[-1]["filter"]["fc"])     # low-pass sweeps shut
+
+    def test_deterministic_and_other_chips_unchanged(self):
+        a, b = chip.sid(7, "jingle", 0.0, pcg), chip.sid(7, "jingle", 0.0, pcg)
+        self.assertEqual(json.dumps(a, sort_keys=True), json.dumps(b, sort_keys=True))
+        tmp = tempfile.mkdtemp()
+        h = []
+        for i in range(2):
+            p = os.path.join(tmp, "%d.wav" % i)
+            ev = []
+            chip.render_sid(chip.sid(3, "jingle", 0.0, pcg), p, pcg, events=ev)
+            h.append(hashlib.sha1(open(p, "rb").read()).hexdigest())
+            self.assertTrue(ev)
+        self.assertEqual(h[0], h[1])
+        out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "sid",
                               "--preset", "hit", "--range", "5"], capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(out.stdout)["breaks"], 0)
 
