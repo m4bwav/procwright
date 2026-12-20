@@ -29,6 +29,24 @@ Recipe per category: jump = pulse, upward slide 0.8-1.5 octaves, 25-50 % duty; c
 
 Mapping choices (GB): the wave channel takes saw (a saw table) and sine (a sine table), so those sounds keep their timbre where the NES had to use a thin pulse or the triangle; volume slides on the wave channel step through only 4 levels, so its sounds fade in coarse steps; hit uses the 7-bit noise. Jingle: pulse 1 lead (duty seeded from 12.5/25/50 %), pulse 2 a third below at 25 % and 6 steps quieter, wave-channel bass from a seeded table (triangle, sine, organ, 25 % square), noise tick per beat alternating 15- and 7-bit. The frame rate is really 59.73 Hz (VBlank); 60 is used for both chips. Tuning is finer than the NES in the bass (x counts down from 2048) and coarser at the top: `max_cents_off` reaches about 40 cents on high teleport sweeps.
 
+## Apple II (1-bit speaker) - `--chip APPLE2` since 0.88.0
+
+| Part | Limits the generator obeys |
+|---|---|
+| speaker | one bit: any read or write of $C030 flips the cone between two positions; no tone generator, timer, volume or interrupt |
+| timing | the 6502 at 1020484 Hz (NTSC) makes every edge in a counted loop: a half lasts 13 + 5 n cycles (toggle and set-up, then DEX 2 + BNE 3 per count), n 1..65535 as a 16-bit count; the CPU does nothing else while a sound plays, so one sound at a time |
+| volume | none in hardware; a narrower pulse moves the cone less (the fundamental scales with sin(pi x duty)), so drivers fade by shortening the high half |
+| two voices | a duet loop of 32 cycles counts two 8-bit counters down and flips the speaker when either expires: the XOR of two squares, f = CPU / (2 x 32 x n), n 1..255, so high notes go out of tune (near 1 kHz one count is about a semitone; with the lead kept under 750 Hz the worst seen over 25 seeds is 36 cents) |
+| noise | a software 16-bit Galois LFSR (taps 0xB400) stepped every 13 + 5 n cycles; the speaker flips when the bit shifted out is 1 |
+| monitor bell | the ROM BELL routine is WAIT with A = $0C between flips (WAIT lasts (26 + 27A + 5A^2) / 2 cycles), about 940 Hz for 0.1 s; not used here, shown for scale |
+
+Mapping choices (APPLE2): square sounds keep their duty (folded to 0.5 or less), saw becomes a thin 20 % pulse and sine a 50 % square (a 1-bit speaker has no other shapes); the volume curve becomes the high half narrowing to as little as 3 %; noise steps the LFSR at four times the sound's pitch and skips flips as it fades. Driver segments are 1/60 s of CPU time each so the check and the clip line up with the other chips, though the real machine has no frame interrupt. Jingle: a duet, lead and bass counters in one loop, with a one-segment rest between notes (the routine leaves the loop to fetch the next pair). Simplified in the renderer: the cone is a one-pole 7 kHz low-pass plus a DC high-pass, cycle counts ignore page-crossing and the outer-loop overhead of a 16-bit count, and no speaker-DAC playback (rapid flips used as a 5- or 6-bit DAC, as in later digitized-speech routines).
+
+Sources for the Apple II:
+- Apple Computer, "Apple II Reference Manual" (1979), "The Speaker" ($C030 soft switch) and the monitor listing (BELL1, WAIT at $FCA8 with its cycle formula)
+- Jim Sather, "Understanding the Apple II" (Quality Software, 1983), chapter 7 (speaker toggle, cycle timing at 1.0205 MHz)
+- Paul Lutus, "Electric Duet" (1981), the two-voice speaker music routine (two counters in one loop, XOR output); later 1-bit engines (e.g. the ZX Spectrum beeper engines) use the same idea
+
 ## Commodore 64 (MOS 6581 / 8580 SID) - `--chip SID` since 0.86.0
 
 | Part | Limits the generator obeys |

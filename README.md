@@ -43,6 +43,7 @@ python skills/procwright/scripts/pcg.py sfx --chip GB --preset jingle --seed 1 -
 python skills/procwright/scripts/pcg.py sfx --chip SNES --preset jingle --seed 1 --mp4 snes.mp4  # SNES: 8 BRR sample voices, ADSR, echo + FIR
 python skills/procwright/scripts/pcg.py sfx --chip GEN --preset jingle --seed 1 --mp4 gen.mp4  # Genesis: YM2612 4-op FM + SN76489 PSG
 python skills/procwright/scripts/pcg.py sfx --chip SID --preset jingle --seed 1 --mp4 sid.mp4  # C64 SID: 3 voices, ADSR, ring mod, sync, filter
+python skills/procwright/scripts/pcg.py sfx --chip APPLE2 --preset jingle --seed 1 --mp4 apple2.mp4  # Apple II: 1-bit speaker, CPU-timed edges, duet
 python skills/procwright/scripts/pcg.py quest --seed 4 --depth 4   # Doran-Parberry quest tree, every leaf an atomic action
 python skills/procwright/scripts/pcg.py creature --seed 3 --budget 14   # body-plan part assembly; every socket filled or capped, limbs mirrored
 python skills/procwright/scripts/pcg.py prefab --seed 3 --stats   # room prefabs stitched door to door, overlap rejected, checked connected

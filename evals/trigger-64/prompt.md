@@ -1,0 +1,1 @@
+I'm writing an Apple II homebrew in 6502 assembly and want seeded sound effects (jump, coin, explosion) plus a short two-voice victory tune that the bare $C030 speaker toggle could really play: counted delay loops, no volume register, one bit. Generate them from a seed, prove every loop count fits, and give me WAVs I can audition.
