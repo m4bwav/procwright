@@ -74,6 +74,15 @@ python skills/procwright/scripts/pcg.py range cave --seeds 200 --diversity --hea
 
 Also `seed` (stable sub-seeds) and `poisson` (Bridson scatter with a spacing check).
 
+## raygun.py: ray guns from parts
+
+`skills/procwright/scripts/raygun.py` (standard library) builds sci-fi guns from typed parts: a body with barrel, grip, core, sight and mod sockets, barrels with an emitter and mirrored fins, assembled by the same socket code as `creature`. Each part's stats are rolled, the roll quality sets the rarity and the best stat names the gun. Every run re-checks its gun.
+
+```
+python raygun.py sheet --seed 1 --count 8 --png guns.png
+python raygun.py range --seeds 300
+```
+
 ## pcb.py: circuit boards
 
 `skills/procwright/scripts/pcb.py` (standard library) generates circuit boards: chips, parts and an edge header, nets between them, and traces routed by two-layer grid A* with 45-degree turns and vias, never crossing. Every run re-checks its own board (no shorts, no crossings, every pin connected).
