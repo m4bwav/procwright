@@ -96,6 +96,26 @@ class TestAvclip(unittest.TestCase):
         self.assertIn("aac", p)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "c.tmp.wav")))
 
+    def test_no_drawtext_keeps_video(self):
+        """An ffmpeg without drawtext (Homebrew's) still writes the clip, labels left off, with a warning."""
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not on PATH")
+        ev, _, _ = self._render(pcg.render_chords_wav, pcg.chords(2), bpm=160)
+        wav = os.path.join(self.tmp, "x.wav")
+        out = os.path.join(self.tmp, "nd.mp4")
+        ff = shutil.which("ffmpeg")
+        old = avclip._DRAWTEXT.get(ff)
+        avclip._DRAWTEXT[ff] = False
+        try:
+            res = avclip.render(wav, out, events=ev, title="t")
+        finally:
+            if old is None:
+                avclip._DRAWTEXT.pop(ff, None)
+            else:
+                avclip._DRAWTEXT[ff] = old
+        self.assertTrue(os.path.getsize(out) > 1000)
+        self.assertIn("drawtext", res["warning"])
+
 
 if __name__ == "__main__":
     unittest.main()
