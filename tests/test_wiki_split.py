@@ -1,0 +1,60 @@
+"""tools/wiki_gallery.py --split: category sub-pages, index and sidebar, idempotent."""
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools"))
+import wiki_gallery as wg  # noqa: E402
+
+
+def w(d, name, text):
+    with open(os.path.join(d, name), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
+class SplitTests(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        w(self.d, "Gallery.md", "Intro line.\n\n## [Cave](Generator-cave)\n\n![cave](images/cave.png)\n\n"
+                                "## [Sfx](Generator-sfx)\n\n![sfx](images/sfx.svg)\n\n```\n## not a heading\n```\n")
+        w(self.d, "Recipes.md", "Recipes intro.\n\n## Caves\n\nSee [Cave](Generator-cave).\n")
+        w(self.d, "_Sidebar.md", "- [Recipes](Recipes)\n- [Gallery](Gallery)\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def run_split(self):
+        subs = {b: wg.split_pages(self.d, b) for b in ("Gallery", "Recipes")}
+        wg.sidebar_links(self.d, subs)
+        return subs
+
+    def read(self, name):
+        return open(os.path.join(self.d, name), encoding="utf-8").read()
+
+    def test_split_index_and_sidebar(self):
+        subs = self.run_split()
+        self.assertEqual(subs["Gallery"], ["Gallery-Dungeons", "Gallery-Audio"])
+        self.assertIn("## not a heading", self.read("Gallery-Audio.md"))
+        idx = self.read("Gallery.md")
+        self.assertTrue(idx.startswith("Intro line."))
+        self.assertIn("(Gallery-Dungeons)", idx)
+        self.assertIn("images/cave.png", idx)
+        self.assertIn("  - [Audio](Gallery-Audio)", self.read("_Sidebar.md"))
+        self.assertIn("  - [Dungeons and caves](Recipes-Dungeons)", self.read("_Sidebar.md"))
+
+    def test_idempotent(self):
+        self.run_split()
+        before = {f: self.read(f) for f in os.listdir(self.d)}
+        self.run_split()
+        self.assertEqual(before, {f: self.read(f) for f in os.listdir(self.d)})
+
+    def test_unmapped_section_refused(self):
+        w(self.d, "Gallery.md", "x\n\n## [New](Generator-zzz)\n")
+        with self.assertRaises(SystemExit):
+            wg.split_pages(self.d, "Gallery")
+
+
+if __name__ == "__main__":
+    unittest.main()
