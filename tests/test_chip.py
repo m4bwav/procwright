@@ -367,5 +367,53 @@ class TestChipPCSPK(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout)["breaks"], 0)
 
 
+class TestChipOPL2(unittest.TestCase):
+    def test_fnum_formula(self):
+        b, fn = chip.opl_fnum(440.0)
+        self.assertLessEqual(fn, 1023)
+        self.assertLess(abs(chip.cents(chip.opl_hz(b, fn), 440.0)), 3)
+        self.assertEqual(chip.opl_fnum(1e6), (7, 1023))
+
+    def test_every_category_obeys_the_chip(self):
+        for pr in chip.CATEGORIES:
+            r = chip.opl2_range(25, pr, 0.0, pcg)
+            self.assertEqual(r["breaks"], 0, pr)
+            self.assertGreaterEqual(r["distinct"], 20, pr)
+
+    def test_check_catches_illegal_values(self):
+        pt = [chip._opl_patch("organ")]
+        row = {c: chip._off() for c in chip.OPL_CHANNELS}
+        row["rhy"] = {"on": 1}
+        row["c8"] = {"on": 1, "block": 3, "fnum": 500, "patch": 0, "vol": 0}
+        self.assertEqual(len(chip.opl_check([row], pt)), 1)       # rhythm mode owns 7-9
+        bad = chip._opl_patch("organ")
+        bad["ops"][1]["ws"] = 5                                     # OPL3-only waveform
+        self.assertEqual(len(chip.opl_check([], [bad])), 1)
+        row["rhy"] = {"on": 0}
+        row["c8"]["fnum"] = 1024                                    # 10-bit F-number
+        self.assertEqual(len(chip.opl_check([row], pt)), 1)
+
+    def test_jingle_uses_rhythm_mode(self):
+        j = chip.opl2(2, "jingle", 0.0, pcg)
+        self.assertIn("rhy", j["stats"]["channels"])
+        self.assertFalse(any(f[c]["on"] for f in j["frames"] for c in ("c7", "c8", "c9")))
+
+    def test_deterministic_and_dac(self):
+        self.assertEqual(chip.opl_dac(0.5), chip.opl_dac(0.5))
+        self.assertNotEqual(chip.opl_dac(0.9) * 32767 % 64, 1)
+        tmp = tempfile.mkdtemp()
+        h = []
+        for i in range(2):
+            p = os.path.join(tmp, "%d.wav" % i)
+            ev = []
+            chip.render_opl2(chip.opl2(3, "jingle", 0.0, pcg), p, pcg, events=ev)
+            h.append(hashlib.sha1(open(p, "rb").read()).hexdigest())
+            self.assertIn("bd", {e["row"] for e in ev})
+        self.assertEqual(h[0], h[1])
+        out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "opl2",
+                              "--preset", "laser", "--range", "5"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout)["breaks"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

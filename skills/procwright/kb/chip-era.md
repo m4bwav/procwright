@@ -63,6 +63,24 @@ Sources for the PC speaker:
 - IBM, "Technical Reference: Personal Computer" (1981) and "Personal Computer AT Technical Reference" (1984): timer at 1.19318 MHz, channel 2 and port 61h to the speaker
 - Access Software's RealSound (1988-) and the PC-speaker PWM technique as documented in period demos and Ralf Brown's port list (port 61h, 40h-43h)
 
+## AdLib (Yamaha YM3812 "OPL2") - `--chip OPL2` since 0.90.0
+
+| Part | Limits the generator obeys |
+|---|---|
+| FM | 9 channels x 2 operators (modulator, carrier); clock 3579545 Hz, sample rate / 72 = 49716 Hz; pitch f = fnum * 49716 * 2^block / 2^20, fnum 10-bit, block 3-bit |
+| connection | CNT 0 = modulator into carrier (FM), 1 = both heard (additive); feedback 0..7 on the modulator only |
+| operator | MULT 4-bit (0.5, 1..10, 10, 12, 12, 15, 15), TL 6-bit in 0.75 dB steps, AR/DR/SL/RR 4-bit, EG-TYP sustain bit, KSL/KSR, tremolo and vibrato bits |
+| waveforms | 4 on the OPL2 (sine, half-sine, abs-sine, quarter "pulse" sine) once register 01h bit 5 (WSE) is set; 8 only on the OPL3 |
+| rhythm mode | register BDh bit 5: channels 7-9 become bass drum, snare, tom, cymbal and hi-hat (noise from an LFSR) and cannot carry melody |
+| DAC | YM3014B serial floating-point DAC, 10-bit mantissa, 3-bit exponent |
+
+Mapping choices (OPL2): square is FM with the modulator at 2x the carrier (only odd harmonics), saw is feedback 6, sine is an additive organ, noise is feedback-7 self-modulation (no noise channel outside rhythm mode). Jingle: lead (brass, e-piano or bell patch) on channel 1, a diatonic third below on 2, bass on 3, rhythm mode for kick, snare and hat. Simplified in the renderer: envelope times from the YM3812 table (attack 2826 ms and decay 39280 ms at rate 1, halving each step), no KSL/KSR, no tremolo/vibrato LFO, the rhythm voices drawn as a pitched-sine kick, LFSR snare and differenced LFSR hat rather than the chip's operator-sharing tricks.
+
+Sources for the OPL2:
+- Yamaha, "YM3812 Application Manual" (FM Operator Type-L II), and the YM3014B datasheet (floating-point DAC)
+- Ad Lib Inc., "Programmer's Guide" for the Ad Lib Music Synthesizer Card (1987): registers 20h-F5h, rhythm mode, port 388h
+- Jeffrey S. Lee, "Programming the AdLib/Sound Blaster FM Music Chips" (1992)
+
 ## Commodore 64 (MOS 6581 / 8580 SID) - `--chip SID` since 0.86.0
 
 | Part | Limits the generator obeys |

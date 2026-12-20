@@ -12,7 +12,8 @@ SNES (S-SMP/SPC700 + S-DSP: 8 BRR sample voices, ADSR, noise, echo + FIR),
 GEN (Sega Genesis / Mega Drive: YM2612 6-channel 4-op FM + SN76489 PSG),
 SID (Commodore 64 MOS 6581/8580: 3 voices, ADSR, ring mod, hard sync, filter),
 APPLE2 (Apple II 1-bit speaker: counted delay loops, pulse-width volume, duet XOR),
-PCSPK (IBM PC speaker: 8253 PIT channel 2 square, PWM sample playback).
+PCSPK (IBM PC speaker: 8253 PIT channel 2 square, PWM sample playback),
+OPL2 (AdLib YM3812: 9 channels x 2-op FM, 4 waveforms, rhythm mode).
 Later chips plug into CHIPS (name -> one, range, render).
 
 NES 2A03 facts used (kb/chip-nes.md has the sources):
@@ -31,7 +32,7 @@ NES 2A03 facts used (kb/chip-nes.md has the sources):
 """
 import math
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 NES_CPU = 1789773.0
 FRAME_HZ = 60
 DUTIES = (0.125, 0.25, 0.5, 0.75)
@@ -2011,7 +2012,325 @@ def render_pcspk(res, path, base, rate=None, events=None):
     return base.write_wav(path, out, rate)
 
 
+# ---------------------------------------------------------------- AdLib OPL2
+# AdLib Music Synthesizer Card (Yamaha YM3812 "OPL2" + YM3014B DAC) facts used
+# (kb/chip-era.md has the sources: the Yamaha YM3812 application manual, the
+# AdLib "Programming Guide" (1987), Jeffrey S. Lee's "Programming the AdLib/
+# Sound Blaster FM Music Chips"):
+#   clock 3579545 Hz, sample rate clock / 72 = 49716 Hz. 9 channels, 2
+#            operators each (modulator, carrier). Pitch per channel: 10-bit
+#            F-number and 3-bit block, f = fnum * 49716 * 2^block / 2^20.
+#   Connection bit (CNT): 0 = FM (modulator into carrier), 1 = additive.
+#            Feedback 0..7 on the modulator only.
+#   Per operator: MULT 0..15 (factor 0.5,1..10,10,12,12,15,15), TL 0..63
+#            (0.75 dB steps), AR, DR, SL, RR 0..15 (SL 3 dB steps, 15 = 93 dB),
+#            EG-TYP (1 = hold at sustain while keyed), waveform select 0..3
+#            (sine, half-sine, abs-sine, quarter "pulse" sine) once WSE
+#            (register 01h bit 5) is set; 4..7 are OPL3 only.
+#   No noise channel: noise comes from feedback 7 self-modulation or from
+#            rhythm mode (register BDh bit 5), which turns channels 7-9 into
+#            bass drum, snare, tom, cymbal and hi-hat (noise from a 23-bit
+#            LFSR); those three channels then cannot play melody.
+#   YM3014B: floating-point DAC, 10-bit mantissa and 3-bit exponent.
+#   Simplifications (stated in kb): envelope times from the YM3812 table
+#            (attack 2826 ms, decay 39280 ms at rate 1, halving a step; rate
+#            15 attack instant), no KSL/KSR, no tremolo/vibrato LFO, rhythm
+#            voices drawn as a pitched-sine kick, LFSR snare and high-passed
+#            LFSR hat instead of the exact operator tricks.
+OPL_RATE = 3579545.0 / 72
+OPL_CHANNELS = tuple("c%d" % i for i in range(1, 10))
+OPL_MULT = (0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 12, 12, 15, 15)
+OPL_WAVE_TO = {"square": "square", "saw": "saw", "sine": "organ", "noise": "noise"}
+
+
+def _oop(mult=1, tl=63, ar=15, dr=0, sl=0, rr=8, ws=0, eg=1):
+    return {"mult": mult, "tl": tl, "ar": ar, "dr": dr, "sl": sl, "rr": rr, "ws": ws, "eg": eg}
+
+
+OPL_PATCHES = {
+    "square": {"fb": 0, "cnt": 0, "ops": [_oop(2, 18, 15, 2, 4, 8), _oop(1, 0, 15, 1, 2, 8)]},
+    "saw": {"fb": 6, "cnt": 0, "ops": [_oop(1, 14, 15, 2, 3, 8), _oop(1, 0, 15, 1, 2, 8)]},
+    "organ": {"fb": 0, "cnt": 1, "ops": [_oop(1, 4, 15, 1, 2, 8), _oop(2, 10, 15, 1, 2, 8, 1)]},
+    "noise": {"fb": 7, "cnt": 0, "ops": [_oop(15, 0, 15, 0, 0, 8), _oop(1, 0, 15, 2, 4, 8)]},
+    "brass": {"fb": 5, "cnt": 0, "ops": [_oop(1, 22, 11, 3, 3, 7), _oop(1, 0, 12, 2, 2, 7)]},
+    "epiano": {"fb": 3, "cnt": 0, "ops": [_oop(14, 34, 15, 6, 8, 7, 0, 0), _oop(1, 0, 15, 4, 5, 7, 1, 0)]},
+    "bell": {"fb": 0, "cnt": 0, "ops": [_oop(7, 26, 15, 5, 7, 6, 0, 0), _oop(1, 0, 15, 4, 6, 6, 0, 0)]},
+    "bass": {"fb": 4, "cnt": 0, "ops": [_oop(1, 24, 15, 5, 5, 9, 0, 0), _oop(1, 0, 15, 4, 4, 9, 0, 0)]},
+}
+
+
+def opl_fnum(f):
+    """(block, fnum) with the lowest block that keeps fnum within 10 bits."""
+    for block in range(8):
+        fn = int(round(f * 2 ** 20 / (OPL_RATE * 2 ** block)))
+        if fn <= 1023:
+            return block, max(0, fn)
+    return 7, 1023
+
+
+def opl_hz(block, fnum):
+    return fnum * OPL_RATE * 2 ** block / 2 ** 20
+
+
+def _opl_patch(name):
+    pt = OPL_PATCHES[name]
+    return {"name": name, "fb": pt["fb"], "cnt": pt["cnt"], "ops": [dict(o) for o in pt["ops"]]}
+
+
+def opl_from_sfx(res, base):
+    """Driver frames for one pcg.sfx result on channel 1: square as an FM
+    patch with the modulator at 2x (odd harmonics), saw by feedback 6, sine
+    as an additive organ, noise as feedback-7 self-modulation."""
+    p = res["params"]
+    patches = [_opl_patch(OPL_WAVE_TO[p["wave"]])]
+    n = max(2, int(round(p["dur"] * FRAME_HZ)))
+    peak = 1.0 + p["punch"]
+    frames, want = [], []
+    for k in range(n):
+        t = k / float(n)
+        if p["arp"]:
+            f = p["f0"] * 2 ** (p["arp"][min(len(p["arp"]) - 1, int(t * len(p["arp"])))] / 12.0)
+        else:
+            f = p["f0"] * 2 ** (p["slide_oct"] * t)
+        if p["vib"]:
+            f *= 1 + p["vib"] * math.sin(2 * math.pi * 14 * k / FRAME_HZ)
+        f = max(30.0, min(6000.0, f))
+        env = (1 + p["punch"] * math.exp(-t * 20)) * (1 - t) ** 1.5 / peak
+        vol = min(63, gen_att(env, 0.75))
+        row = {c: _off() for c in OPL_CHANNELS}
+        row["rhy"] = {"on": 0}
+        block, fnum = opl_fnum(f)
+        row["c1"] = {"on": int(vol < 63), "key": int(k == 0), "block": block, "fnum": fnum, "patch": 0, "vol": vol}
+        if p["wave"] != "noise":
+            want.append(f)
+        frames.append(row)
+    return patches, frames, want
+
+
+def opl_jingle(seed, base):
+    """Seeded fanfare in rhythm mode: FM lead (brass, e-piano or bell) on
+    channel 1, the third below on channel 2, bass on channel 3; channels 7-9
+    are the rhythm section (kick on beats, snare on the off-beat, hat on each
+    eighth); ends on the tonic."""
+    r = base.Rng(seed, "chip", "opl2", "jingle")
+    tonic = 60 + r.range(0, 11)
+    shape = list(r.pick(JINGLE_SHAPES)) + [r.pick((7, 12))]
+    bpm = r.pick((120, 132, 144, 160))
+    lead = r.pick(("brass", "epiano", "bell"))
+    patches = [_opl_patch(lead), _opl_patch("organ"), _opl_patch("bass")]
+    fpb = int(round(FRAME_HZ * 60.0 / bpm / 2))
+    notes = [(d, 4 if i == len(shape) - 1 else r.pick((1, 1, 2))) for i, d in enumerate(shape)]
+
+    def third_below(d):
+        semis = d % 12
+        idx = min(range(7), key=lambda i: abs(MAJOR[i] - semis))
+        return (d - semis) + MAJOR[(idx - 2) % 7] - (12 if idx < 2 else 0)
+
+    frames, want = [], []
+    eighth = 0
+    for i, (d, ln) in enumerate(notes):
+        lm, hm = tonic + d, tonic + third_below(d)
+        bm = tonic - 24 + (0 if i == len(notes) - 1 or d % 12 in (0, 4) else 7 if d % 12 in (7, 11, 2) else 5)
+        nf = ln * fpb
+        for k in range(nf):
+            row = {c: _off() for c in OPL_CHANNELS}
+            held = k < nf - 1
+            for ch, m, pi, vol in (("c1", lm, 0, 0), ("c2", hm, 1, 10), ("c3", bm, 2, 4)):
+                f = 440.0 * 2 ** ((m - 69) / 12.0)
+                block, fnum = opl_fnum(f)
+                row[ch] = {"on": int(held), "key": int(k == 0), "block": block, "fnum": fnum, "patch": pi,
+                           "vol": vol, "midi": m}
+                want.append(f)
+            e = eighth + k // fpb
+            hit = k % fpb == 0
+            row["rhy"] = {"on": 1, "bd": int(hit and e % 4 == 0), "sd": int(hit and e % 4 == 2), "hh": int(hit)}
+            frames.append(row)
+        eighth += ln
+    params = {"preset": "jingle", "tonic": base.note_name(tonic), "bpm": bpm, "lead_patch": lead,
+              "notes": [base.note_name(tonic + d) for d, _ in notes], "eighths": [ln for _, ln in notes]}
+    return params, patches, frames, want
+
+
+def opl_check(frames, patches):
+    """Every register value inside the YM3812's limits; rhythm mode leaves
+    channels 7-9 to the drums."""
+    bad = []
+    lim = {"mult": 15, "tl": 63, "ar": 15, "dr": 15, "sl": 15, "rr": 15, "ws": 3, "eg": 1}
+    for i, pt in enumerate(patches):
+        if pt.get("fb") not in range(8) or pt.get("cnt") not in (0, 1) or len(pt.get("ops", ())) != 2:
+            bad.append("patch %d: fb/cnt/ops %s" % (i, {k: pt.get(k) for k in ("fb", "cnt")}))
+            continue
+        for j, o in enumerate(pt["ops"]):
+            for key, hi in lim.items():
+                if not (isinstance(o.get(key), int) and 0 <= o[key] <= hi):
+                    bad.append("patch %d op %d: %s=%s" % (i, j + 1, key, o.get(key)))
+    for k, row in enumerate(frames):
+        if set(row) != set(OPL_CHANNELS) | {"rhy"}:
+            bad.append("frame %d: channels %s" % (k, sorted(row)))
+            continue
+        for ch in OPL_CHANNELS:
+            v = row[ch]
+            if v["on"] and not (0 <= v["block"] <= 7 and 0 <= v["fnum"] <= 1023 and 0 <= v["patch"] < len(patches)
+                                and 0 <= v["vol"] <= 63):
+                bad.append("frame %d %s: %s" % (k, ch, v))
+        if row["rhy"].get("on") and any(row[c]["on"] for c in ("c7", "c8", "c9")):
+            bad.append("frame %d: rhythm mode owns channels 7-9" % k)
+    return bad
+
+
+def opl_stats(frames, patches, want):
+    tuned = [abs(cents(opl_hz(*opl_fnum(f)), f)) for f in want]
+    used = [c for c in OPL_CHANNELS if any(r[c]["on"] for r in frames)]
+    if any(r["rhy"].get("on") for r in frames):
+        used.append("rhy")
+    return {"frames": len(frames), "seconds": round(len(frames) / float(FRAME_HZ), 3), "channels": used,
+            "max_cents_off": round(max(tuned), 2) if tuned else 0.0,
+            "mean_cents_off": round(sum(tuned) / len(tuned), 2) if tuned else 0.0,
+            "waveforms": sorted({o["ws"] for pt in patches for o in pt["ops"]}),
+            "breaks": len(opl_check(frames, patches))}
+
+
+def opl2(seed, preset, mutate, base):
+    """One seeded AdLib sound: params, 2-op patches, driver frames, check, stats."""
+    if preset == "jingle":
+        params, patches, frames, want = opl_jingle(seed, base)
+    else:
+        res = base.sfx(seed, preset, mutate)
+        params = res["params"]
+        patches, frames, want = opl_from_sfx(dict(res, seed=str(seed)), base)
+    return {"seed": str(seed), "chip": "OPL2", "params": params, "patches": patches,
+            "stats": opl_stats(frames, patches, want), "breaks": opl_check(frames, patches)[:5], "frames": frames}
+
+
+def opl2_range(n, preset, mutate, base):
+    return _range("OPL2", opl2, n, preset, mutate, base)
+
+
+def _opl_db_s(rate, attack=False):
+    """dB per second for an envelope rate 0..15 (0 holds)."""
+    if rate <= 0:
+        return 0.0
+    ms = (2826.0 if attack else 39280.0) * 2 ** (1 - rate)
+    return 96.0 / (ms / 1000.0)
+
+
+def opl_wave(ws, ph):
+    s = math.sin(2 * math.pi * ph)
+    if ws == 1:
+        return s if s > 0 else 0.0
+    if ws == 2:
+        return abs(s)
+    if ws == 3:
+        return abs(s) if (ph % 0.5) < 0.25 else 0.0
+    return s
+
+
+def opl_dac(x):
+    """YM3014B: 10-bit mantissa, 3-bit exponent over a 16-bit range."""
+    v = int(round(max(-1.0, min(1.0, x)) * 32767))
+    e = max(0, min(7, abs(v).bit_length() - 10))
+    return ((abs(v) >> e) << e) * (1 if v >= 0 else -1) / 32767.0
+
+
+def render_opl2(res, path, base, rate=None, events=None):
+    """Model the YM3812 (9 x 2-op FM, CNT, modulator feedback, 4 waveforms,
+    ADSR in dB, rhythm mode) and the YM3014B floating-point DAC, then a DC
+    high-pass (the AdLib card's output stage)."""
+    rate = rate or base.WAV_RATE
+    frames, patches = res["frames"], res["patches"]
+    tail = int(0.2 * rate)
+    n = int(len(frames) * rate / FRAME_HZ) + tail
+    out = [0.0] * n
+    dt = 1.0 / rate
+    st = {ch: {"ph": [0.0, 0.0], "att": [96.0, 96.0], "stage": ["off", "off"], "fb": [0.0, 0.0],
+               "pi": 0, "f": 0.0, "vol": 0} for ch in OPL_CHANNELS}
+    drum = {"bd": 1.0, "sd": 1.0, "hh": 1.0}
+    bd_ph, lfsr, hh_prev, hp_x, hp_y = 0.0, 1, 0.0, 0.0, 0.0
+    last = {c: _off() for c in OPL_CHANNELS}
+    last["rhy"] = {"on": 0}
+    for i in range(n):
+        fi = i * FRAME_HZ // rate
+        row = frames[fi] if fi < len(frames) else last
+        newframe = fi < len(frames) and (i * FRAME_HZ) % rate < FRAME_HZ
+        mix = 0.0
+        for ch in OPL_CHANNELS:
+            s, v = st[ch], row[ch]
+            if newframe:
+                if v["on"] and (v.get("key") or all(x in ("off", "rel") for x in s["stage"])):
+                    s["stage"] = ["att", "att"]
+                elif not v["on"]:
+                    s["stage"] = ["rel" if x != "off" else "off" for x in s["stage"]]
+                if v["on"]:
+                    s["f"], s["vol"], s["pi"] = opl_hz(v["block"], v["fnum"]), v["vol"], v["patch"]
+            if s["stage"] == ["off", "off"]:
+                continue
+            pt = patches[s["pi"]]
+            ops = pt["ops"]
+            g = [0.0, 0.0]
+            for j in range(2):
+                op = ops[j]
+                a, stg = s["att"][j], s["stage"][j]
+                if stg == "att":
+                    a = 0.0 if op["ar"] >= 15 else a - _opl_db_s(op["ar"], True) * dt
+                    if a <= 0:
+                        a, stg = 0.0, "dec"
+                elif stg == "dec":
+                    a += _opl_db_s(op["dr"]) * dt
+                    if a >= op["sl"] * 3.0 * (31 / 15.0 if op["sl"] == 15 else 1):
+                        stg = "sus" if op["eg"] else "rel"
+                elif stg == "rel":
+                    a += _opl_db_s(op["rr"]) * dt
+                if a >= 96.0 and stg == "rel":
+                    a, stg = 96.0, "off"
+                s["att"][j], s["stage"][j] = a, stg
+                s["ph"][j] = (s["ph"][j] + s["f"] * OPL_MULT[op["mult"]] * dt) % 1.0
+                tot = a + op["tl"] * 0.75 + (s["vol"] * 0.75 if (j == 1 or pt["cnt"]) else 0)
+                g[j] = 0.0 if tot >= 96 else 10 ** (-tot / 20.0)
+            fbm = (s["fb"][0] + s["fb"][1]) * 0.5 * (math.pi * 2 ** (pt["fb"] - 5) if pt["fb"] else 0.0)
+            m = g[0] * opl_wave(ops[0]["ws"], (s["ph"][0] + fbm / (2 * math.pi)) % 1.0)
+            s["fb"] = [m, s["fb"][0]]
+            if pt["cnt"]:
+                c = m + g[1] * opl_wave(ops[1]["ws"], s["ph"][1])
+            else:
+                c = g[1] * opl_wave(ops[1]["ws"], (s["ph"][1] + 2 * m) % 1.0)
+            mix += c
+        rh = row["rhy"]
+        if rh.get("on") and newframe:
+            for d in ("bd", "sd", "hh"):
+                if rh.get(d):
+                    drum[d] = 0.0
+        for d in drum:
+            drum[d] += dt
+        bit = lfsr & 1
+        lfsr = (lfsr >> 1) ^ (0x400181 if bit else 0)
+        nz = 1.0 if bit else -1.0
+        if drum["bd"] < 0.3:
+            bd_ph = (bd_ph + (50 + 90 * math.exp(-drum["bd"] * 30)) * dt) % 1.0
+            mix += 0.9 * math.exp(-drum["bd"] * 12) * math.sin(2 * math.pi * bd_ph)
+        if drum["sd"] < 0.25:
+            mix += 0.35 * math.exp(-drum["sd"] * 25) * nz
+        if drum["hh"] < 0.08:
+            mix += 0.25 * math.exp(-drum["hh"] * 70) * (nz - hh_prev) * 0.5
+        hh_prev = nz
+        y = opl_dac(mix / 3.0)
+        hp_y = y - hp_x + 0.995 * hp_y
+        hp_x = y
+        out[i] = hp_y
+        if fi < len(frames):
+            last = {c: dict(frames[fi][c], on=0) for c in OPL_CHANNELS}
+            last["rhy"] = {"on": 0}
+    if events is not None:
+        _events(frames, [c for c in OPL_CHANNELS if any(r[c]["on"] for r in frames)], base, events)
+        for k, r in enumerate(frames):
+            for d in ("bd", "sd", "hh"):
+                if r["rhy"].get(d):
+                    events.append({"t": k / float(FRAME_HZ), "d": 2.0 / FRAME_HZ, "row": d,
+                                   "label": d, "group": "drum", "midi": None})
+    return base.write_wav(path, out, rate)
+
+
 CHIPS = {"NES": (nes, nes_range, render_nes), "GB": (gb, gb_range, render_gb),
          "SNES": (snes, snes_range, render_snes), "GEN": (gen, gen_range, render_gen),
          "SID": (sid, sid_range, render_sid), "APPLE2": (apple2, apple2_range, render_apple2),
-         "PCSPK": (pcspk, pcspk_range, render_pcspk)}
+         "PCSPK": (pcspk, pcspk_range, render_pcspk),
+         "OPL2": (opl2, opl2_range, render_opl2)}
