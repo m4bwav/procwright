@@ -74,6 +74,15 @@ python skills/procwright/scripts/pcg.py range cave --seeds 200 --diversity --hea
 
 Also `seed` (stable sub-seeds) and `poisson` (Bridson scatter with a spacing check).
 
+## norinori.py: Norinori logic puzzles
+
+`skills/procwright/scripts/norinori.py` (standard library) makes Norinori puzzles with exactly one answer: dominoes packed densely, regions grown and paired around them, then repaired until a solver finds a single shading. `solve` counts the answers of your own puzzle.
+
+```
+python norinori.py gen --seed 1 --solution --png nori.png
+python norinori.py range --seeds 100
+```
+
 ## agate.py: agate and geode slices
 
 `skills/procwright/scripts/agate.py` (standard library) draws polished agate cross-sections: a noisy blob, bands as offset rings of an exact distance transform from the wall, bent by smooth noise, and for geodes a lining of quartz crystals pointing into a hollow centre. Every slice re-checks that its rings nest and its crystals fill the core.

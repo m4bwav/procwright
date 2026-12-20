@@ -1,0 +1,1 @@
+For my puzzle app I need seeded Norinori puzzles: a grid cut into regions where the player shades two cells per region and every shaded cell forms a domino with exactly one neighbour. Each puzzle must have exactly one solution; generate some, draw them with answers, and prove uniqueness over many seeds.
