@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.79.0] · 2026-12-19
+- pcg.py: `--mid PATH` on `rhythm`, `chords` and `melody` (with `--song` the full chords/bass/drums/melody arrangement) writes a Standard MIDI File type 1, stdlib only: tempo and 4/4 meta in track 0, one track per part, drums on channel 10 with GM keys (kick 36, snare 38, hat 42, tom 45), 480 PPQ. `write_midi`, `read_midi` (minimal reader for checks), `midi_parts_*`. Seeded outputs unchanged (new keys only when `--mid` is set). Tests: TestMidiExport (round trip of notes and timing, track names, byte-identical CLI reruns, key range); musicwright `mw.py render` reads the files (independent reader check). because: HANDOFF item 0 MIDI export, child 91.
+
 ## [0.78.0] · 2026-12-19
 - pcg.py `sfx`: presets `select`, `hurt`, `teleport`, given back from sfxwright 0.19.0 `retro` kinds (sfxwright in turn took procwright's avclip.py, SplitMix64 Rng and --twice/--range checks). Existing presets' seeded outputs unchanged (each preset has its own Rng stream). Test test_sfx_presets covers the new sweeps. because: HANDOFF item 0 sfxwright adoption, child 90.
 

@@ -1,0 +1,1 @@
+My roguelike generates a chord progression, a bassline, drums and a lead melody from each run seed. I want to export each seed's song as a MIDI file with separate tracks so I can open it in my DAW and swap instruments. Standard library Python only, and the same seed must give the same file.
