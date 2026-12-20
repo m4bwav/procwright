@@ -1,0 +1,1 @@
+My RPG needs a pile of inventory icons: seeded 16x16 pixel-art potions, swords, shields and gems, with rarity colours, same seed same icon. Generate a sheet of sixteen and prove each is symmetric and has all its parts.

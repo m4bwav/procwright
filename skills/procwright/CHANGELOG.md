@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.101.0] · 2026-12-20
+- `scripts/icon.py` (new, 0.1.0): seeded pixel-art item icons (potion, sword, shield, gem, or `--kind mix`) on a 16x16 canvas: the seed sets the silhouette parameters (bottle shape, neck, cork, fill level; blade length, tip, guard width and curl, grip, pommel; shield outline, size and emblem; gem cut, size, table and crown), the left half is drawn as material labels and mirrored, sprite.py's outline pass adds the border, colours come per material, a rarity roll sets saturation, gold fittings and a socket gem, and a short name comes from the hue. `gen`, `sheet`, `range`; tests/test_icon.py. `range --seeds 200`: 0 failures per kind, distinct potion 164, sword 177, shield 126, gem 115. pcg.py outputs unchanged. Reason: HANDOFF new concept "item icon generator" (child 115).
+
 ## [0.100.0] · 2026-12-20
 - `scripts/sprite.py` (new, 0.1.0): seeded pixel-art sprites (humanoid, monster, ship, or `--kind mix`) by the mirrored-mask method: half template of always/maybe/outline cells, seeded fill, mirror, largest 4-connected body kept, auto outline, hue ramp plus accent; self-checked and rerolled until it passes. `gen`, `sheet`, `range`; tests/test_sprite.py. `range --seeds 200` per kind: 0 failures, 200 distinct. pcg.py outputs unchanged. Reason: HANDOFF new concept "sprite/pixel-character generator" (child 114).
 
