@@ -48,7 +48,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.77.1"
+VERSION = "0.78.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2862,6 +2862,10 @@ SFX_PRESETS = {
     "powerup":   dict(wave=("square", "saw"), dur=(0.35, 0.55), f0=(300, 500), slide=(0, 0), arp=((0, 4, 7, 12, 16, 19), (0, 5, 7, 12, 17, 19), (0, 3, 7, 12, 15, 19)), duty=(0.4, 0.5), vib=(0, 0.03), punch=(0, 0.2), lp=(8000, 11000)),
     "hit":       dict(wave=("noise",), dur=(0.08, 0.18), f0=(1800, 3500), slide=(-3.5, -2.5), arp=None, duty=(0.5, 0.5), vib=(0, 0), punch=(0.3, 0.7), lp=(5000, 9000)),
     "blip":      dict(wave=("square", "sine"), dur=(0.05, 0.09), f0=(500, 1200), slide=(0, 0), arp=None, duty=(0.25, 0.5), vib=(0, 0), punch=(0, 0.1), lp=(9000, 11000)),
+    # select, hurt, teleport: from sfxwright 0.19.0 `retro` kinds
+    "select":    dict(wave=("square",), dur=(0.08, 0.14), f0=(700, 1100), slide=(0, 0), arp=((0, 5), (0, 7)), duty=(0.5, 0.5), vib=(0, 0), punch=(0, 0.2), lp=(9000, 11000)),
+    "hurt":      dict(wave=("square",), dur=(0.15, 0.3), f0=(500, 900), slide=(-2.5, -1.8), arp=None, duty=(0.4, 0.5), vib=(0.04, 0.1), punch=(0.5, 0.7), lp=(5000, 8000)),
+    "teleport":  dict(wave=("square", "sine"), dur=(0.4, 0.7), f0=(200, 400), slide=(2.6, 3.3), arp=None, duty=(0.5, 0.5), vib=(0.08, 0.15), punch=(0, 0.2), lp=(8000, 11000)),
 }
 
 
