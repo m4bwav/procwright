@@ -48,7 +48,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.78.0"
+VERSION = "0.79.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -3133,6 +3133,173 @@ def render_melody_wav(mel, path, bpm=100, rate=WAV_RATE, events=None):
         _add_tone(buf, int(n["step"] * step * rate), n["dur"] * step * 0.92, n["midi"], 0.3, rate)
         _ev(events, n["step"] * step, n["dur"] * step * 0.92, n["note"], n["note"], "note", n["midi"])
     return write_wav(path, buf, rate)
+
+
+# ---------------------------------------------------------------- MIDI export
+# Standard MIDI File type 1 writer and reader, stdlib only. Track 0 holds the
+# tempo and 4/4 meter; each part gets its own track and channel; drums go on
+# channel 10 (index 9) with General MIDI keys. 480 ticks per quarter note.
+MIDI_PPQ = 480
+GM_DRUMS = {"kick": 36, "snare": 38, "hat": 42, "tom": 45}
+
+
+def _vlq(n):
+    out = [n & 0x7F]
+    n >>= 7
+    while n:
+        out.append(0x80 | (n & 0x7F))
+        n >>= 7
+    return bytes(reversed(out))
+
+
+def write_midi(path, parts, bpm=120.0, ppq=MIDI_PPQ, title="procwright"):
+    """parts: [{name, channel, program, notes: [(start_tick, dur_ticks, key, velocity)]}].
+    Writes an SMF type 1 file; returns {path, tracks, notes, ticks, bytes}."""
+    def chunk(tag, body):
+        return tag + struct.pack(">I", len(body)) + body
+
+    tempo = int(round(60000000.0 / bpm))
+    tb = title.encode("ascii", "replace")
+    t0 = (b"\x00\xff\x03" + _vlq(len(tb)) + tb +b"\x00\xff\x51\x03" + tempo.to_bytes(3, "big")
+          + b"\x00\xff\x58\x04\x04\x02\x18\x08" + b"\x00\xff\x2f\x00")
+    tracks, count, end = [chunk(b"MTrk", t0)], 0, 0
+    for p in parts:
+        ch = p["channel"] & 15
+        nm = p["name"].encode("ascii", "replace")
+        evs = []
+        for st, d, k, v in p["notes"]:
+            if not 0 <= k <= 127:
+                raise ValueError("MIDI key %d out of 0-127" % k)
+            evs.append((st + max(1, d), 0, 0x80 | ch, k, 0))   # note-offs sort before note-ons at a tick
+            evs.append((st, 1, 0x90 | ch, k, max(1, min(127, v))))
+        evs.sort()
+        body = b"\x00\xff\x03" + _vlq(len(nm)) + nm
+        if ch != 9:
+            body += b"\x00" + bytes([0xC0 | ch, p.get("program", 0) & 127])
+        last = 0
+        for t, _, s, k, v in evs:
+            body += _vlq(t - last) + bytes([s, k, v])
+            last = t
+        body += b"\x00\xff\x2f\x00"
+        tracks.append(chunk(b"MTrk", body))
+        count += len(p["notes"])
+        end = max(end, last)
+    data = chunk(b"MThd", struct.pack(">HHH", 1, len(tracks), ppq)) + b"".join(tracks)
+    with open(path, "wb") as f:
+        f.write(data)
+    return {"path": path, "tracks": len(tracks), "notes": count, "ticks": end, "bytes": len(data)}
+
+
+def read_midi(path):
+    """Minimal SMF reader for checks: {format, ppq, tempo_us, tracks: [{name, notes:
+    [(start, dur, key, vel, channel)]}]}. Handles running status and meta/sysex skips."""
+    data = open(path, "rb").read()
+    if data[:4] != b"MThd":
+        raise ValueError("not a MIDI file")
+    fmt, ntr, ppq = struct.unpack(">HHH", data[8:14])
+    pos, tempo, out = 8 + struct.unpack(">I", data[4:8])[0], None, []
+    for _ in range(ntr):
+        ln = struct.unpack(">I", data[pos + 4:pos + 8])[0]
+        i, endp, t, run, name, on, notes = pos + 8, pos + 8 + ln, 0, 0, "", {}, []
+        while i < endp:
+            d = 0
+            while True:
+                b = data[i]; i += 1
+                d = (d << 7) | (b & 0x7F)
+                if b < 0x80:
+                    break
+            t += d
+            s = data[i]
+            if s == 0xFF:
+                typ = data[i + 1]; i += 2
+                n = 0
+                while True:
+                    b = data[i]; i += 1
+                    n = (n << 7) | (b & 0x7F)
+                    if b < 0x80:
+                        break
+                if typ == 0x03:
+                    name = data[i:i + n].decode("ascii", "replace")
+                elif typ == 0x51:
+                    tempo = int.from_bytes(data[i:i + 3], "big")
+                i += n
+                continue
+            if s in (0xF0, 0xF7):
+                i += 1
+                n = 0
+                while True:
+                    b = data[i]; i += 1
+                    n = (n << 7) | (b & 0x7F)
+                    if b < 0x80:
+                        break
+                i += n
+                continue
+            if s & 0x80:
+                run = s; i += 1
+            hi = run & 0xF0
+            if hi in (0xC0, 0xD0):
+                i += 1
+                continue
+            k, v = data[i], data[i + 1]; i += 2
+            key = (run & 15, k)
+            if hi == 0x90 and v > 0:
+                on[key] = (t, v)
+            elif hi in (0x80, 0x90) and key in on:
+                st, vel = on.pop(key)
+                notes.append((st, t - st, k, vel, run & 15))
+        out.append({"name": name, "notes": sorted(notes)})
+        pos = endp
+    return {"format": fmt, "ppq": ppq, "tempo_us": tempo, "tracks": out}
+
+
+def midi_parts_rhythm(res, ppq=MIDI_PPQ):
+    """One drum track per voice (GM keys, channel 10) and the melody (channel 1)."""
+    tps = ppq * 4 // res["steps"]
+    parts = []
+    for name, pat in sorted(res["patterns"].items()):
+        if name == "melody":
+            continue
+        key = GM_DRUMS[_drum_kind(name)]
+        parts.append({"name": name, "channel": 9,
+                      "notes": [(i * tps, tps, key, 100) for i, c in enumerate(pat) if c == "x"]})
+    parts.append({"name": "melody", "channel": 0, "program": 80,
+                  "notes": [(n["step"] * tps, n["dur"] * tps, n["midi"], 90) for n in res["notes"]]})
+    return parts
+
+
+def midi_parts_chords(res, beats=2, ppq=MIDI_PPQ):
+    """SATB as four tracks; each chord `beats` beats, the last twice as long (as the WAV)."""
+    parts = [{"name": v, "channel": i, "program": 48, "notes": []} for i, v in enumerate(("soprano", "alto", "tenor", "bass"))]
+    t = 0
+    for j, c in enumerate(res["chords"]):
+        d = beats * ppq * (2 if j == len(res["chords"]) - 1 else 1)
+        for v, m in enumerate(c["satb"]):
+            parts[v]["notes"].append((t, d, m, 80))
+        t += d
+    return parts
+
+
+def midi_parts_melody(mel, prog=None, voices="kick:4,snare:2:4,hat:8", ppq=MIDI_PPQ):
+    """The melody; with `prog` the full song as --song plays it: chord pad, bass an
+    octave down, Euclidean drums (last bar beat 1 only) and the melody."""
+    tps = ppq // 4
+    parts = []
+    if prog is not None:
+        bar = 16 * tps
+        bars = len(prog["chords"])
+        parts.append({"name": "chords", "channel": 1, "program": 89,
+                      "notes": [(b * bar, bar, m, 60) for b, c in enumerate(prog["chords"]) for m in c["satb"][:3]]})
+        parts.append({"name": "bass", "channel": 2, "program": 33,
+                      "notes": [(b * bar, bar, c["satb"][3] - 12, 90) for b, c in enumerate(prog["chords"])]})
+        for name, k, rot in parse_voices(voices):
+            key = GM_DRUMS[_drum_kind(name)]
+            pat = euclid(k, 16, rot)
+            parts.append({"name": name, "channel": 9,
+                          "notes": [((b * 16 + i) * tps, tps, key, 100) for b in range(bars)
+                                    for i, ch in enumerate(pat) if ch == "x" and (b < bars - 1 or i == 0)]})
+    parts.append({"name": "melody", "channel": 0, "program": 73,
+                  "notes": [(n["step"] * tps, n["dur"] * tps, n["midi"], 96) for n in mel["notes"]]})
+    return parts
 
 
 # ---------------------------------------------------------------- quest grammar
@@ -11273,6 +11440,7 @@ def main(argv=None):
     s.add_argument("--wav", metavar="PATH", help="also render the drums and melody to a 16-bit mono WAV")
     s.add_argument("--mp4", metavar="PATH", help="also write an H.264+AAC MP4 whose video lights each part as it plays (avclip.py, needs ffmpeg)")
     s.add_argument("--bpm", type=float, default=110)
+    s.add_argument("--mid", metavar="PATH", help="also write the drums (GM, channel 10) and melody as a type 1 MIDI file")
 
     s = sub.add_parser("chords", help="functional-harmony chord progression (Markov over Roman numerals) voiced SATB with voice-leading checks")
     s.add_argument("--seed", default="0")
@@ -11284,6 +11452,7 @@ def main(argv=None):
     s.add_argument("--wav", metavar="PATH", help="also render the SATB chords to a 16-bit mono WAV")
     s.add_argument("--mp4", metavar="PATH", help="also write an H.264+AAC MP4 whose video lights each part as it plays (avclip.py, needs ffmpeg)")
     s.add_argument("--bpm", type=float, default=80)
+    s.add_argument("--mid", metavar="PATH", help="also write the SATB voices as a type 1 MIDI file (one track per voice)")
 
     s = sub.add_parser("sfx", help="seeded sfxr-style one-shot sound effect (coin, jump, laser, explosion, powerup, hit, blip); --wav renders it")
     s.add_argument("--seed", default="0")
@@ -11308,6 +11477,7 @@ def main(argv=None):
     s.add_argument("--mp4", metavar="PATH", help="also write an H.264+AAC MP4 whose video lights each part as it plays (avclip.py, needs ffmpeg)")
     s.add_argument("--voices", default="kick:4,snare:2:4,hat:8", help="drums for --song, name:hits[:rotation],...")
     s.add_argument("--bpm", type=float, default=100)
+    s.add_argument("--mid", metavar="PATH", help="also write a type 1 MIDI file: the melody, or with --song chords + bass + drums + melody")
 
     s = sub.add_parser("quest", help="Doran-Parberry quest: motivation -> strategy -> recursive action tree, all leaves atomic")
     s.add_argument("--seed", default="0")
@@ -12512,6 +12682,8 @@ def main(argv=None):
                     ev = []
                     res["audio"] = render_rhythm_wav(res, _wav_for(a), bpm=a.bpm, events=ev)
                     _mp4_out(a, res, ev, "roll", "rhythm seed %s" % a.seed)
+                if a.mid:
+                    res["midi"] = write_midi(a.mid, midi_parts_rhythm(res), bpm=a.bpm, title="rhythm seed %s" % a.seed)
         except ValueError as e:
             p.error("rhythm: %s" % e)
         print(json.dumps(res))
@@ -12534,6 +12706,8 @@ def main(argv=None):
                     ev = []
                     res["audio"] = render_chords_wav(res, _wav_for(a), bpm=a.bpm, events=ev)
                     _mp4_out(a, res, ev, "roll", "chords %s seed %s" % (res["key"], a.seed))
+                if a.mid:
+                    res["midi"] = write_midi(a.mid, midi_parts_chords(res), bpm=a.bpm, title="chords %s seed %s" % (res["key"], a.seed))
         except ValueError as e:
             p.error("chords: %s" % e)
         print(json.dumps(res))
@@ -12581,6 +12755,9 @@ def main(argv=None):
                     res["audio"] = res["song"]
                 if a.mp4:
                     _mp4_out(a, res, ev, "roll", "%s %s seed %s" % ("song" if a.song else "melody", res["key"], a.seed))
+                if a.mid:
+                    res["midi"] = write_midi(a.mid, midi_parts_melody(res, pr if a.song else None, a.voices), bpm=a.bpm,
+                                              title="%s %s seed %s" % ("song" if a.song else "melody", res["key"], a.seed))
         except ValueError as e:
             p.error("melody: %s" % e)
         print(json.dumps(res))

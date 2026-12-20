@@ -61,3 +61,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261219-c90 trigger-56 (0.78.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-56 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.35). SKILL.md change: sfx preset list gains select, hurt, teleport.
+
+## T-20261219-c91 trigger-58 (0.79.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-58 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $2.43, 819 s). SKILL.md change: `--mid` MIDI export on rhythm, chords, melody.

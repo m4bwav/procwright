@@ -2152,3 +2152,56 @@ class TestAudioRender(unittest.TestCase):
                                         check=True).stdout)
         self.assertEqual(out["audio"]["wav"], c)
         self.assertNotIn("audio", pcg.chords(2))
+
+
+class TestMidiExport(unittest.TestCase):
+    """--mid: SMF type 1 round-trips through read_midi with the same notes, timing and tempo."""
+
+    def setUp(self):
+        import tempfile
+        self.d = tempfile.mkdtemp()
+
+    def test_rhythm_round_trip(self):
+        r = pcg.rhythm(7, bars=2)
+        p = os.path.join(self.d, "r.mid")
+        info = pcg.write_midi(p, pcg.midi_parts_rhythm(r), bpm=110)
+        m = pcg.read_midi(p)
+        self.assertEqual((m["format"], m["ppq"], m["tempo_us"]), (1, 480, round(60000000 / 110)))
+        tps = 480 * 4 // r["steps"]
+        mel = [t for t in m["tracks"] if t["name"] == "melody"][0]["notes"]
+        self.assertEqual([(s, d, k) for s, d, k, _, _ in mel],
+                         [(n["step"] * tps, n["dur"] * tps, n["midi"]) for n in r["notes"]])
+        kick = [t for t in m["tracks"] if t["name"] == "kick"][0]["notes"]
+        self.assertEqual(len(kick), r["patterns"]["kick"].count("x"))
+        self.assertTrue(all(ch == 9 and k == 36 for _, _, k, _, ch in kick))
+        self.assertEqual(info["notes"], sum(len(t["notes"]) for t in m["tracks"]))
+
+    def test_chords_and_song(self):
+        c = pcg.chords(3)
+        p = os.path.join(self.d, "c.mid")
+        pcg.write_midi(p, pcg.midi_parts_chords(c), bpm=80)
+        m = pcg.read_midi(p)
+        self.assertEqual([t["name"] for t in m["tracks"][1:]], ["soprano", "alto", "tenor", "bass"])
+        self.assertEqual([k for _, _, k, _, _ in m["tracks"][1]["notes"]], [ch["satb"][0] for ch in c["chords"]])
+        mel = pcg.melody(3, c)
+        p2 = os.path.join(self.d, "s.mid")
+        pcg.write_midi(p2, pcg.midi_parts_melody(mel, c), bpm=100)
+        names = [t["name"] for t in pcg.read_midi(p2)["tracks"]]
+        self.assertEqual(names[1:3] + names[-1:], ["chords", "bass", "melody"])
+
+    def test_cli_deterministic_bytes(self):
+        sc = os.path.join(os.path.dirname(pcg.__file__), "pcg.py")
+        outs = []
+        for i in range(2):
+            p = os.path.join(self.d, "m%d.mid" % i)
+            res = json.loads(subprocess.run([sys.executable, sc, "melody", "--seed", "4", "--song", os.path.join(self.d, "s.wav"),
+                                             "--mid", p], capture_output=True, text=True, check=True).stdout)
+            self.assertEqual(res["midi"]["path"], p)
+            outs.append(open(p, "rb").read())
+        self.assertEqual(outs[0], outs[1])
+        self.assertTrue(outs[0].startswith(b"MThd"))
+        self.assertNotIn("midi", pcg.melody(4, pcg.chords(4)))
+
+    def test_bad_key_raises(self):
+        with self.assertRaises(ValueError):
+            pcg.write_midi(os.path.join(self.d, "x.mid"), [{"name": "x", "channel": 0, "notes": [(0, 10, 130, 90)]}])
