@@ -21,3 +21,17 @@ Findings that shaped the skill. Full survey with sources and confidence marks: [
 - Sources: https://arxiv.org/abs/2610.26853
 - Magnitude: minor
 - Applied: none (note from the institutions backfill, technique-harvest candidates/inst-2026-backfill-b2-keepers.json)
+
+### R-20261220-1 · 2026-12-20 · RuleSweeper: Procedurally Generating Gameplay Mechanics in Minesweeper
+- Summary: LLM mutates Minesweeper rule components inside a structured config and keeps variants that fixed and LLM-adapted solvers can play (a MORTAR-style archive). For procwright: when a generator changes rules, not just levels, the solvability check must adapt too; a fixed solver rejects valid new mechanics. Relevant to the no-guess minesweeper recipe.
+- Track: subject
+- Sources: https://doi.org/10.1109/cog67430.2026.11778650
+- Magnitude: minor
+- Applied: none (note from the institutions backfill, procwright added as a game-design target 2026-12-20)
+
+### R-20261220-2 · 2026-12-20 · Providing Rapid Design Feedback for 3D Obstacle Course Games Using Constrained Solvability Queries
+- Summary: Go-Explore search guided by an RL agent answers "can this obstacle be solved with only two jumps / through this waypoint?" fast enough for a design loop. For procwright: solvability checks are more useful as constrained queries (with limits on actions and routes) than as a single pass/fail.
+- Track: subject
+- Sources: https://doi.org/10.1145/3829340.3842354
+- Magnitude: minor
+- Applied: none (note from the institutions backfill, procwright added as a game-design target 2026-12-20)
