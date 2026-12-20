@@ -2,6 +2,7 @@
 """planet.py: physically grounded whole-planet terrain for procwright.
 
 Coastal shelf and plain (coast_profile): harvest id hesiod-coast, https://github.com/otto-link/Hesiod (method only), 2026-12-19.
+Glacial erosion (glacial): harvest id cordonnier-glacial, https://doi.org/10.1145/3592422 (Cordonnier et al. 2023, method only), 2026-12-19.
 Provenance: written clean-room for procwright (2026-12-18) from the terrain harvest in
 harvest-terrain/notes (Red Blob Games sphere maps, Lague/dandrino erosion, Braun-Willett
 implicit stream power, Comanche voxel-space rendering, Hesiod's node catalogue read for
@@ -50,7 +51,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -314,6 +315,50 @@ def coast_profile(h, P, noise, px, dy, shelf_km=80.0, shelf_depth=0.13, slope=0.
     wl = smoothstep(plain_km, 0.0, dl) * (1 - cliff)
     out = np.where(sea, out, h * (1 - wl) + np.minimum(h, ramp) * wl)
     return out
+
+
+def glacial(h, LAT, dx, dy, ela_off=0.0, warm=0.0, K=0.22, trough=0.6, iters=2):
+    """Glacial erosion for a cold wet world whose sea level is h = 0 (after Cordonnier et al.
+    2023, "Forming terrestrial mountains with glaciers", method only). Ice accumulates above an
+    equilibrium-line altitude (ELA) at the snow line colorize draws (about 5.5 km at the equator,
+    sea level near 48 degrees), flows down the steepest-descent
+    tree and melts below the ELA. Where ice flows: peaks are cut toward the ELA (the glacial
+    buzzsaw, so land piles up near it), trunk glaciers deepen their valleys by the square root
+    of ice flux (U-troughs, fjords below sea level where they reach the coast) and cirque heads
+    flatten into benches just above the ELA. Returns (heights, ice flux)."""
+    Hh, W = h.shape
+    lat = np.abs(np.degrees(LAT))
+    ela = (36.0 + warm - 0.75 * lat) / 6.5 + ela_off          # km above sea
+    ela = np.maximum(ela, -0.3)
+    cell = (dx * dy)
+    Q = np.zeros_like(h)
+    for _ in range(iters):
+        rec, _, _ = d8(h, dx, dy, True)
+        hf = h.ravel()
+        d = h - ela
+        b = np.where(d > 0, np.minimum(d, 2.0), 4.0 * np.maximum(d, -1.0)).ravel() * cell.ravel()  # melt is fast below the ELA
+        order = np.argsort(-hf, kind="stable").tolist()
+        recl = rec.tolist(); ql = b.tolist()
+        for i in order:
+            q = ql[i]
+            if q <= 0:
+                ql[i] = 0.0
+                continue
+            j = recl[i]
+            if j != i:
+                ql[j] += q
+        Q = np.array(ql).reshape(Hh, W)
+        ice = Q > 0
+        qn = np.sqrt(Q / (np.quantile(Q[ice], 0.95) + 1e-9)) if ice.any() else Q
+        qn = np.clip(qn, 0, 1.5)
+        above = np.clip(h - ela, 0, None)
+        cut = K * above * np.tanh(3 * qn) * ice                         # buzzsaw toward the ELA
+        cut += trough * 0.5 * qn * ice * smoothstep(0.02, 0.3, qn)      # trunk troughs
+        head = ice & (qn < 0.15) & (h > ela + 0.15) & (h < ela + 0.8)
+        cut += np.where(head, 0.5 * (h - ela - 0.15), 0.0)              # cirque benches
+        cut = ndimage.gaussian_filter(cut, 1.2, mode=("nearest", "wrap"))  # ice is wider than a d8 line
+        h = h - cut
+    return h, Q
 
 
 # ---------------------------------------------------------------- craters
@@ -728,6 +773,10 @@ def generate(arch, seed=1, W=1440, erosion=True, log=print):
         if A["liquid"] in ("water", "gone") and A["ocean"] < 0.99 and A.get("coast", True):
             h = coast_profile(h, P, noise, px, dy)
             log(f"[{arch}] coastal shelf and plains")
+        if A["liquid"] == "water" and A["ocean"] < 0.99 and A.get("glacial", True) and erosion:
+            h, iceQ = glacial(h, LAT, dx, dy, warm=8.0 if arch in ("superearth", "ocean") else 0.0)
+            extra["ice_flux"] = iceQ
+            log(f"[{arch}] glacial erosion, {100 * (iceQ > 0).mean():.1f}% of the surface under ice")
     else:
         h = h - np.median(h)
     if acc is None:

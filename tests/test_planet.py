@@ -1,7 +1,8 @@
 """Tests for planet.py (needs numpy, scipy, Pillow; skipped without them).
 Provenance: written for procwright 2026-12-18, terrain harvest.
 Harvest ids: hesiod (https://github.com/ottolink-dev/Hesiod), top100 (https://www.redblobgames.com/maps/terrain-from-noise/).
-Harvest id hesiod-coast (https://github.com/otto-link/Hesiod): coast_profile test, 2026-12-19."""
+Harvest id hesiod-coast (https://github.com/otto-link/Hesiod): coast_profile test, 2026-12-19.
+Harvest id cordonnier-glacial (https://doi.org/10.1145/3592422): glacial test, 2026-12-19."""
 import os, sys, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "skills", "procwright", "scripts"))
@@ -77,7 +78,11 @@ class TestPlanet(unittest.TestCase):
     def test_coast_profile_shelf_and_plain(self):
         # harvest hesiod-coast: sea next to land is a shallow shelf, coastal land is low
         from scipy import ndimage
-        pl = planet.generate("earthlike", 1, 1024, log=self.quiet)
+        planet.ARCH["earthlike"]["glacial"] = False  # isolate the coast from glacial troughs
+        try:
+            pl = planet.generate("earthlike", 1, 1024, log=self.quiet)
+        finally:
+            planet.ARCH["earthlike"].pop("glacial")
         h, px = pl["h"], pl["A"]["px_km"]
         sea = h <= 0
         ds = ndimage.distance_transform_edt(sea) * px
@@ -86,11 +91,32 @@ class TestPlanet(unittest.TestCase):
         self.assertGreater(float(np.median(-h[sea & (ds > 400)])), 2.5)
         self.assertTrue((h[sea] < 0).all())
         planet.ARCH["earthlike"]["coast"] = False
+        planet.ARCH["earthlike"]["glacial"] = False  # glacial troughs reshape the coast too
         try:
             h0 = planet.generate("earthlike", 1, 1024, log=self.quiet)["h"]
         finally:
-            planet.ARCH["earthlike"].pop("coast")
+            planet.ARCH["earthlike"].pop("coast"); planet.ARCH["earthlike"].pop("glacial")
         self.assertGreater(float(np.median(-h0[near])), 0.6)
+
+    def test_glacial_buzzsaw_and_fjords(self):
+        # harvest cordonnier-glacial: ice cuts peaks toward the ELA (near-shore depth is width-dependent, not tested)
+        from scipy import ndimage
+        def run(on):
+            planet.ARCH["earthlike"]["glacial"] = on
+            try:
+                return planet.generate("earthlike", 1, 512, log=self.quiet)
+            finally:
+                planet.ARCH["earthlike"].pop("glacial")
+        out = {}
+        for on in (False, True):
+            pl = run(on); h = pl["h"]; lat = np.abs(np.degrees(pl["LAT"]))
+            ela = np.maximum((36 - 0.75 * lat) / 6.5, -0.3)
+            hi = (h > 0) & (ela > 0.3) & (ela < 3.0)
+            sea = h <= 0
+            ds = ndimage.distance_transform_edt(sea) * pl["A"]["px_km"]
+            fj = sea & (ds <= max(60, 1.01 * pl["A"]["px_km"])) & (lat > 50)  # first ring at coarse widths
+            out[on] = (((h - ela) > 1.0)[hi].mean(), np.quantile(-h[fj], 0.9))
+        self.assertLess(out[True][0], 0.5 * out[False][0])   # fewer peaks far above the ELA
 
     def test_simple_complex_transition(self):
         r = np.linspace(0, 0.5, 50)
