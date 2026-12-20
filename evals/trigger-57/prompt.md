@@ -1,0 +1,1 @@
+My game generates its chord progressions and drum loops from a seed. I want a short MP4 for each seed where you can hear it and the video lights up each chord and drum hit as it plays, so players can see the procedural music. How do I make that?
