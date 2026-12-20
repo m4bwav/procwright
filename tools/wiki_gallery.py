@@ -652,11 +652,138 @@ def render_audio(outdir, only):
     return bad
 
 
+# ------------------------------------------------ sub-pages (wikiwright L-173 `split-long-pages`)
+# Gallery and Recipes are split by category so no page needs more than a few screens of scrolling.
+# Each `## ` section belongs to the generator whose Generator-<name> page it links. A new generator
+# must be added to one category here; `split_pages` refuses an unmapped section.
+CATEGORIES = [
+    # (group, page suffix, title, one line, generators)
+    ("Mazes and levels", "Dungeons", "Dungeons and caves", "rooms, corridors, caves and dungeon structure",
+     ["cave", "bsp", "walk", "rogue", "sieve", "ruin", "lockkey", "cyclic", "mission", "herringbone",
+      "floorplan", "prefab", "rooms"]),
+    ("Mazes and levels", "Mazes-and-puzzles", "Mazes and puzzles", "mazes and logic puzzles with one answer",
+     ["maze", "prim", "polymaze", "minesweeper", "sokoban", "nonogram", "kakuro", "slitherlink",
+      "starbattle", "hashi", "crossword"]),
+    ("Mazes and levels", "Levels", "Levels, tracks and courses", "platformers, golf, racetracks, ships, "
+     "paths and pacing", ["platform", "golf", "racetrack", "ship", "path", "dmap", "populate"]),
+    ("Audio", "Audio", "Audio", "chords, drum rhythms, melodies and sound effects, each with a player",
+     ["rhythm", "chords", "melody", "sfx"]),
+    ("Visual", "Terrain-and-nature", "Terrain and nature", "noise, erosion, regions, roads, planets, "
+     "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
+                                    "poisson", "forest", "ecosim"]),
+    ("Visual", "Patterns-and-space", "Patterns, tiles and space", "L-systems, tiles, automata, textures, "
+     "galaxies, constellations and creatures", ["lsys", "wfc", "autotile", "life", "texsynth", "galaxy",
+                                               "constellation", "creature", "dla", "spacecol"]),
+    ("Text", "Text", "Text and tables", "names, languages, verse, dialogue, quests, sagas, cards, loot "
+     "and cocktails", ["grammar", "markov", "verse", "conlang", "history", "saga", "dialogue", "quest",
+                       "affix", "loot", "pieces", "cards", "cocktail"]),
+]
+SPLIT_MARK = "<!-- split by tools/wiki_gallery.py --split; edit the sub-pages -->"
+
+
+def _sections(text):
+    """(intro, [section text]) split on `## ` headings outside code fences."""
+    intro, secs, cur, fence = [], [], None, False
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if line.startswith("```"):
+            fence = not fence
+        if not fence and line.startswith("## "):
+            cur = [line]
+            secs.append(cur)
+        elif cur is None:
+            intro.append(line)
+        else:
+            cur.append(line)
+    return "\n".join(intro).strip(), ["\n".join(s).rstrip() for s in secs]
+
+
+def _generator(section):
+    import re
+    m = re.search(r"\]\(Generator-([a-z0-9]+)\)", section)
+    return m.group(1) if m else None
+
+
+def split_pages(wiki, base):
+    """Split <wiki>/<base>.md (or re-split its existing sub-pages) into category sub-pages and an index.
+    Returns the list of sub-page names written."""
+    import glob
+    import re
+    path = os.path.join(wiki, base + ".md")
+    text = open(path, encoding="utf-8").read()
+    intro, secs = _sections(text)
+    if SPLIT_MARK in text:  # already split: gather the sections back from the sub-pages
+        intro = text.split(SPLIT_MARK)[0].strip()
+        secs = []
+        for _, suffix, *_ in CATEGORIES:
+            sub = os.path.join(wiki, "%s-%s.md" % (base, suffix))
+            if os.path.exists(sub):
+                secs += _sections(open(sub, encoding="utf-8").read())[1]
+    where = {g: c for c in CATEGORIES for g in c[4]}
+    buckets = {c[1]: [] for c in CATEGORIES}
+    for s in secs:
+        g = _generator(s)
+        if g not in where:
+            raise SystemExit("%s: section %r links no mapped generator (add it to CATEGORIES)"
+                             % (base, s.split("\n")[0]))
+        buckets[where[g][1]].append((where[g][4].index(g), s))
+    written, index, group = [], [intro, "", SPLIT_MARK], None
+    for grp, suffix, title, line, gens in CATEGORIES:
+        items = [s for _, s in sorted(buckets[suffix], key=lambda t: t[0])]
+        if not items:
+            continue
+        name = "%s-%s" % (base, suffix)
+        head = "%s: %s. One part of the [%s](%s); the others are in the sidebar." % (title, line, base, base)
+        with open(os.path.join(wiki, name + ".md"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(head + "\n\n" + "\n\n".join(items) + "\n")
+        written.append(name)
+        if grp != group:
+            index += ["", "## " + grp, ""]
+            group = grp
+        thumb = ""
+        if base == "Gallery":
+            img = re.search(r"!\[[^\]]*\]\((images/[^)]+)\)", "\n".join(items))
+            thumb = '<a href="%s"><img src="%s" width="160" align="left"></a> ' % (name, img.group(1)) if img else ""
+        index += ["%s**[%s](%s)**: %s (%d).<br clear=\"left\">" % (thumb, title, name, line, len(items)), ""]
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(index).rstrip() + "\n")
+    for old in glob.glob(os.path.join(wiki, base + "-*.md")):
+        if os.path.basename(old)[:-3] not in written:
+            os.remove(old)
+    return written
+
+
+def sidebar_links(wiki, subpages):
+    """Put each base page's sub-pages, indented, under its sidebar entry (idempotent)."""
+    import re
+    path = os.path.join(wiki, "_Sidebar.md")
+    lines = open(path, encoding="utf-8").read().replace("\r\n", "\n").split("\n")
+    lines = [x for x in lines if not re.match(r"^\s+- \[[^\]]+\]\((Gallery|Recipes)-[A-Za-z-]+\)$", x)]
+    titles = {s: t for _, s, t, _, _ in CATEGORIES}
+    out = []
+    for x in lines:
+        out.append(x)
+        m = re.match(r"^- \[[^\]]+\]\((Gallery|Recipes)\)$", x)
+        if m:
+            for name in subpages.get(m.group(1), []):
+                out.append("  - [%s](%s)" % (titles[name.split("-", 1)[1]], name))
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(out))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("outdir")
     ap.add_argument("--only", nargs="*")
+    ap.add_argument("--split", action="store_true",
+                    help="outdir is the wiki clone: split Gallery and Recipes into category sub-pages "
+                         "and link them in the sidebar (renders nothing)")
     a = ap.parse_args()
+    if a.split:
+        subs = {b: split_pages(a.outdir, b) for b in ("Gallery", "Recipes")}
+        sidebar_links(a.outdir, subs)
+        for b, names in subs.items():
+            print("%s: %s" % (b, ", ".join(names)))
+        return 0
     os.makedirs(a.outdir, exist_ok=True)
     bad = 0
     for name, ext, args in JOBS:
