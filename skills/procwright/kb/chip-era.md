@@ -2,7 +2,7 @@
 
 `pcg.py sfx --chip NAME --preset P` draws the usual seeded sfx parameters, turns them into the register writes a sound driver of that chip would make (one row per 60 Hz frame), checks every value against the chip's limits (`breaks` must be 0) and renders through a model of the chip's channels and mixer (`scripts/chip.py`). `--range N` reports breaks, distinct sounds, channels used and the worst tuning error over seeds 1..N. `--mp4` gives a clip with one lit row per channel (jingle) or a waveform with a playhead (one-shots).
 
-Categories on every chip: jump, coin, laser, explosion, powerup, hit, blip (menu), select, hurt, teleport, jingle (a fanfare using all channels). Generic only: no game names, characters or ripped samples. One chip at a time; the catalog grows in this order: NES, Game Boy, SNES SPC700, Genesis YM2612+SN76489, C64 SID, Apple II speaker, PC speaker, AdLib OPL2, Sound Blaster, Amiga Paula.
+Categories on every chip: jump, coin, laser, explosion, powerup, hit, blip (menu), select, hurt, teleport, jingle (a fanfare using all channels). Generic only: no game names, characters or ripped samples. One chip at a time; the catalog grows in this order: NES, Game Boy, SNES SPC700, Genesis YM2612+SN76489, C64 SID, Apple II speaker, PC speaker, AdLib OPL2, Sound Blaster, Amiga Paula (all ten shipped by 0.92.0).
 
 ## NES (Ricoh 2A03, NTSC) - `--chip NES` since 0.80.0
 
@@ -80,6 +80,23 @@ Sources for the OPL2:
 - Yamaha, "YM3812 Application Manual" (FM Operator Type-L II), and the YM3014B datasheet (floating-point DAC)
 - Ad Lib Inc., "Programmer's Guide" for the Ad Lib Music Synthesizer Card (1987): registers 20h-F5h, rhythm mode, port 388h
 - Jeffrey S. Lee, "Programming the AdLib/Sound Blaster FM Music Chips" (1992)
+
+## Amiga Paula (OCS/ECS 8364) - `--chip PAULA` since 0.92.0
+
+| Part | Limits the generator obeys |
+|---|---|
+| channels | 4 DMA channels, 8-bit signed samples from chip RAM; hard stereo: 0 and 3 left, 1 and 2 right |
+| rate | AUDxPER period in colour clocks, rate = 3546895 / period (PAL); period >= 124 (DMA fetch limit, about 28.6 kHz), 16-bit |
+| length | AUDxLEN in 16-bit words (1..65535): even byte length, at most 131070 bytes; the channel always loops, so a one-shot loops a 2-byte silent word |
+| volume | AUDxVOL 0..64 linear; no envelope hardware, the driver writes it each vertical blank (50 Hz PAL) |
+| output | no interpolation (zero-order hold); fixed RC low-pass near 4.4 kHz (A500) and the switchable LED filter, 2-pole near 3.3 kHz |
+| memory | samples in chip RAM, 512 KB on a stock A500; 256 KB budget for samples here |
+
+Mapping choices (PAULA): tonal presets play a procedural single cycle (square with the preset's duty, saw, sine or seeded additive) on channel 0, its length the longest of 64..2 bytes that keeps the highest pitch at period >= 124, period recomputed each 50 Hz frame; noise presets play a seeded 8 KB noise one-shot whose period slides with the pitch; the jingle uses all four channels the tracker way (lead, harmony a third below, bass, kick and noise hat on channel 3); the LED filter is on for about a third of seeds. Simplified: the WAV is the mono sum (pan kept in the frames and stats), no audio interrupts or attach modulation (AM/PM between channels), and the LED filter is two one-poles.
+
+Sources for Paula:
+- Commodore-Amiga, "Amiga Hardware Reference Manual", 3rd ed. (1991), chapter 5 "Audio Hardware" (AUDxLC/LEN/PER/VOL/DAT, period limit, stereo assignment)
+- Commodore A500 schematics (output low-pass and LED filter stages)
 
 ## Sound Blaster 1.x/2.0 (OPL2 + DSP 8-bit PCM) - `--chip SB` since 0.91.0
 
