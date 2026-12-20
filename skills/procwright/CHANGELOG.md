@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.73.0] · 2026-12-19
+- `sfx`: seeded sfxr-style one-shot sound effects. Presets coin, jump, laser, explosion, powerup, hit, blip are parameter ranges (wave square/saw/sine/noise, exponential slide or arpeggio, vibrato, punch envelope, one-pole low-pass), ported from sfxwright's retro synth onto the SplitMix64 Rng; `--mutate 0..1` widens the ranges, `--range N` gives length/sweep/start-pitch spread, wave mix and distinct count, `--wav` renders 16-bit mono (same seed, same bytes). Eight AUDIO jobs plus an `sfx` card in tools/wiki_gallery.py; Generator-sfx wiki page with Listen MP3s. New outputs only; existing seeded outputs unchanged.
+
 ## [0.72.0] · 2026-12-19
 - `melody`: a lead line over a `chords` progression, one bar per chord. Weighted per-beat rhythm cells (last bar one held note); chord tones on beats 1 and 3, scale tones within a third between (passing and neighbour tones); picks minimise leap plus distance to a seeded arch contour (peak 50-70%) plus jitter; ends on the final chord's root. `melody_stats` (strong_off_chord and out_of_scale must be 0), `--range N`, `--wav` (melody alone) and `--song PATH` (new `render_song_wav`: SATB pad, bass an octave down, Euclidean drums from `--voices`, melody) in one WAV, byte-identical per seed. `--range 200`: 0 rule breaks, 200 distinct, all end on the root. TestPcg.test_melody_over_chords with GOLDEN_MELODY. No existing seeded output moved. Wiki: Generator-melody with three Listen links, Recipes, Gallery, sidebar; AUDIO jobs in tools/wiki_gallery.py. Eval trigger-55. because: owner request 2026-12-19 (procedural audio with playable examples), HANDOFF Next 0 step 1.
 

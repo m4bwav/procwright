@@ -555,6 +555,23 @@ def render_chords(out):
     text_card("\n".join(rows), out, "pcg.py chords --seed 1  (%s, %s cadence)" % (d["key"], d["cadence"]))
 
 
+def render_sfx(out):
+    rows = ["preset     wave    sec    Hz start -> end   pitch over time"]
+    for pre in ("coin", "jump", "laser", "explosion", "powerup", "hit", "blip"):
+        d = json.loads(_cliu("sfx", "--preset", pre, "--seed", "1"))
+        p, st = d["params"], d["stats"]
+        import math as _m
+        cols = []
+        for i in range(24):
+            t = i / 23.0
+            semi = p["arp"][min(len(p["arp"]) - 1, int(t * len(p["arp"])))] if p["arp"] else 12 * p["slide_oct"] * t
+            f = p["f0"] * 2 ** (semi / 12.0)
+            cols.append(" .:-=+*#%@"[max(0, min(9, int((_m.log2(f) - 6) * 1.5)))])
+        rows.append("%-10s %-7s %.2f  %5d -> %-5d   %s" % (pre, p["wave"], st["seconds"], st["f_start"], st["f_end"], "".join(cols)))
+    rows += ["", "darker glyph = higher pitch; seed 1 of each preset; --mutate widens the ranges"]
+    text_card(chr(10).join(rows), out, "pcg.py sfx --preset <name> --seed 1")
+
+
 def render_melody(out):
     d = json.loads(_cliu("melody", "--seed", "1"))
     rows, bar = [], -1
@@ -583,6 +600,7 @@ SVG_RENDERS = {
     "rhythm": render_rhythm,
     "chords": render_chords,
     "melody": render_melody,
+    "sfx": render_sfx,
     "crossword": render_crossword,
     "grammar": card("grammar", os.path.join(EX, "tale.json"), "--seed", "1", "-n", "8"),
     "markov": render_markov,
@@ -604,6 +622,14 @@ AUDIO = [
     ("chords-seed3-minor", ["chords", "--seed", "3", "--minor", "--key", "A", "--wav", "{out}"]),
     ("melody-seed1", ["melody", "--seed", "1", "--wav", "{out}"]),
     ("melody-seed1-song", ["melody", "--seed", "1", "--song", "{out}"]),
+    ("sfx-coin-seed1", ["sfx", "--preset", "coin", "--seed", "1", "--wav", "{out}"]),
+    ("sfx-jump-seed1", ["sfx", "--preset", "jump", "--seed", "1", "--wav", "{out}"]),
+    ("sfx-laser-seed1", ["sfx", "--preset", "laser", "--seed", "1", "--wav", "{out}"]),
+    ("sfx-explosion-seed1", ["sfx", "--preset", "explosion", "--seed", "1", "--wav", "{out}"]),
+    ("sfx-powerup-seed1", ["sfx", "--preset", "powerup", "--seed", "1", "--wav", "{out}"]),
+    ("sfx-hit-seed1", ["sfx", "--preset", "hit", "--seed", "1", "--wav", "{out}"]),
+    ("sfx-blip-seed1", ["sfx", "--preset", "blip", "--seed", "1", "--wav", "{out}"]),
+    ("sfx-laser-mutate-seed7", ["sfx", "--preset", "laser", "--seed", "7", "--mutate", "0.8", "--wav", "{out}"]),
     ("melody-seed3-minor-song", ["melody", "--seed", "3", "--minor", "--key", "A", "--bpm", "90", "--song", "{out}"]),
 ]
 

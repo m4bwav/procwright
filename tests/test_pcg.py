@@ -2054,6 +2054,34 @@ class TestPolymaze(unittest.TestCase):
 
 
 class TestAudioRender(unittest.TestCase):
+    def test_sfx_presets(self):
+        import tempfile
+        for pre in pcg.SFX_PRESETS:
+            a = pcg.sfx(3, pre)
+            self.assertEqual(a, pcg.sfx(3, pre))
+            st = a["stats"]
+            self.assertGreater(st["seconds"], 0.02)
+            self.assertEqual(st["noise_share"], 1.0 if pre in ("explosion", "hit") else 0.0)
+            if pre in ("laser", "explosion", "hit"):
+                self.assertLess(st["sweep_oct"], 0)
+            if pre in ("jump", "coin", "powerup"):
+                self.assertGreater(st["sweep_oct"], 0)
+            rg = pcg.sfx_range(20, pre)
+            self.assertEqual(rg["distinct"], 20)
+            lo, hi = pcg.SFX_PRESETS[pre]["dur"]
+            self.assertTrue(lo - 1e-6 <= rg["seconds"]["min"] and rg["seconds"]["max"] <= hi + 1e-6)
+        wide = pcg.sfx_range(40, "laser", 1.0)["seconds"]
+        self.assertGreater(wide["max"] - wide["min"], pcg.sfx_range(40, "laser")["seconds"]["max"] - pcg.sfx_range(40, "laser")["seconds"]["min"])
+        with self.assertRaises(ValueError):
+            pcg.sfx(1, "kazoo")
+        d = tempfile.mkdtemp()
+        a, b = os.path.join(d, "a.wav"), os.path.join(d, "b.wav")
+        pcg.render_sfx_wav(pcg.sfx(5, "explosion"), a)
+        info = pcg.render_sfx_wav(pcg.sfx(5, "explosion"), b)
+        with open(a, "rb") as fa, open(b, "rb") as fb:
+            self.assertEqual(fa.read(), fb.read())
+        self.assertAlmostEqual(info["seconds"], pcg.sfx(5, "explosion")["params"]["dur"], places=2)
+
     def test_melody_over_chords(self):
         import tempfile
         for minor in (False, True):

@@ -2772,6 +2772,99 @@ def write_wav(path, buf, rate=WAV_RATE):
     return {"wav": path, "seconds": round(len(buf) / rate, 3), "rate": rate, "bytes": 44 + len(data)}
 
 
+# --- sfx: seeded sfxr-style one-shot sound effects (ported from sfxwright's retro synth) ---
+# Each preset is ranges for a square/saw/sine/noise oscillator with an
+# exponential pitch slide or an arpeggio, vibrato, an attack/punch/decay
+# envelope and a one-pole low-pass. A seed draws one point inside the ranges;
+# --mutate widens every range around its middle (0 = the preset's own ranges).
+SFX_PRESETS = {
+    "coin":      dict(wave=("square",), dur=(0.22, 0.32), f0=(900, 1300), slide=(0, 0), arp=((0, 5), (0, 7), (0, 4)), duty=(0.5, 0.5), vib=(0, 0), punch=(0.2, 0.5), lp=(9000, 9000)),
+    "jump":      dict(wave=("square",), dur=(0.15, 0.28), f0=(180, 320), slide=(0.8, 1.5), arp=None, duty=(0.25, 0.5), vib=(0, 0), punch=(0, 0.2), lp=(6000, 9000)),
+    "laser":     dict(wave=("square", "saw"), dur=(0.12, 0.28), f0=(1000, 2200), slide=(-3.0, -1.8), arp=None, duty=(0.15, 0.5), vib=(0, 0.05), punch=(0, 0.3), lp=(7000, 11000)),
+    "explosion": dict(wave=("noise",), dur=(0.35, 0.7), f0=(1200, 2400), slide=(-4.0, -3.0), arp=None, duty=(0.5, 0.5), vib=(0, 0), punch=(0.6, 1.0), lp=(2500, 6000)),
+    "powerup":   dict(wave=("square", "saw"), dur=(0.35, 0.55), f0=(300, 500), slide=(0, 0), arp=((0, 4, 7, 12, 16, 19), (0, 5, 7, 12, 17, 19), (0, 3, 7, 12, 15, 19)), duty=(0.4, 0.5), vib=(0, 0.03), punch=(0, 0.2), lp=(8000, 11000)),
+    "hit":       dict(wave=("noise",), dur=(0.08, 0.18), f0=(1800, 3500), slide=(-3.5, -2.5), arp=None, duty=(0.5, 0.5), vib=(0, 0), punch=(0.3, 0.7), lp=(5000, 9000)),
+    "blip":      dict(wave=("square", "sine"), dur=(0.05, 0.09), f0=(500, 1200), slide=(0, 0), arp=None, duty=(0.25, 0.5), vib=(0, 0), punch=(0, 0.1), lp=(9000, 11000)),
+}
+
+
+def sfx(seed, preset="coin", mutate=0.0):
+    """Draw one sound's parameters from a preset; deterministic per (seed, preset, mutate)."""
+    if preset not in SFX_PRESETS:
+        raise ValueError("preset must be one of " + ", ".join(SFX_PRESETS))
+    if not 0.0 <= mutate <= 1.0:
+        raise ValueError("--mutate must be 0..1")
+    P, r = SFX_PRESETS[preset], Rng(seed, "sfx", preset)
+
+    def u(key, lo_cap=None):
+        lo, hi = P[key]
+        mid, half = (lo + hi) / 2.0, (hi - lo) / 2.0 + mutate * max(abs(lo), abs(hi), 0.05) * 0.5
+        v = mid - half + 2 * half * r.unit()
+        return max(lo_cap, v) if lo_cap is not None else v
+
+    p = {"preset": preset, "wave": r.pick(P["wave"]), "dur": round(u("dur", 0.02), 4),
+         "f0": round(u("f0", 40.0), 2), "slide_oct": round(u("slide"), 3),
+         "duty": round(min(0.9, u("duty", 0.05)), 3), "vib": round(u("vib", 0.0), 4),
+         "punch": round(u("punch", 0.0), 3), "lp_hz": round(u("lp", 500.0), 1)}
+    p["arp"] = list(r.pick(P["arp"])) if P["arp"] else []
+    return {"seed": str(seed), "params": p, "stats": sfx_stats(p)}
+
+
+def sfx_stats(p):
+    f1 = p["f0"] * 2 ** (p["arp"][-1] / 12.0) if p["arp"] else p["f0"] * 2 ** p["slide_oct"]
+    sweep = (p["arp"][-1] / 12.0) if p["arp"] else p["slide_oct"]
+    return {"seconds": p["dur"], "f_start": p["f0"], "f_end": round(f1, 2), "sweep_oct": round(sweep, 3),
+            "noise_share": 1.0 if p["wave"] == "noise" else 0.0, "steps": len(p["arp"]) or 1}
+
+
+def render_sfx_wav(res, path, rate=WAV_RATE):
+    """Synthesize the params (stdlib only) and write a 16-bit mono WAV."""
+    p = res["params"]
+    r = Rng(res["seed"], "sfx-noise", p["preset"])
+    n = max(1, int(p["dur"] * rate))
+    buf, phase, hold, val, y = [0.0] * n, 0.0, 0, 0.0, 0.0
+    a = 1.0 - math.exp(-2 * math.pi * p["lp_hz"] / rate)
+    for i in range(n):
+        t = i / n
+        if p["arp"]:
+            f = p["f0"] * 2 ** (p["arp"][min(len(p["arp"]) - 1, int(t * len(p["arp"])))] / 12.0)
+        else:
+            f = p["f0"] * 2 ** (p["slide_oct"] * t)
+        if p["vib"]:
+            f *= 1 + p["vib"] * math.sin(2 * math.pi * 14 * i / rate)
+        phase = (phase + f / rate) % 1.0
+        w = p["wave"]
+        if w == "noise":
+            hold += 1
+            if hold >= max(1, int(rate / max(f, 1) / 2)):
+                val, hold = (1.0 if r.below(2) else -1.0), 0
+            s = val
+        elif w == "square":
+            s = 1.0 if phase < p["duty"] else -1.0
+        elif w == "saw":
+            s = 2 * phase - 1
+        else:
+            s = math.sin(2 * math.pi * phase)
+        env = min(1.0, i / (0.0005 * rate + 1)) * (1 + p["punch"] * math.exp(-t * 20)) * (1 - t) ** 1.5
+        y += a * (s * env - y)
+        buf[i] = y
+    return write_wav(path, buf, rate)
+
+
+def sfx_range(n, preset, mutate=0.0):
+    rows = [sfx(sd, preset, mutate) for sd in range(1, n + 1)]
+    st = [x["stats"] for x in rows]
+
+    def span(k):
+        v = sorted(x[k] for x in st)
+        return {"min": v[0], "median": v[len(v) // 2], "max": v[-1]}
+    return {"preset": preset, "seeds": n, "mutate": mutate,
+            "distinct": len({json.dumps(x["params"], sort_keys=True) for x in rows}),
+            "seconds": span("seconds"), "sweep_oct": span("sweep_oct"), "f_start": span("f_start"),
+            "noise_share": round(sum(x["noise_share"] for x in st) / n, 3),
+            "waves": dict(collections.Counter(x["params"]["wave"] for x in rows))}
+
+
 def render_rhythm_wav(res, path, bpm=110, loops=1, rate=WAV_RATE):
     """Drums (by voice name: kick/snare/hat, other names a tom) plus the melody
     notes; one step is a sixteenth at `bpm` when steps=16 (a bar is 4 beats)."""
@@ -11065,6 +11158,13 @@ def main(argv=None):
     s.add_argument("--wav", metavar="PATH", help="also render the SATB chords to a 16-bit mono WAV")
     s.add_argument("--bpm", type=float, default=80)
 
+    s = sub.add_parser("sfx", help="seeded sfxr-style one-shot sound effect (coin, jump, laser, explosion, powerup, hit, blip); --wav renders it")
+    s.add_argument("--seed", default="0")
+    s.add_argument("--preset", default="coin", help="|".join(SFX_PRESETS))
+    s.add_argument("--mutate", type=float, default=0.0, help="0..1: widen every preset range (0 = stay in the preset)")
+    s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one sound")
+    s.add_argument("--wav", metavar="PATH", help="render the sound to a 16-bit mono WAV")
+
     s = sub.add_parser("melody", help="lead melody over a chords progression (chord tones on strong beats, arch contour, cadence); --song layers chords+drums+melody")
     s.add_argument("--seed", default="0")
     s.add_argument("--length", type=int, default=8, help="chords (bars)")
@@ -12294,6 +12394,17 @@ def main(argv=None):
                     res["audio"] = render_chords_wav(res, a.wav, bpm=a.bpm)
         except ValueError as e:
             p.error("chords: %s" % e)
+        print(json.dumps(res))
+    elif a.cmd == "sfx":
+        try:
+            if a.range:
+                res = sfx_range(a.range, a.preset, a.mutate)
+            else:
+                res = sfx(a.seed, a.preset, a.mutate)
+                if a.wav:
+                    res["audio"] = render_sfx_wav(res, a.wav)
+        except ValueError as e:
+            p.error("sfx: %s" % e)
         print(json.dumps(res))
     elif a.cmd == "melody":
         ck = dict(length=a.length, key=a.key, minor=a.minor, cadence=a.cadence)
