@@ -3,7 +3,7 @@ name: procwright
 description: "Procedural generation for games and art, with the checks that prove it works: seeded RNG and hashing, noise (Perlin, fBm, domain warp), Poisson-disc scatter, cellular-automata caves, BSP and drunkard-walk dungeons, wave function collapse, L-systems, Tracery grammars, rhyming metered verse, Markov names, loot tables, music and sound effects, NPC dialogue graphs, plus determinism tests, solvability checks, expressive range over seeds and contact sheets. Use on 'procedurally generate', 'procgen', 'make a level/dungeon/cave generator', 'noise terrain', 'wave function collapse', 'L-system tree', 'hex or circular maze', 'logic puzzles', 'no-guess minesweeper', 'seeded 8-bit sound effects', 'why does my seed give different output', 'is my generator samey', 'check my generator'. Also 'refresh procwright'. Not for world, region or campaign maps with cities, rivers or kingdoms, or D&D and tabletop maps (mapwright), fractal art (fractalwright), or whether a game should use procgen at all (ludowright)."
 license: MIT
 metadata:
-  version: "0.97.0"
+  version: "0.98.0"
 ---
 
 # procwright
@@ -32,6 +32,7 @@ Ask at most three questions together only if the request leaves them open: what 
 | agate and geode slices (gem art, mineral textures, loot icons) | star-shaped noisy blob, exact distance transform, offset-ring bands bent by smooth noise, Voronoi crystal lining for geodes, self-check that rings nest; `scripts/agate.py gen`, `sheet`, `range` | [kb/generators.md](kb/generators.md) |
 | Norinori (dominion) logic puzzles with one answer | isolated dominoes packed densely, one patch per shaded cell grown and paired into regions, regions repaired until a propagate-and-branch search finds exactly one shading; `scripts/norinori.py gen`, `sheet`, `range`, `solve` | [kb/generators.md](kb/generators.md) |
 | LITS logic puzzles with one answer | tetrominoes planted as one connected group (no 2x2, no touching twins), one region per tetromino grown where it adds fewest placements, walls annealed cell by cell until a placement search with twin, 2x2 and connectivity pruning finds exactly one shading; `scripts/lits.py gen`, `sheet`, `range`, `solve` | [kb/generators.md](kb/generators.md) |
+| Heyawake logic puzzles with one answer | guillotine-cut rectangular rooms, answer found by the clue-free solver shade-first on a seeded order, rooms split where a second answer differs, then clues dropped while still unique; `scripts/heyawake.py gen`, `sheet`, `range`, `solve` | [kb/generators.md](kb/generators.md) |
 | ray guns and modular weapons (sci-fi loot, part-built guns with rolled stats) | pcg.creature typed sockets with a weapon part library, per-part stat rolls, rarity from roll quality, name from best stat, self-check; `scripts/raygun.py gen`, `sheet`, `range` | [kb/generators.md](kb/generators.md) |
 | circuit boards (PCB art, hacking minigames, sci-fi panels) | parts + nets, two-layer grid A* with 45-degree turns and vias, no crossings, self-check; `scripts/pcb.py gen`, `range` | [kb/generators.md](kb/generators.md) |
 | tiles that must fit, towns from a sample | WFC, model synthesis, MarkovJunior | [kb/wfc-and-constraints.md](kb/wfc-and-constraints.md) |

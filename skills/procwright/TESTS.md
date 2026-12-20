@@ -112,3 +112,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261220-c111 trigger-73 (0.97.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-73 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.14, 468 s). SKILL.md change: LITS row (`scripts/lits.py`). tests/test_lits.py 6 OK; full suite 296 OK.
+
+## T-20261220-c112 trigger-74 (0.98.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-74 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $3.06, 814 s). SKILL.md change: Heyawake row (`scripts/heyawake.py`). tests/test_heyawake.py 5 OK; full suite 301 OK.

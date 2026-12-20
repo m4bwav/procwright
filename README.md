@@ -92,6 +92,15 @@ python lits.py gen --seed 1 --solution --png lits.png
 python lits.py range --seeds 40
 ```
 
+## heyawake.py: Heyawake logic puzzles
+
+`skills/procwright/scripts/heyawake.py` (standard library, built on norinori.py) makes Heyawake puzzles with exactly one answer: rectangular rooms, numbered rooms hold that many shaded cells, shaded cells never touch side to side, white cells stay connected, and no white run crosses two room walls. Rooms are split where a second answer differs, then spare clues are dropped.
+
+```
+python heyawake.py gen --seed 1 --solution --png heyawake.png
+python heyawake.py range --seeds 50
+```
+
 ## agate.py: agate and geode slices
 
 `skills/procwright/scripts/agate.py` (standard library) draws polished agate cross-sections: a noisy blob, bands as offset rings of an exact distance transform from the wall, bent by smooth noise, and for geodes a lining of quartz crystals pointing into a hollow centre. Every slice re-checks that its rings nest and its crystals fill the core.
