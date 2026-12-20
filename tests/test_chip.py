@@ -118,5 +118,59 @@ class TestChipGB(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout)["chip"], "GB")
 
 
+class TestChipSNES(unittest.TestCase):
+    def test_pitch_and_rate_formulas(self):
+        self.assertEqual(chip.snes_pitch(440.0), 1802)          # 32000 * 1802 / 4096 / 32 = 439.9 Hz
+        self.assertLess(abs(chip.cents(chip.snes_hz(1802), 440.0)), 2)
+        self.assertEqual(len(chip.SNES_RATES), 32)
+        self.assertEqual(chip.SNES_RATES[31], 1)
+
+    def test_brr_round_trip(self):
+        for kind in ("square", "saw", "sine"):
+            pcm = chip.snes_cycle(kind)
+            blocks = chip.brr_encode(pcm)
+            self.assertEqual(len(blocks), 2)
+            self.assertEqual(blocks[0]["filter"], 0)
+            self.assertTrue(blocks[-1]["end"])
+            dec = chip.brr_decode(blocks)
+            self.assertLess(max(abs(a - b) for a, b in zip(pcm, dec)), 1500, kind)   # 4-bit nibbles, ~-18 dB worst
+
+    def test_every_category_obeys_the_chip(self):
+        for pr in chip.CATEGORIES:
+            r = chip.snes_range(25, pr, 0.0, pcg)
+            self.assertEqual(r["breaks"], 0, pr)
+            self.assertGreaterEqual(r["distinct"], 20, pr)
+        self.assertEqual(chip.snes_range(5, "jingle", 0.0, pcg)["channels"], ["v0", "v1", "v2", "v3"])
+
+    def test_check_catches_illegal_values(self):
+        x = chip.snes(2, "laser", 0.0, pcg)
+        row = {v: {"on": 0} for v in chip.SNES_VOICES}
+        row["v0"] = {"on": 1, "inst": 0, "pitch": 0x4000, "vol": 64}           # pitch is 14-bit
+        row["v1"] = {"on": 1, "noise": 10, "vol": 64}
+        row["v2"] = {"on": 1, "noise": 12, "vol": 200}                         # second noise rate, vol > 127
+        bad = chip.snes_check([row], x["instruments"], x["echo"])
+        self.assertEqual(len(bad), 3)
+        echo = dict(x["echo"], edl=15, fir=[127, 127, 0, 0, 0, 0, 0, 0])       # FIR sum 254 would blow up
+        self.assertTrue(chip.snes_check([], x["instruments"], echo))
+        big = [dict(x["instruments"][0], brr=x["instruments"][0]["brr"] * 3000)]
+        self.assertTrue(any("ARAM" in b for b in chip.snes_check([], big, x["echo"])))
+
+    def test_deterministic_and_other_chips_unchanged(self):
+        a, b = chip.snes(7, "jingle", 0.0, pcg), chip.snes(7, "jingle", 0.0, pcg)
+        self.assertEqual(json.dumps(a, sort_keys=True), json.dumps(b, sort_keys=True))
+        tmp = tempfile.mkdtemp()
+        h = []
+        for i in range(2):
+            p = os.path.join(tmp, "%d.wav" % i)
+            ev = []
+            chip.render_snes(chip.snes(3, "coin", 0.0, pcg), p, pcg, events=ev)
+            h.append(hashlib.sha1(open(p, "rb").read()).hexdigest())
+            self.assertTrue(ev)
+        self.assertEqual(h[0], h[1])
+        out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "snes",
+                              "--preset", "explosion", "--range", "5"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout)["breaks"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

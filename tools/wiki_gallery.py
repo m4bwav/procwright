@@ -644,6 +644,14 @@ AUDIO = [
     ("gb-hit-seed1", ["sfx", "--chip", "GB", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
     ("gb-blip-seed1", ["sfx", "--chip", "GB", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("gb-jingle-seed1", ["sfx", "--chip", "GB", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
+    ("snes-jump-seed1", ["sfx", "--chip", "SNES", "--preset", "jump", "--seed", "1", "--mp4", "{out}"]),
+    ("snes-coin-seed1", ["sfx", "--chip", "SNES", "--preset", "coin", "--seed", "1", "--mp4", "{out}"]),
+    ("snes-laser-seed1", ["sfx", "--chip", "SNES", "--preset", "laser", "--seed", "1", "--mp4", "{out}"]),
+    ("snes-explosion-seed1", ["sfx", "--chip", "SNES", "--preset", "explosion", "--seed", "1", "--mp4", "{out}"]),
+    ("snes-powerup-seed1", ["sfx", "--chip", "SNES", "--preset", "powerup", "--seed", "1", "--mp4", "{out}"]),
+    ("snes-hit-seed1", ["sfx", "--chip", "SNES", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
+    ("snes-blip-seed1", ["sfx", "--chip", "SNES", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
+    ("snes-jingle-seed1", ["sfx", "--chip", "SNES", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-blip-seed1", ["sfx", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-laser-mutate-seed7", ["sfx", "--preset", "laser", "--seed", "7", "--mutate", "0.8", "--mp4", "{out}"]),
     ("melody-seed3-minor-song", ["melody", "--seed", "3", "--minor", "--key", "A", "--bpm", "90", "--song", "{wav}", "--mp4", "{out}"]),
@@ -682,8 +690,11 @@ CATEGORIES = [
       "starbattle", "hashi", "crossword"]),
     ("Mazes and levels", "Levels", "Levels, tracks and courses", "platformers, golf, racetracks, ships, "
      "paths and pacing", ["platform", "golf", "racetrack", "ship", "path", "dmap", "populate"]),
-    ("Audio", "Audio", "Audio", "chords, drum rhythms, melodies and sound effects, each with a player",
-     ["rhythm", "chords", "melody", "sfx", "chip-NES", "chip-GB"]),
+    ("Audio", "Audio", "Music", "chords, drum rhythms and melodies, each with a player",
+     ["rhythm", "chords", "melody"]),
+    ("Audio", "Audio-Sfx", "Sound effects", "seeded retro sound effects, each with a player", ["sfx"]),
+    ("Audio", "Audio-Chips", "Chip-era sound", "seeded sounds that obey one console or computer sound chip, "
+     "each with a player", ["chip-NES", "chip-GB", "chip-SNES"]),
     ("Visual", "Terrain-and-nature", "Terrain and nature", "noise, erosion, regions, roads, planets, "
      "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
                                     "poisson", "forest", "ecosim"]),
@@ -715,7 +726,7 @@ def _sections(text):
 
 def _generator(section):
     import re
-    m = re.search(r"\]\(Generator-([a-z0-9]+)\)", section)
+    m = re.search(r"\]\(Generator-([A-Za-z0-9-]+)\)", section)
     return m.group(1) if m else None
 
 

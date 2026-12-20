@@ -1,0 +1,1 @@
+My 16-bit style homebrew needs seeded sound effects (laser, explosion, coin) and a short victory jingle that a Super Nintendo sound driver could actually play: BRR-encoded samples I can generate myself, ADSR, the DSP echo and FIR, and everything fitting in audio RAM. Generate them, prove no value breaks the chip's limits, and give me WAVs.
