@@ -1,0 +1,1 @@
+For my looter shooter I want seeded sci-fi ray guns built from modular parts: a body with barrel, grip, power core and scope slots, barrels that take an emitter tip and symmetric cooling fins, rolled stats per part with rarity tiers and generated names. Make a sheet of example guns as an image and prove across many seeds that every gun is complete and its stats stay in bounds.

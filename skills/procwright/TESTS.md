@@ -80,6 +80,9 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 ## T-20261219-c97 trigger-62 (0.85.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-62 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.30, 726 s; one baseline run hit the 300 s cap, score unaffected). SKILL.md change: `--chip NES|GB|SNES|GEN`. tests/test_chip.py 22, full suite 236 OK.
 
+## T-20261220-c108 trigger-70 (0.94.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-70 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $2.03, 379 s). SKILL.md change: ray-gun row (`scripts/raygun.py`). tests/test_raygun.py 6 OK, full suite 279 OK.
+
 ## T-20261220-c107 trigger-69 (0.93.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-69 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.40, 538 s; one baseline run hit the 300 s cap, score unaffected). SKILL.md change: circuit-board row (`scripts/pcb.py`). tests/test_pcb.py 6 OK, full suite 273 OK.
 
