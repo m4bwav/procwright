@@ -56,5 +56,39 @@ class SplitTests(unittest.TestCase):
             wg.split_pages(self.d, "Gallery")
 
 
+class RecipeTests(unittest.TestCase):
+    """--recipes: description before and command block after every gallery item (wikiwright L-174)."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        w(self.d, "Generator-cave.md", "# Cave\n\n`cave`: random rock then smoothing passes. Second sentence.\n")
+        url = "https://github.com/user-attachments/assets/b7ac13b9-bbd5-46df-8c11-eeab47224e18"
+        w(self.d, "Gallery-Dungeons.md", "Intro.\n\n## [Cave](Generator-cave)\n\n![cave](images/cave.png)\n\n"
+                                         "## [Sfx](Generator-sfx)\n\n**coin**\n\n" + url + "\n\n```sh\nstale\n```\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.d)
+
+    def test_adds_description_and_commands_idempotently(self):
+        cmds = {"cave": ["pcg.py sheet cave --seeds 8"], "sfx-coin-seed1": ["pcg.py sfx --preset coin --seed 1"]}
+        changed, unknown = wg.add_recipes(self.d, cmds)
+        self.assertEqual((changed, unknown), (1, []))
+        text = open(os.path.join(self.d, "Gallery-Dungeons.md"), encoding="utf-8").read()
+        self.assertIn("Random rock then smoothing passes.\n\n![cave]", text)
+        self.assertIn("![cave](images/cave.png)\n\n```sh\npcg.py sheet cave --seeds 8\n```", text)
+        self.assertIn("```sh\npcg.py sfx --preset coin --seed 1\n```", text)
+        self.assertNotIn("stale", text)
+        self.assertEqual(text.count("**coin**"), 1)  # the label is the player's description
+        self.assertEqual(wg.add_recipes(self.d, cmds), (0, []))
+
+    def test_every_audio_job_has_a_mapped_attachment_or_none(self):
+        import json
+        att = json.load(open(wg.ATTACH, encoding="utf-8"))
+        stems = {s for s, _ in wg.AUDIO}
+        for k, v in att.items():
+            if not k.startswith("_"):
+                self.assertIn(v, stems, k)
+
+
 if __name__ == "__main__":
     unittest.main()
