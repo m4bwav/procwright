@@ -51,6 +51,20 @@ class TestPlanet(unittest.TestCase):
         self.assertLess(sum(top[:3]) / 3, 0.4)
         self.assertGreater(top[0], top[2] * 2)
 
+    def test_colony_sky_map(self):
+        import numpy as np
+        e = planet.colony_profile("earthlike", 1, 256)
+        m = np.array(e["skyMap"]).reshape(e["skyMapHeight"], e["skyMapWidth"], 3)
+        sx = int(e["sunAzimuth01"] * (e["skyMapWidth"] - 1))
+        self.assertGreater(m[0, sx].sum(), m[0, 1].sum())        # sun-side horizon brighter than anti-sun
+        self.assertGreater(m[-1, sx, 2], m[-1, sx, 0])            # blue zenith on an earthlike
+        self.assertLess(e["hazeNear"], e["hazeFar"])
+        moon = planet.colony_profile("moon", 3, 256)
+        self.assertEqual(max(moon["skyMap"]), 0.0)                # airless: black sky, hard sun, no haze
+        self.assertEqual(moon["hazeFar"], 0.0); self.assertEqual(moon["sunColor"][3], 1.0)
+        venus = planet.colony_profile("venus", 1, 256)
+        self.assertLess(venus["sunColor"][3], 0.5)                 # no sun disk through Venus's clouds
+
     def test_colony_profile(self):
         a = planet.colony_profile("mars", 3, 256)
         b = planet.colony_profile("mars", 3, 256)
