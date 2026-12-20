@@ -11,7 +11,8 @@ Chips: NES (Ricoh 2A03/2A07 APU, NTSC timing), GB (Game Boy DMG APU),
 SNES (S-SMP/SPC700 + S-DSP: 8 BRR sample voices, ADSR, noise, echo + FIR),
 GEN (Sega Genesis / Mega Drive: YM2612 6-channel 4-op FM + SN76489 PSG),
 SID (Commodore 64 MOS 6581/8580: 3 voices, ADSR, ring mod, hard sync, filter),
-APPLE2 (Apple II 1-bit speaker: counted delay loops, pulse-width volume, duet XOR).
+APPLE2 (Apple II 1-bit speaker: counted delay loops, pulse-width volume, duet XOR),
+PCSPK (IBM PC speaker: 8253 PIT channel 2 square, PWM sample playback).
 Later chips plug into CHIPS (name -> one, range, render).
 
 NES 2A03 facts used (kb/chip-nes.md has the sources):
@@ -30,7 +31,7 @@ NES 2A03 facts used (kb/chip-nes.md has the sources):
 """
 import math
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 NES_CPU = 1789773.0
 FRAME_HZ = 60
 DUTIES = (0.125, 0.25, 0.5, 0.75)
@@ -1779,6 +1780,238 @@ def render_apple2(res, path, base, rate=None, events=None):
     return base.write_wav(path, out, rate)
 
 
+# ------------------------------------------------------------------ PC speaker
+# IBM PC / XT / AT speaker facts used (kb/chip-era.md has the sources):
+#   Intel 8253/8254 PIT clocked at 1193182 Hz (14.31818 MHz / 12). Channel 2
+#   drives the speaker through port 61h (bit 0 gates the timer, bit 1 enables
+#   the speaker). In mode 3 the output is a square wave f = PIT / d, d a
+#   16-bit divisor (1..65535 here; 0 would mean 65536); odd d gives a high
+#   half one tick longer. No volume, no envelope, one voice, no noise.
+#   PWM sample playback (the "RealSound" trick): channel 0 interrupts at a
+#   carrier rate PIT / C and each interrupt reprograms channel 2 as a
+#   one-shot whose high time is a level 1..C-1 ticks; the cone averages the
+#   pulse, so the speaker plays log2(C)-bit samples (C 32..128 keeps the
+#   carrier at 9.3-37 kHz and at least 5 bits). The CPU does nothing else.
+#   Speaker: a small cone with a resonant, roughly 10 kHz low-pass.
+PC_PIT = 1193182.0
+PC_MIN_D = 1
+PC_MAX_D = 65535
+PC_PWM_C = 64
+PC_PWM_MIN, PC_PWM_MAX = 32, 128
+PC_MODES = ("tone", "pwm")
+
+
+def pc_div(f):
+    return max(PC_MIN_D, min(PC_MAX_D, int(round(PC_PIT / f))))
+
+
+def pc_hz(d):
+    return PC_PIT / d
+
+
+def pc_from_sfx(res, base):
+    """Driver segments (one per 60 Hz frame) for one pcg.sfx result. Square,
+    saw and sine become the timer's 50 % square (it has no other shape and no
+    volume), cut off once the envelope falls below a quarter (the hard ending
+    of timer sounds); noise becomes PWM sample playback of a seeded LFSR whose
+    amplitude follows the envelope, the only way the speaker fades."""
+    p = res["params"]
+    n = max(2, int(round(p["dur"] * FRAME_HZ)))
+    frames, want = [], []
+    for k in range(n):
+        t = k / float(n)
+        if p["arp"]:
+            f = p["f0"] * 2 ** (p["arp"][min(len(p["arp"]) - 1, int(t * len(p["arp"])))] / 12.0)
+        else:
+            f = p["f0"] * 2 ** (p["slide_oct"] * t)
+        if p["vib"]:
+            f *= 1 + p["vib"] * math.sin(2 * math.pi * 14 * k / FRAME_HZ)
+        amp = (1 - t) ** (0.6 + 1.5 * p["punch"])
+        f = max(40.0, min(8000.0, f))
+        if p["wave"] == "noise":
+            hold = max(1, int(round(PC_PIT / PC_PWM_C / (2.0 * f))))
+            frames.append({"spk": {"on": 1, "mode": "pwm", "div": PC_PWM_C, "src": "noise",
+                                   "hold": hold, "amp": round(amp, 3)}})
+        elif amp < 0.25 and k > 0:
+            frames.append({"spk": {"on": 0}})
+        else:
+            frames.append({"spk": {"on": 1, "mode": "tone", "div": pc_div(f)}})
+            want.append(f)
+    return frames, want
+
+
+def pc_jingle(seed, base):
+    """Seeded fanfare on the one timer voice: the lead with a 60 Hz arpeggio
+    through the chord on held notes (the usual way to fake harmony on one
+    square), a one-frame gap between notes, and a PWM noise tick on each beat."""
+    r = base.Rng(seed, "chip", "pcspk", "jingle")
+    tonic = 60 + r.range(0, 11)
+    shape = list(r.pick(JINGLE_SHAPES)) + [r.pick((7, 12))]
+    bpm = r.pick((120, 140, 150, 160))
+    fpb = int(round(FRAME_HZ * 60.0 / bpm / 2))
+    notes = [(d, 4 if i == len(shape) - 1 else r.pick((1, 1, 2))) for i, d in enumerate(shape)]
+    frames, want = [], []
+    beat = 0
+    for i, (d, ln) in enumerate(notes):
+        m = tonic + d
+        chord = (0, 4, 7) if d % 12 in (0, 4, 7) else (0, 3, 7)
+        nf = ln * fpb
+        for k in range(nf):
+            if k == nf - 1 and i < len(notes) - 1:
+                frames.append({"spk": {"on": 0}})
+            elif k == 0 and beat % 2 == 0 and i:
+                frames.append({"spk": {"on": 1, "mode": "pwm", "div": PC_PWM_C, "src": "noise",
+                                       "hold": 1, "amp": 0.6}})
+            else:
+                mm = m + (chord[k % 3] if ln > 1 else 0)
+                f = 440.0 * 2 ** ((mm - 69) / 12.0)
+                frames.append({"spk": {"on": 1, "mode": "tone", "div": pc_div(f), "midi": m}})
+                want.append(f)
+        beat += ln
+    params = {"preset": "jingle", "tonic": base.note_name(tonic), "bpm": bpm,
+              "notes": [base.note_name(tonic + d) for d, _ in notes], "eighths": [ln for _, ln in notes]}
+    return params, frames, want
+
+
+def pc_check(frames):
+    """Every segment is something PIT channel 2 and port 61h can do."""
+    bad = []
+    for k, row in enumerate(frames):
+        if set(row) != {"spk"}:
+            bad.append("frame %d: one speaker only, got %s" % (k, sorted(row)))
+            continue
+        x = row["spk"]
+        if not x.get("on"):
+            continue
+        m = x.get("mode")
+        if m == "tone":
+            ok = isinstance(x.get("div"), int) and PC_MIN_D <= x["div"] <= PC_MAX_D
+        elif m == "pwm":
+            ok = (isinstance(x.get("div"), int) and PC_PWM_MIN <= x["div"] <= PC_PWM_MAX
+                  and x.get("src") == "noise" and isinstance(x.get("hold"), int) and x["hold"] >= 1
+                  and 0 <= x.get("amp", -1) <= 1)
+        else:
+            ok = False
+        if not ok:
+            bad.append("frame %d spk: %s" % (k, x))
+    return bad
+
+
+def pc_stats(frames, want):
+    tuned = [abs(cents(pc_hz(pc_div(f)), f)) for f in want]
+    on = [r["spk"] for r in frames if r["spk"].get("on")]
+    pwm = [x for x in on if x["mode"] == "pwm"]
+    return {"frames": len(frames), "seconds": round(len(frames) / float(FRAME_HZ), 3),
+            "channels": ["spk"] if on else [],
+            "max_cents_off": round(max(tuned), 2) if tuned else 0.0,
+            "mean_cents_off": round(sum(tuned) / len(tuned), 2) if tuned else 0.0,
+            "pwm_frames": len(pwm),
+            "pwm_bits": round(math.log2(PC_PWM_C), 2) if pwm else 0,
+            "breaks": len(pc_check(frames))}
+
+
+def pcspk(seed, preset, mutate, base):
+    """One seeded PC speaker sound: params, driver segments, check, stats."""
+    if preset == "jingle":
+        params, frames, want = pc_jingle(seed, base)
+    else:
+        res = base.sfx(seed, preset, mutate)
+        params = res["params"]
+        frames, want = pc_from_sfx(dict(res, seed=str(seed)), base)
+    return {"seed": str(seed), "chip": "PCSPK", "params": params, "stats": pc_stats(frames, want),
+            "breaks": pc_check(frames)[:5], "frames": frames}
+
+
+def pcspk_range(n, preset, mutate, base):
+    return _range("PCSPK", pcspk, n, preset, mutate, base)
+
+
+def pc_edges(frames, seed_word=0xACE1):
+    """(tick, level) changes of the speaker line in PIT ticks: mode 3 squares
+    from the divisor, PWM carrier periods with a high time from the sample."""
+    seg = PC_PIT / FRAME_HZ
+    edges, t, lfsr = [], 0.0, seed_word
+    for k, row in enumerate(frames):
+        end = (k + 1) * seg
+        x = row["spk"]
+        if not x.get("on"):
+            edges.append((t, -1.0))
+            t = end
+            continue
+        if x["mode"] == "tone":
+            d = x["div"]
+            hi, lo = (d + 1) // 2, d // 2
+            while t < end:
+                edges.append((t, 1.0))
+                edges.append((t + hi, -1.0))
+                t += hi + lo
+        else:
+            c, hold, amp = x["div"], x["hold"], x["amp"]
+            j, s = 0, 1.0
+            while t < end:
+                if j % hold == 0:
+                    bit = lfsr & 1
+                    lfsr = (lfsr >> 1) ^ (0xB400 if bit else 0)
+                    s = 1.0 if bit else -1.0
+                level = int(round((c - 1) / 2.0 * (1 + amp * s)))
+                level = max(1, min(c - 1, level))
+                edges.append((t, 1.0))
+                edges.append((t + level, -1.0))
+                t += c
+                j += 1
+        t = max(t, end)
+    return edges
+
+
+def render_pcspk(res, path, base, rate=None, events=None):
+    """The speaker line integrated exactly per output sample, then the cone's
+    one-pole ~10 kHz low-pass and a DC high-pass."""
+    rate = rate or base.WAV_RATE
+    frames = res["frames"]
+    edges = pc_edges(frames)
+    n = int(len(frames) * rate / FRAME_HZ) + int(0.1 * rate)
+    tick = PC_PIT / rate
+    level = [0.0] * n
+    state, prev = -1.0, 0.0
+    for e, new in edges + [(n * tick, -1.0)]:
+        a, b = prev / tick, min(e, n * tick) / tick
+        i = int(a)
+        while i < n and i < b:
+            lo, hi = max(a, i), min(b, i + 1)
+            level[i] += state * (hi - lo)
+            i += 1
+        prev, state = max(prev, min(e, n * tick)), new
+    out = [0.0] * n
+    g = 1 - math.exp(-2 * math.pi * 10000.0 / rate)
+    y = hp_x = hp_y = 0.0
+    for i in range(n):
+        y += g * (level[i] - y)
+        hp_y = y - hp_x + 0.995 * hp_y
+        hp_x = y
+        out[i] = max(-1.0, min(1.0, 0.6 * hp_y))
+    if events is not None:
+        if any(r["spk"].get("midi") is not None for r in frames):
+            k = 0
+            while k < len(frames):
+                m = frames[k]["spk"].get("midi")
+                if m is None:
+                    if frames[k]["spk"].get("mode") == "pwm":
+                        events.append({"t": k / float(FRAME_HZ), "d": 1.0 / FRAME_HZ, "row": "pwm",
+                                       "label": "tick", "group": "drum", "midi": None})
+                    k += 1
+                    continue
+                j = k + 1
+                while j < len(frames) and frames[j]["spk"].get("midi") == m:
+                    j += 1
+                events.append({"t": k / float(FRAME_HZ), "d": (j - k) / float(FRAME_HZ), "row": "spk",
+                               "label": base.note_name(m), "group": "drum", "midi": None})
+                k = j
+        else:
+            _events(frames, ["spk"], base, events)
+    return base.write_wav(path, out, rate)
+
+
 CHIPS = {"NES": (nes, nes_range, render_nes), "GB": (gb, gb_range, render_gb),
          "SNES": (snes, snes_range, render_snes), "GEN": (gen, gen_range, render_gen),
-         "SID": (sid, sid_range, render_sid), "APPLE2": (apple2, apple2_range, render_apple2)}
+         "SID": (sid, sid_range, render_sid), "APPLE2": (apple2, apple2_range, render_apple2),
+         "PCSPK": (pcspk, pcspk_range, render_pcspk)}
