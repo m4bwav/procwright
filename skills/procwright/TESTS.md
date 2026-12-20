@@ -58,3 +58,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 - T-20261219-kakuro · trigger-38 (seeded kakuro grids for a puzzle game, exactly one valid filling, check uniqueness) 3/3 with skill, 0/3 without, delta +1.00, $1.54 for 6 runs, 548 s. claude plugin eval, Windows. Unit tests TestKakuro (127 tests).
 - T-20261219-nonogram · trigger-37 (daily picross from a date seed, exactly one solution, no guessing, prove uniqueness) 3/3 with skill, 0/3 without, delta +1.00, $0.97 for 6 runs, 282 s. claude plugin eval, Windows. Unit tests TestNonogram (124 tests).
 - T-20261219-popmaps · trigger-34 (enemies and coins on solvable Sokoban rooms and stitched room-template dungeons, same push count, coins reachable) 3/3 with skill, 0/3 without, delta +1.00, $1.04 for 6 runs, 322 s. claude plugin eval, Windows. Unit tests TestPopulateMaps (109 tests).
+
+## T-20261219-c90 trigger-56 (0.78.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-56 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.35). SKILL.md change: sfx preset list gains select, hurt, teleport.
