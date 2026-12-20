@@ -130,6 +130,15 @@ python sprite.py sheet --seed 1 --count 16 --kind mix --png sprites.png
 python sprite.py range --kind monster --seeds 200
 ```
 
+## ambience.py: seamless weather loops
+
+`skills/procwright/scripts/ambience.py` (standard library; ffmpeg for `--mp4`) makes seeded ambience loops that repeat without a click: rain, wind, thunder, crickets, storm and night. Slow modulations have whole cycles per loop, noise beds are cross-faded into their own head, and events wrap; every run checks its seam. `--mp4` shows the waveform with a playhead and lights the part that sounds (gust, thunder, chirp).
+
+```
+python ambience.py gen --preset storm --seed 1 --seconds 8 --mp4 storm.mp4
+python ambience.py range --preset night --seeds 30
+```
+
 ## raygun.py: ray guns from parts
 
 `skills/procwright/scripts/raygun.py` (standard library) builds sci-fi guns from typed parts: a body with barrel, grip, core, sight and mod sockets, barrels with an emitter and mirrored fins, assembled by the same socket code as `creature`. Each part's stats are rolled, the roll quality sets the rarity and the best stat names the gun. Every run re-checks its gun.
