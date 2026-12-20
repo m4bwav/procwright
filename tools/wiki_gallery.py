@@ -569,6 +569,7 @@ RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, 
            "voxcave": lambda out: render_voxcave(out),
            "pcb": lambda out: render_pcb(out),
            "raygun": lambda out: render_raygun(out),
+           "ambience": lambda out: render_ambience(out),
            "sprite": lambda out: render_sprite(out),
            "icon": lambda out: render_icon(out),
            "agate": lambda out: render_agate(out),
@@ -746,6 +747,25 @@ def render_raygun(out):
                    capture_output=True, check=True)
 
 
+def render_ambience(out):
+    """ambience.py (not pcg.py): frames at 2.2 s of the rain, storm and night seed-1 MP4s, stacked (needs ffmpeg)."""
+    import tempfile
+    script = os.path.join(os.path.dirname(PCG), "ambience.py")
+    tmp = tempfile.mkdtemp()
+    pngs = []
+    for p in ("rain", "storm", "night"):
+        mp4 = os.path.join(tmp, p + ".mp4")
+        subprocess.run([sys.executable, script, "gen", "--preset", p, "--seed", "1", "--mp4", mp4],
+                       capture_output=True, check=True)
+        pngs.append(os.path.join(tmp, p + ".png"))
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-ss", "2.2", "-i", mp4, "-frames:v", "1", pngs[-1]],
+                       check=True)
+    args = ["ffmpeg", "-loglevel", "error", "-y"]
+    for q in pngs:
+        args += ["-i", q]
+    subprocess.run(args + ["-filter_complex", "vstack=inputs=3", out], check=True)
+
+
 def render_sprite(out):
     """sprite.py (not pcg.py): sheet of 16 sprites (humanoid, monster, ship in turn), seeds 1-1 .. 1-16."""
     script = os.path.join(os.path.dirname(PCG), "sprite.py")
@@ -911,6 +931,12 @@ AUDIO = [
     ("sfx-hurt-seed1", ["sfx", "--preset", "hurt", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-teleport-seed1", ["sfx", "--preset", "teleport", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-laser-mutate-seed7", ["sfx", "--preset", "laser", "--seed", "7", "--mutate", "0.8", "--mp4", "{out}"]),
+    ("ambience-rain-seed1", ["ambience.py", "gen", "--preset", "rain", "--seed", "1", "--mp4", "{out}"]),
+    ("ambience-wind-seed1", ["ambience.py", "gen", "--preset", "wind", "--seed", "1", "--mp4", "{out}"]),
+    ("ambience-thunder-seed1", ["ambience.py", "gen", "--preset", "thunder", "--seed", "1", "--mp4", "{out}"]),
+    ("ambience-crickets-seed1", ["ambience.py", "gen", "--preset", "crickets", "--seed", "1", "--mp4", "{out}"]),
+    ("ambience-storm-seed1", ["ambience.py", "gen", "--preset", "storm", "--seed", "1", "--mp4", "{out}"]),
+    ("ambience-night-seed1", ["ambience.py", "gen", "--preset", "night", "--seed", "1", "--mp4", "{out}"]),
     ("melody-seed3-minor-song", ["melody", "--seed", "3", "--minor", "--key", "A", "--bpm", "90", "--song", "{wav}", "--mp4", "{out}"]),
 ]
 
@@ -923,7 +949,10 @@ def render_audio(outdir, only):
         if only and stem.split("-")[0] not in only:
             continue
         wav, mp4 = os.path.join(outdir, stem + ".tmp.wav"), os.path.join(outdir, stem + ".mp4")
-        r = subprocess.run([sys.executable, PCG] + [x.replace("{out}", mp4).replace("{wav}", wav) for x in args],
+        script = PCG                       # args may start with a sibling script name (ambience.py)
+        if args[0].endswith(".py"):
+            script, args = os.path.join(os.path.dirname(PCG), args[0]), args[1:]
+        r = subprocess.run([sys.executable, script] + [x.replace("{out}", mp4).replace("{wav}", wav) for x in args],
                            capture_output=True, text=True)
         ok = r.returncode == 0 and os.path.exists(mp4)
         if os.path.exists(wav):
@@ -949,7 +978,8 @@ CATEGORIES = [
      "paths and pacing", ["platform", "golf", "racetrack", "ship", "path", "dmap", "populate", "dress"]),
     ("Audio", "Audio", "Music", "chords, drum rhythms and melodies, each with a player",
      ["rhythm", "chords", "melody"]),
-    ("Audio", "Audio-Sfx", "Sound effects", "seeded retro sound effects, each with a player", ["sfx"]),
+    ("Audio", "Audio-Sfx", "Sound effects", "seeded retro sound effects and seamless weather ambience loops, "
+     "each with a player", ["sfx", "ambience"]),
     ("Audio", "Audio-Chips", "Chip-era sound", "seeded sounds that obey one console or computer sound chip, "
      "each with a player", ["chip-NES", "chip-GB", "chip-SNES", "chip-GEN", "chip-SID", "chip-APPLE2", "chip-PCSPK", "chip-OPL2", "chip-SB", "chip-PAULA"]),
     ("Visual", "Terrain-and-nature", "Terrain and nature", "noise, erosion, regions, roads, planets, "
@@ -1064,6 +1094,9 @@ def sidebar_links(wiki, subpages):
 # drawn picture makes (recorded by running it), replaced on every run so it never goes stale.
 ATTACH = os.path.join(HERE, "wiki_attachments.json")
 EXTRA_CMDS = {
+    "ambience": ["python skills/procwright/scripts/ambience.py gen --preset rain --seed 1 --mp4 ambience-rain-seed1.mp4",
+                 "python skills/procwright/scripts/ambience.py gen --preset storm --seed 1 --mp4 ambience-storm-seed1.mp4",
+                 "python skills/procwright/scripts/ambience.py gen --preset night --seed 1 --mp4 ambience-night-seed1.mp4"],
     "planet": ["python skills/procwright/scripts/planet.py sheet --seed 1 --out planet-out"],
     "voxcave": ["python skills/procwright/scripts/voxcave.py ca --seed 1 --width 48 --height 48 --depth 8 "
                 "--connect tunnel --sheet voxcave.png"],
@@ -1094,6 +1127,9 @@ def _q(arg, out_name=None):
 
 def _pcg_line(args, out_name=None, wav_name=None):
     parts = []
+    script = SCRIPT
+    if args and args[0].endswith(".py"):
+        script, args = SCRIPT.replace("pcg.py", args[0]), args[1:]
     for x in args:
         if x == "{out}":
             parts.append(out_name)
@@ -1101,7 +1137,7 @@ def _pcg_line(args, out_name=None, wav_name=None):
             parts.append(wav_name)
         else:
             parts.append(_q(x))
-    return SCRIPT + " " + " ".join(parts)
+    return script + " " + " ".join(parts)
 
 
 def recipe_commands():

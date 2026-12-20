@@ -1,0 +1,1 @@
+I need background ambience for my game's weather system: rain, wind with gusts, thunder storms and night-time crickets. Generate them procedurally from a seed so they're reproducible, they must loop seamlessly with no click at the loop point, and give me a video per loop that shows where in the waveform the audio is as it plays.
