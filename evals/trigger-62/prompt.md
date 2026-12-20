@@ -1,0 +1,1 @@
+My Mega Drive homebrew needs seeded sound effects (laser, coin, explosion) and a short victory jingle that a real Genesis sound driver could play: FM patches for the YM2612 (algorithm, feedback, operator TL and envelopes) plus the SN76489 PSG squares and noise. Generate them from a seed, prove no register value breaks either chip's limits, and give me WAVs.

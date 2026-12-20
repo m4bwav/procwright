@@ -659,6 +659,14 @@ AUDIO = [
     ("snes-hit-seed1", ["sfx", "--chip", "SNES", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
     ("snes-blip-seed1", ["sfx", "--chip", "SNES", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("snes-jingle-seed1", ["sfx", "--chip", "SNES", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
+    ("gen-jump-seed1", ["sfx", "--chip", "GEN", "--preset", "jump", "--seed", "1", "--mp4", "{out}"]),
+    ("gen-coin-seed1", ["sfx", "--chip", "GEN", "--preset", "coin", "--seed", "1", "--mp4", "{out}"]),
+    ("gen-laser-seed1", ["sfx", "--chip", "GEN", "--preset", "laser", "--seed", "1", "--mp4", "{out}"]),
+    ("gen-explosion-seed1", ["sfx", "--chip", "GEN", "--preset", "explosion", "--seed", "1", "--mp4", "{out}"]),
+    ("gen-powerup-seed1", ["sfx", "--chip", "GEN", "--preset", "powerup", "--seed", "1", "--mp4", "{out}"]),
+    ("gen-hit-seed1", ["sfx", "--chip", "GEN", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
+    ("gen-blip-seed1", ["sfx", "--chip", "GEN", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
+    ("gen-jingle-seed1", ["sfx", "--chip", "GEN", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-blip-seed1", ["sfx", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-select-seed1", ["sfx", "--preset", "select", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-hurt-seed1", ["sfx", "--preset", "hurt", "--seed", "1", "--mp4", "{out}"]),
@@ -704,7 +712,7 @@ CATEGORIES = [
      ["rhythm", "chords", "melody"]),
     ("Audio", "Audio-Sfx", "Sound effects", "seeded retro sound effects, each with a player", ["sfx"]),
     ("Audio", "Audio-Chips", "Chip-era sound", "seeded sounds that obey one console or computer sound chip, "
-     "each with a player", ["chip-NES", "chip-GB", "chip-SNES"]),
+     "each with a player", ["chip-NES", "chip-GB", "chip-SNES", "chip-GEN"]),
     ("Visual", "Terrain-and-nature", "Terrain and nature", "noise, erosion, regions, roads, planets, "
      "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
                                     "poisson", "forest", "ecosim"]),

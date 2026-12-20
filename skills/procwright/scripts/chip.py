@@ -8,7 +8,8 @@ model of the chip's own channels and mixer. Standard library only; pcg.py hands
 in its own module (Rng, sfx, write_wav, note_name) so seeds match pcg exactly.
 
 Chips: NES (Ricoh 2A03/2A07 APU, NTSC timing), GB (Game Boy DMG APU),
-SNES (S-SMP/SPC700 + S-DSP: 8 BRR sample voices, ADSR, noise, echo + FIR).
+SNES (S-SMP/SPC700 + S-DSP: 8 BRR sample voices, ADSR, noise, echo + FIR),
+GEN (Sega Genesis / Mega Drive: YM2612 6-channel 4-op FM + SN76489 PSG).
 Later chips plug into CHIPS (name -> one, range, render).
 
 NES 2A03 facts used (kb/chip-nes.md has the sources):
@@ -27,7 +28,7 @@ NES 2A03 facts used (kb/chip-nes.md has the sources):
 """
 import math
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 NES_CPU = 1789773.0
 FRAME_HZ = 60
 DUTIES = (0.125, 0.25, 0.5, 0.75)
@@ -872,5 +873,338 @@ def render_snes(res, path, base, rate=None, events=None):
     return base.write_wav(path, out, rate)
 
 
+# ------------------------------------------------------------------- Genesis
+# Sega Genesis / Mega Drive sound (YM2612 FM + SN76489-compatible PSG in the
+# VDP) facts used (kb/chip-era.md has the sources: the YM2612 section of the
+# Sega Genesis Technical Overview / "Genesis Software Manual", plutiedev.com
+# "YM2612 registers", smspower.org "SN76489"):
+#   YM2612: 6 FM channels, 4 operators each; master clock 7670453 Hz (NTSC),
+#            sample rate clock / 144 = 53267 Hz. Pitch per channel: 11-bit
+#            F-number and 3-bit block, f = fnum * 53267 * 2^(block-1) / 2^20.
+#            8 algorithms connect the operators; operator 1 has feedback 0..7.
+#            Per operator: MUL 0..15 (0 = x0.5), DT 0..7, TL 0..127 (0.75 dB
+#            steps), AR, D1R, D2R 0..31, SL 0..15 (3 dB steps), RR 0..15.
+#            Channel 6 can be an 8-bit PCM DAC instead (not used: no samples).
+#            Output: 9-bit DAC per channel, summed.
+#   PSG (SN76489 in the VDP): clock 3579545 Hz; 3 square tones, f = clock /
+#            (32 * N), N 10-bit 1..1023; 4-bit attenuation, 2 dB a step,
+#            15 = off; noise: 16-bit LFSR (Sega taps bits 0 and 3 for white,
+#            plain shift for periodic), shifted at clock / 16 / N with N 16,
+#            32, 64 or tone 3's N (rate code 3).
+#   Simplifications (stated in kb): envelopes run in dB at an approximate
+#            rate table (time for 96 dB = 25 s * 2^(-rate/2)), DT is a small
+#            fixed cents offset, no LFO, no SSG-EG, no key scaling; mixer
+#            FM sum + PSG at about a third of an FM channel, then the Model 1
+#            board's first-order low-pass near 3.4 kHz and a DC high-pass.
+GEN_FM_RATE = 7670453.0 / 144
+GEN_PSG_CLOCK = 3579545.0
+GEN_CHANNELS = ("fm1", "fm2", "fm3", "fm4", "fm5", "fm6", "psg1", "psg2", "psg3", "noise")
+GEN_CARRIERS = {0: (3,), 1: (3,), 2: (3,), 3: (3,), 4: (1, 3), 5: (1, 2, 3), 6: (1, 2, 3), 7: (0, 1, 2, 3)}
+GEN_DT_CENTS = (0, 1, 2, 3, 0, -1, -2, -3)
+GEN_NOISE_N = (16, 32, 64)
+GEN_WAVE_TO_CH = {"square": "psg1", "saw": "fm1", "sine": "fm1", "noise": "noise"}
+
+
+def _op(mul=1, tl=127, ar=31, d1r=0, sl=0, d2r=0, rr=15, dt=0):
+    return {"mul": mul, "dt": dt, "tl": tl, "ar": ar, "d1r": d1r, "sl": sl, "d2r": d2r, "rr": rr}
+
+
+GEN_PATCHES = {
+    "saw": {"alg": 7, "fb": 6, "ops": [_op(1, 0, 31, 4, 2, 2, 8), _op(), _op(), _op()]},
+    "bell": {"alg": 4, "fb": 0, "ops": [_op(7, 34, 31, 8, 4, 3, 6), _op(1, 0, 31, 6, 6, 3, 6), _op(), _op()]},
+    "epiano": {"alg": 4, "fb": 3, "ops": [_op(1, 28, 31, 9, 5, 4, 8), _op(1, 0, 31, 5, 4, 3, 7),
+                                         _op(14, 44, 31, 12, 10, 6, 8, 3), _op(1, 6, 31, 5, 4, 3, 7)]},
+    "brass": {"alg": 4, "fb": 5, "ops": [_op(1, 24, 26, 4, 3, 2, 8), _op(1, 0, 24, 3, 2, 1, 8),
+                                        _op(2, 32, 26, 4, 3, 2, 8, 2), _op(1, 8, 24, 3, 2, 1, 8)]},
+    "bass": {"alg": 0, "fb": 5, "ops": [_op(1, 30, 31, 10, 6, 4, 10), _op(2, 36, 31, 12, 8, 6, 10),
+                                       _op(1, 26, 31, 12, 6, 5, 10), _op(1, 0, 31, 7, 3, 4, 10)]},
+}
+
+
+def gen_fnum(f):
+    """(block, fnum) with the lowest block that keeps fnum within 11 bits."""
+    for block in range(8):
+        fn = int(round(f * 2 ** 20 / (GEN_FM_RATE * 2 ** (block - 1))))
+        if fn <= 2047:
+            return block, max(0, fn)
+    return 7, 2047
+
+
+def gen_fm_hz(block, fnum):
+    return fnum * GEN_FM_RATE * 2 ** (block - 1) / 2 ** 20
+
+
+def gen_psg_n(f):
+    return min(1023, max(1, int(round(GEN_PSG_CLOCK / (32.0 * f)))))
+
+
+def gen_psg_hz(n):
+    return GEN_PSG_CLOCK / (32.0 * n)
+
+
+def gen_att(env, step):
+    """Linear envelope 0..1 to an attenuation code of `step` dB a unit."""
+    return 999 if env <= 0 else int(round(-20.0 * math.log10(env) / step))
+
+
+def gen_from_sfx(res, base):
+    """Driver frames for one pcg.sfx result: square on a PSG tone, saw and
+    sine on an FM channel (one-operator saw by feedback, or a seeded
+    two-operator bell/e-piano), noise on the PSG noise channel."""
+    p = res["params"]
+    r = base.Rng(res.get("seed", 0), "chip", "gen", p["preset"])
+    ch = GEN_WAVE_TO_CH[p["wave"]]
+    patches = []
+    if ch == "fm1":
+        name = "saw" if p["wave"] == "saw" else r.pick(("bell", "epiano"))
+        patches.append(dict(GEN_PATCHES[name], name=name))
+    n = max(2, int(round(p["dur"] * FRAME_HZ)))
+    peak = 1.0 + p["punch"]
+    frames, want = [], []
+    for k in range(n):
+        t = k / float(n)
+        if p["arp"]:
+            f = p["f0"] * 2 ** (p["arp"][min(len(p["arp"]) - 1, int(t * len(p["arp"])))] / 12.0)
+        else:
+            f = p["f0"] * 2 ** (p["slide_oct"] * t)
+        if p["vib"]:
+            f *= 1 + p["vib"] * math.sin(2 * math.pi * 14 * k / FRAME_HZ)
+        env = (1 + p["punch"] * math.exp(-t * 20)) * (1 - t) ** 1.5 / peak
+        row = {c: _off() for c in GEN_CHANNELS}
+        if ch == "noise":
+            att = min(15, gen_att(env, 2.0))
+            n3 = gen_psg_n(max(f, 30.0) / 4.0)
+            row["noise"] = {"on": int(att < 15), "white": 0 if p["preset"] == "hit" else 1, "rate": 3, "att": att}
+            row["psg3"] = {"on": 0, "n": n3, "att": 15}
+        elif ch == "psg1":
+            att = min(15, gen_att(env, 2.0))
+            row["psg1"] = {"on": int(att < 15), "n": gen_psg_n(f), "att": att}
+            want.append(("psg", f))
+        else:
+            vol = min(127, gen_att(env, 0.75))
+            block, fnum = gen_fnum(f)
+            row["fm1"] = {"on": int(vol < 127), "key": int(k == 0), "block": block, "fnum": fnum, "patch": 0, "vol": vol}
+            want.append(("fm", f))
+        frames.append(row)
+    return patches, frames, want
+
+
+def gen_jingle(seed, base):
+    """Seeded fanfare across both chips: FM lead (brass or e-piano), FM bass,
+    PSG tone a diatonic third below the lead, PSG noise hat on each eighth
+    (periodic on the off-beat); ends on the tonic."""
+    r = base.Rng(seed, "chip", "gen", "jingle")
+    tonic = 60 + r.range(0, 11)
+    shape = list(r.pick(JINGLE_SHAPES)) + [r.pick((7, 12))]
+    bpm = r.pick((132, 144, 160, 176))
+    lead = r.pick(("brass", "epiano", "bell"))
+    patches = [dict(GEN_PATCHES[lead], name=lead), dict(GEN_PATCHES["bass"], name="bass")]
+    fpb = int(round(FRAME_HZ * 60.0 / bpm / 2))
+    notes = [(d, 4 if i == len(shape) - 1 else r.pick((1, 1, 2))) for i, d in enumerate(shape)]
+
+    def third_below(d):
+        semis = d % 12
+        idx = min(range(7), key=lambda i: abs(MAJOR[i] - semis))
+        return (d - semis) + MAJOR[(idx - 2) % 7] - (12 if idx < 2 else 0)
+
+    frames, want = [], []
+    for i, (d, ln) in enumerate(notes):
+        lm, hm = tonic + 12 + d, tonic + 12 + third_below(d)
+        bm = tonic - 12 + (0 if i == len(notes) - 1 or d % 12 in (0, 4) else 7 if d % 12 in (7, 11, 2) else 5)
+        nf = ln * fpb
+        for k in range(nf):
+            row = {c: _off() for c in GEN_CHANNELS}
+            held = k < nf - 1
+            for ch, m, pi, vol in (("fm1", lm, 0, 0), ("fm2", bm, 1, 4)):
+                f = 440.0 * 2 ** ((m - 69) / 12.0)
+                block, fnum = gen_fnum(f)
+                row[ch] = {"on": int(held), "key": int(k == 0), "block": block, "fnum": fnum, "patch": pi,
+                           "vol": vol, "midi": m}
+                want.append(("fm", f))
+            fh = 440.0 * 2 ** ((hm - 69) / 12.0)
+            row["psg1"] = {"on": int(held), "n": gen_psg_n(fh), "att": 6 + min(6, k // 4) if held else 15, "midi": hm}
+            want.append(("psg", fh))
+            nk = k % fpb
+            row["noise"] = {"on": int(nk < 3), "white": 1 - (k // fpb) % 2, "rate": 0, "att": (2, 6, 10)[nk] if nk < 3 else 15}
+            frames.append(row)
+    params = {"preset": "jingle", "tonic": base.note_name(tonic), "bpm": bpm, "lead_patch": lead,
+              "notes": [base.note_name(tonic + 12 + d) for d, _ in notes], "eighths": [ln for _, ln in notes]}
+    return params, patches, frames, want
+
+
+def gen_check(frames, patches):
+    """Every register value inside the YM2612's and the PSG's limits."""
+    bad = []
+    lim = {"mul": 15, "dt": 7, "tl": 127, "ar": 31, "d1r": 31, "sl": 15, "d2r": 31, "rr": 15}
+    for i, pt in enumerate(patches):
+        if pt.get("alg") not in range(8) or pt.get("fb") not in range(8) or len(pt.get("ops", ())) != 4:
+            bad.append("patch %d: alg/fb/ops %s" % (i, {k: pt.get(k) for k in ("alg", "fb")}))
+            continue
+        for j, o in enumerate(pt["ops"]):
+            for key, hi in lim.items():
+                if not (isinstance(o.get(key), int) and 0 <= o[key] <= hi):
+                    bad.append("patch %d op %d: %s=%s" % (i, j + 1, key, o.get(key)))
+    for k, row in enumerate(frames):
+        if set(row) != set(GEN_CHANNELS):
+            bad.append("frame %d: channels %s" % (k, sorted(row)))
+            continue
+        for ch in GEN_CHANNELS[:6]:
+            v = row[ch]
+            if v["on"] and not (0 <= v["block"] <= 7 and 0 <= v["fnum"] <= 2047 and 0 <= v["patch"] < len(patches)
+                                and 0 <= v["vol"] <= 127):
+                bad.append("frame %d %s: %s" % (k, ch, v))
+        for ch in ("psg1", "psg2", "psg3"):
+            v = row[ch]
+            if (v["on"] or "n" in v) and not (1 <= v["n"] <= 1023 and 0 <= v["att"] <= 15):
+                bad.append("frame %d %s: %s" % (k, ch, v))
+        v = row["noise"]
+        if v["on"] and not (v["rate"] in (0, 1, 2, 3) and v["white"] in (0, 1) and 0 <= v["att"] <= 15
+                            and (v["rate"] < 3 or "n" in row["psg3"])):
+            bad.append("frame %d noise: %s" % (k, v))
+    return bad
+
+
+def gen_stats(frames, patches, want):
+    tuned = [abs(cents(gen_fm_hz(*gen_fnum(f)) if kind == "fm" else gen_psg_hz(gen_psg_n(f)), f)) for kind, f in want]
+    used = [c for c in GEN_CHANNELS if any(r[c]["on"] for r in frames)]
+    return {"frames": len(frames), "seconds": round(len(frames) / float(FRAME_HZ), 3), "channels": used,
+            "max_cents_off": round(max(tuned), 2) if tuned else 0.0,
+            "mean_cents_off": round(sum(tuned) / len(tuned), 2) if tuned else 0.0,
+            "breaks": len(gen_check(frames, patches))}
+
+
+def gen(seed, preset, mutate, base):
+    """One seeded Genesis sound: params, FM patches, driver frames, check, stats."""
+    if preset == "jingle":
+        params, patches, frames, want = gen_jingle(seed, base)
+    else:
+        res = base.sfx(seed, preset, mutate)
+        params = res["params"]
+        patches, frames, want = gen_from_sfx(dict(res, seed=str(seed)), base)
+    return {"seed": str(seed), "chip": "GEN", "params": params, "patches": patches,
+            "stats": gen_stats(frames, patches, want), "breaks": gen_check(frames, patches)[:5], "frames": frames}
+
+
+def gen_range(n, preset, mutate, base):
+    return _range("GEN", gen, n, preset, mutate, base)
+
+
+def _gen_rate_db(rate):
+    """dB per second for an envelope rate 0..31 (0 holds)."""
+    return 0.0 if rate <= 0 else 96.0 / (25.0 * 2 ** (-rate / 2.0))
+
+
+def render_gen(res, path, base, rate=None, events=None):
+    """Model the YM2612 (4-op FM, 8 algorithms, op-1 feedback, ADSR in dB,
+    9-bit channel DAC) plus the PSG (3 squares, Sega 16-bit noise LFSR),
+    then the Model 1 output low-pass and a DC high-pass."""
+    rate = rate or base.WAV_RATE
+    frames, patches = res["frames"], res["patches"]
+    tail = int(0.15 * rate)
+    n = int(len(frames) * rate / FRAME_HZ) + tail
+    out = [0.0] * n
+    tau = 2 * math.pi
+    st = {}
+    for ch in GEN_CHANNELS[:6]:
+        st[ch] = {"ph": [0.0] * 4, "att": [96.0] * 4, "stage": ["off"] * 4, "fb": [0.0, 0.0], "pi": 0, "f": 0.0, "vol": 0}
+    psg_ph = {"psg1": 0.0, "psg2": 0.0, "psg3": 0.0}
+    lfsr, nacc, nbit = 0x8000, 0.0, 0
+    lp_a = 1.0 - math.exp(-tau * 3390.0 / rate)
+    lp, hp_x, hp_y = 0.0, 0.0, 0.0
+    dt = 1.0 / rate
+    last = {c: _off() for c in GEN_CHANNELS}
+    for i in range(n):
+        fi = i * FRAME_HZ // rate
+        row = frames[fi] if fi < len(frames) else last
+        newframe = fi < len(frames) and (i * FRAME_HZ) % rate < FRAME_HZ
+        mix = 0.0
+        for ch in GEN_CHANNELS[:6]:
+            s, v = st[ch], row[ch]
+            if newframe:
+                if v["on"] and (v.get("key") or s["stage"][3] in ("off", "rel") and all(x in ("off", "rel") for x in s["stage"])):
+                    s["stage"] = ["att"] * 4
+                    s["pi"] = v["patch"]
+                elif not v["on"]:
+                    s["stage"] = ["rel" if x != "off" else "off" for x in s["stage"]]
+                if v["on"]:
+                    s["f"], s["vol"], s["pi"] = gen_fm_hz(v["block"], v["fnum"]), v["vol"], v["patch"]
+            if all(x == "off" for x in s["stage"]):
+                continue
+            pt = patches[s["pi"]]
+            ops, alg = pt["ops"], pt["alg"]
+            o = [0.0] * 4
+            for j in range(4):
+                op = ops[j]
+                a, stg = s["att"][j], s["stage"][j]
+                if stg == "att":
+                    a -= _gen_rate_db(op["ar"]) * 6 * dt if op["ar"] < 31 else 96.0
+                    if a <= 0:
+                        a, stg = 0.0, "d1"
+                elif stg == "d1":
+                    a += _gen_rate_db(op["d1r"]) * dt
+                    if a >= op["sl"] * 3.0 * (1 if op["sl"] < 15 else 31 / 15.0):
+                        stg = "d2"
+                elif stg == "d2":
+                    a += _gen_rate_db(op["d2r"]) * dt
+                elif stg == "rel":
+                    a += _gen_rate_db(op["rr"] * 2 + 1) * dt
+                if a >= 96.0 and stg in ("rel", "d2"):
+                    a, stg = 96.0, "off"
+                s["att"][j], s["stage"][j] = a, stg
+                mul = op["mul"] if op["mul"] else 0.5
+                s["ph"][j] = (s["ph"][j] + s["f"] * mul * 2 ** (GEN_DT_CENTS[op["dt"]] * 3 / 1200.0) * dt) % 1.0
+            tot = [s["att"][j] + ops[j]["tl"] * 0.75 + (s["vol"] * 0.75 if j in GEN_CARRIERS[alg] else 0) for j in range(4)]
+            g = [0.0 if x >= 96 else 10 ** (-x / 20.0) for x in tot]
+            fbm = (s["fb"][0] + s["fb"][1]) * 0.5 * (math.pi / 2 ** (7 - pt["fb"]) * 2 if pt["fb"] else 0.0)
+
+            def opv(j, mod):
+                return g[j] * math.sin(tau * s["ph"][j] + mod * math.pi * 2)
+            o[0] = g[0] * math.sin(tau * s["ph"][0] + fbm)
+            s["fb"] = [o[0], s["fb"][0]]
+            if alg == 0:
+                o[1] = opv(1, o[0]); o[2] = opv(2, o[1]); o[3] = opv(3, o[2])
+            elif alg == 1:
+                o[1] = opv(1, 0); o[2] = opv(2, o[0] + o[1]); o[3] = opv(3, o[2])
+            elif alg == 2:
+                o[1] = opv(1, 0); o[2] = opv(2, o[1]); o[3] = opv(3, o[0] + o[2])
+            elif alg == 3:
+                o[1] = opv(1, o[0]); o[2] = opv(2, 0); o[3] = opv(3, o[1] + o[2])
+            elif alg == 4:
+                o[1] = opv(1, o[0]); o[2] = opv(2, 0); o[3] = opv(3, o[2])
+            elif alg in (5, 6):
+                o[1] = opv(1, o[0]); o[2] = opv(2, o[0] if alg == 5 else 0); o[3] = opv(3, o[0] if alg == 5 else 0)
+            else:
+                o[1] = opv(1, 0); o[2] = opv(2, 0); o[3] = opv(3, 0)
+            c = sum(o[j] for j in GEN_CARRIERS[alg])
+            c = max(-1.0, min(1.0, c))
+            mix += round(c * 255) / 255.0
+        for ch in ("psg1", "psg2", "psg3"):
+            v = row[ch]
+            if "n" in v:
+                psg_ph[ch] = (psg_ph[ch] + gen_psg_hz(v["n"]) * dt) % 1.0
+            if v["on"] and v["att"] < 15:
+                mix += 0.35 * 10 ** (-v["att"] * 2 / 20.0) * (1 if psg_ph[ch] < 0.5 else -1)
+        v = row["noise"]
+        if v["on"]:
+            nn = row["psg3"].get("n", 1) if v["rate"] == 3 else GEN_NOISE_N[v["rate"]]
+            nacc += GEN_PSG_CLOCK / 16.0 / nn * dt
+            while nacc >= 1.0:
+                nbit = lfsr & 1
+                fb = ((lfsr & 1) ^ ((lfsr >> 3) & 1)) if v["white"] else (lfsr & 1)
+                lfsr = (lfsr >> 1) | (fb << 15)
+                nacc -= 1.0
+            if v["att"] < 15:
+                mix += 0.35 * 10 ** (-v["att"] * 2 / 20.0) * (1 if nbit else -1)
+        lp += lp_a * (mix / 3.0 - lp)
+        hp_y = lp - hp_x + 0.995 * hp_y
+        hp_x = lp
+        out[i] = hp_y
+        if fi < len(frames):
+            last = {c: (dict(frames[fi][c], on=0) if c.startswith("fm") else _off()) for c in GEN_CHANNELS}
+    if events is not None:
+        _events(frames, [c for c in GEN_CHANNELS if any(r[c]["on"] for r in frames)], base, events)
+    return base.write_wav(path, out, rate)
+
+
 CHIPS = {"NES": (nes, nes_range, render_nes), "GB": (gb, gb_range, render_gb),
-         "SNES": (snes, snes_range, render_snes)}
+         "SNES": (snes, snes_range, render_snes), "GEN": (gen, gen_range, render_gen)}
