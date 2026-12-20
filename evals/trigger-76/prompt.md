@@ -1,0 +1,1 @@
+For my shmup I need a roster of seeded pixel-art enemies: little mirrored 8-bit style monsters, ships and humanoid sprites with dark outlines, same seed same sprite. Make a sheet of sixteen and show me they are all symmetric and in one piece.

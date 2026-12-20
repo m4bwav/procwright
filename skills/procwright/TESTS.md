@@ -118,3 +118,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261220-c113 trigger-75 (0.99.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-75 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.58, 924 s; one baseline run timed out at 300 s, scored 0). SKILL.md change: agate `--eyes`, norinori grade, raygun suffix, pcb `sheet` in the rows. Full suite 306 OK.
+
+## T-20261220-c114 trigger-76 (0.100.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-76 --ablation with-without` (shmup pixel-art enemy sprites): with 1.00, without 0.00, +1.00 (6 runs, $0.87, 978 s; all three baseline runs timed out at 300 s and scored 0). SKILL.md change: pixel sprites row (`scripts/sprite.py`). Full suite 310 tests: test_size failed once on a long SKILL.md row (16128 > 16000), fixed by shortening it.
