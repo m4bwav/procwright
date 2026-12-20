@@ -458,5 +458,47 @@ class TestChipSB(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout)["breaks"], 0)
 
 
+class TestChipPaula(unittest.TestCase):
+    def test_period(self):
+        self.assertEqual(chip.paula_per(440.0, 32), 252)
+        self.assertAlmostEqual(chip.paula_hz(252, 32), 439.844, places=2)
+
+    def test_every_category_obeys_the_chip(self):
+        for pr in chip.CATEGORIES:
+            r = chip.paula_range(25, pr, 0.0, pcg)
+            self.assertEqual(r["breaks"], 0, pr)
+            self.assertGreaterEqual(r["distinct"], 20, pr)
+            self.assertLess(r["max_cents_off"], 8.0, pr)
+
+    def test_check_catches_illegal_values(self):
+        res = chip.paula(1, "coin", 0.0, pcg)
+        f = [dict(res["frames"][0], ch0=dict(res["frames"][0]["ch0"], per=100))]
+        self.assertEqual(len(chip.paula_check(f, res["samples"])), 1)
+        f = [dict(res["frames"][0], ch0=dict(res["frames"][0]["ch0"], vol=65))]
+        self.assertEqual(len(chip.paula_check(f, res["samples"])), 1)
+        self.assertEqual(chip.paula_check(res["frames"], [{"data": [0, 0, 0], "loop": 1}]),
+                         ["sample 0: 3 bytes (AUDxLEN counts words, 1..65535)"])
+        self.assertEqual(chip.paula_check(res["frames"], [{"data": [200, 0], "loop": 1}]), ["sample 0: not 8-bit signed"])
+
+    def test_jingle_four_channels_hard_stereo(self):
+        j = chip.paula(2, "jingle", 0.0, pcg)
+        self.assertEqual(j["stats"]["channels"], list(chip.PAULA_CHANNELS))
+        self.assertEqual(j["stats"]["pan"], {"ch0": "L", "ch1": "R", "ch2": "R", "ch3": "L"})
+
+    def test_render_deterministic_and_others_unchanged(self):
+        tmp = tempfile.mkdtemp()
+        h = []
+        for i in range(2):
+            p = os.path.join(tmp, "%d.wav" % i)
+            ev = []
+            chip.render_paula(chip.paula(3, "jingle", 0.0, pcg), p, pcg, events=ev)
+            h.append(hashlib.sha1(open(p, "rb").read()).hexdigest())
+            self.assertEqual({e["row"] for e in ev}, set(chip.PAULA_CHANNELS))
+        self.assertEqual(h[0], h[1])
+        out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "paula",
+                              "--preset", "explosion", "--range", "5"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout)["breaks"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

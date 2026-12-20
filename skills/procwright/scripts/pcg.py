@@ -48,7 +48,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.91.0"
+VERSION = "0.92.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -11482,7 +11482,7 @@ def main(argv=None):
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one sound")
     s.add_argument("--wav", metavar="PATH", help="render the sound to a 16-bit mono WAV")
     s.add_argument("--mp4", metavar="PATH", help="also write an H.264+AAC MP4 whose video lights each part as it plays (avclip.py, needs ffmpeg)")
-    s.add_argument("--chip", metavar="NAME", help="obey a chip's limits (NES: 2A03 2 pulse, triangle, noise; GB: DMG 2 pulse, 4-bit wave RAM, noise LFSR; SNES: S-DSP 8 BRR voices, ADSR, noise, echo+FIR; GEN: YM2612 6 FM channels x 4 operators, 8 algorithms + SN76489 3 squares and noise; SID: C64 3 voices, ADSR, ring mod, sync, filter; APPLE2: 1-bit speaker, counted delay loops, pulse-width volume, two-voice duet; PCSPK: 8253 PIT channel 2 square, PWM sample playback; OPL2: AdLib YM3812 9 channels x 2-op FM, 4 waveforms, rhythm mode; SB: Sound Blaster OPL2 FM + one 8-bit PCM DAC (time constant, 64 KB DMA); 60 Hz driver frames) and render through its channel model and mixer; adds preset jingle (scripts/chip.py)")
+    s.add_argument("--chip", metavar="NAME", help="obey a chip's limits (NES: 2A03 2 pulse, triangle, noise; GB: DMG 2 pulse, 4-bit wave RAM, noise LFSR; SNES: S-DSP 8 BRR voices, ADSR, noise, echo+FIR; GEN: YM2612 6 FM channels x 4 operators, 8 algorithms + SN76489 3 squares and noise; SID: C64 3 voices, ADSR, ring mod, sync, filter; APPLE2: 1-bit speaker, counted delay loops, pulse-width volume, two-voice duet; PCSPK: 8253 PIT channel 2 square, PWM sample playback; OPL2: AdLib YM3812 9 channels x 2-op FM, 4 waveforms, rhythm mode; SB: Sound Blaster OPL2 FM + one 8-bit PCM DAC (time constant, 64 KB DMA); PAULA: Amiga 4 DMA 8-bit sample channels, period >= 124, volume 0..64, hard stereo, LED filter; 60 Hz driver frames, 50 Hz on PAULA) and render through its channel model and mixer; adds preset jingle (scripts/chip.py)")
 
     s = sub.add_parser("melody", help="lead melody over a chords progression (chord tones on strong beats, arch contour, cadence); --song layers chords+drums+melody")
     s.add_argument("--seed", default="0")

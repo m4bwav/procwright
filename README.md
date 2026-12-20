@@ -47,6 +47,7 @@ python skills/procwright/scripts/pcg.py sfx --chip APPLE2 --preset jingle --seed
 python skills/procwright/scripts/pcg.py sfx --chip PCSPK --preset jingle --seed 1 --mp4 pcspk.mp4  # PC speaker: 8253 timer square, PWM sample playback
 python skills/procwright/scripts/pcg.py sfx --chip OPL2 --preset jingle --seed 1 --mp4 opl2.mp4  # AdLib OPL2: 9 x 2-op FM, rhythm mode
 python skills/procwright/scripts/pcg.py sfx --chip SB --preset jingle --seed 1 --mp4 sb.mp4  # Sound Blaster: OPL2 FM + 8-bit PCM drums
+python skills/procwright/scripts/pcg.py sfx --chip PAULA --preset jingle --seed 1 --mp4 paula.mp4  # Amiga Paula: 4 sample channels, tracker layout
 python skills/procwright/scripts/pcg.py quest --seed 4 --depth 4   # Doran-Parberry quest tree, every leaf an atomic action
 python skills/procwright/scripts/pcg.py creature --seed 3 --budget 14   # body-plan part assembly; every socket filled or capped, limbs mirrored
 python skills/procwright/scripts/pcg.py prefab --seed 3 --stats   # room prefabs stitched door to door, overlap rejected, checked connected

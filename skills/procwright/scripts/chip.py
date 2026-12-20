@@ -14,7 +14,8 @@ SID (Commodore 64 MOS 6581/8580: 3 voices, ADSR, ring mod, hard sync, filter),
 APPLE2 (Apple II 1-bit speaker: counted delay loops, pulse-width volume, duet XOR),
 PCSPK (IBM PC speaker: 8253 PIT channel 2 square, PWM sample playback),
 OPL2 (AdLib YM3812: 9 channels x 2-op FM, 4 waveforms, rhythm mode),
-SB (Sound Blaster 1.x/2.0: OPL2 FM + one 8-bit mono PCM DAC on DMA).
+SB (Sound Blaster 1.x/2.0: OPL2 FM + one 8-bit mono PCM DAC on DMA),
+PAULA (Commodore Amiga: 4 DMA 8-bit sample channels, period, volume 0..64, hard stereo).
 Later chips plug into CHIPS (name -> one, range, render).
 
 NES 2A03 facts used (kb/chip-nes.md has the sources):
@@ -33,7 +34,7 @@ NES 2A03 facts used (kb/chip-nes.md has the sources):
 """
 import math
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 NES_CPU = 1789773.0
 FRAME_HZ = 60
 DUTIES = (0.125, 0.25, 0.5, 0.75)
@@ -394,8 +395,8 @@ def gb_jingle(seed, base):
 
     frames, want = [], []
     for i, (d, ln) in enumerate(notes):
-        lead, harm = tonic + 12 + d, tonic + 12 + third_below(d)
-        bass = tonic - 12 + (0 if i == len(notes) - 1 or d % 12 in (0, 4) else 7 if d % 12 in (7, 11, 2) else 5)
+        lead, harm = tonic + d, tonic + third_below(d)
+        bass = tonic - 24 + (0 if i == len(notes) - 1 or d % 12 in (0, 4) else 7 if d % 12 in (7, 11, 2) else 5)
         nf = ln * fpb
         for k in range(nf):
             t = k / float(nf)
@@ -695,8 +696,8 @@ def snes_jingle(seed, base):
 
     frames, want = [], []
     for i, (d, ln) in enumerate(notes):
-        lead, harm = tonic + 12 + d, tonic + 12 + third_below(d)
-        bass = tonic - 12 + (0 if i == len(notes) - 1 or d % 12 in (0, 4) else 7 if d % 12 in (7, 11, 2) else 5)
+        lead, harm = tonic + d, tonic + third_below(d)
+        bass = tonic - 24 + (0 if i == len(notes) - 1 or d % 12 in (0, 4) else 7 if d % 12 in (7, 11, 2) else 5)
         nf = ln * fpb
         for k in range(nf):
             row = {c: _off() for c in SNES_VOICES}
@@ -2535,9 +2536,302 @@ def render_sb(res, path, base, rate=None, events=None):
     return base.write_wav(path, out, rate)
 
 
+# ------------------------------------------------------------- Amiga Paula
+# Commodore Amiga (OCS/ECS, 8364 "Paula") audio facts used (kb/chip-era.md
+# has the sources: Amiga Hardware Reference Manual 3rd ed., chapter 5
+# "Audio Hardware"; the A500 schematics for the output filters):
+#   4 DMA channels, each plays 8-bit signed samples (-128..127) from chip RAM.
+#   AUDxLEN: length in 16-bit words (1..65535), so samples are an even number
+#            of bytes, at most 131070. Paula always loops what AUDxLC/LEN
+#            point at: a one-shot is played by pointing the loop at a 2-byte
+#            silent word after the first pass (the usual driver trick).
+#   AUDxPER: period in colour clocks, rate = 3546895 / period (PAL); DMA
+#            fetches limit the period to >= 124 (about 28.6 kHz).
+#   AUDxVOL: 0..64 (64 = full), linear, no envelope hardware: the driver
+#            writes volume once per vertical blank (50 Hz on PAL).
+#   No interpolation: each byte is held until the next (zero-order hold).
+#   Hard stereo: channels 0 and 3 go left, 1 and 2 right (rendered here as a
+#            mono sum; the pan is kept in the frames and checked).
+#   Output: a fixed one-pole RC low-pass near 4.4 kHz (A500) and the
+#            switchable "LED" 2-pole Butterworth near 3.3 kHz (modelled as
+#            two one-poles). Chip RAM: 512 KB on a stock A500 (samples must
+#            fit, with the rest of the program, so the budget here is 256 KB).
+#   Driver here: instruments are procedural single-cycle tables (square with
+#   duty, saw, sine, seeded additive) and seeded noise / drum one-shots; no
+#   ripped samples. The jingle is the four-channel tracker layout: lead
+#   (ch0, left), harmony (ch1, right), bass (ch2, right), drums (ch3, left).
+PAULA_CLOCK = 3546895.0
+PAULA_HZ = 50
+PAULA_MIN_PER = 124
+PAULA_CHANNELS = ("ch0", "ch1", "ch2", "ch3")
+PAULA_PAN = {"ch0": "L", "ch1": "R", "ch2": "R", "ch3": "L"}
+PAULA_RAM = 256 * 1024
+PAULA_CYCLES = (64, 32, 16, 8, 4, 2)
+
+
+def paula_per(f, length):
+    """Period that plays a `length`-byte single cycle at f Hz."""
+    return int(round(PAULA_CLOCK / (f * length)))
+
+
+def paula_hz(per, length):
+    return PAULA_CLOCK / (per * length)
+
+
+def paula_cycle(kind, n, r=None, duty=0.5):
+    """One 8-bit signed single cycle, n bytes (even)."""
+    if kind == "square":
+        h = max(1, min(n - 1, int(round(n * duty))))
+        return [100 if i < h else -100 for i in range(n)]
+    if kind == "saw":
+        return [int(round(110 * (1 - 2.0 * i / n))) for i in range(n)]
+    if kind == "sine":
+        return [int(round(110 * math.sin(2 * math.pi * i / n))) for i in range(n)]
+    amps = [1.0] + [r.range(0, 100) / 100.0 / (h + 1) for h in range(1, 5)]
+    vals = [sum(a * math.sin(2 * math.pi * (h + 1) * i / n) for h, a in enumerate(amps)) for i in range(n)]
+    pk = max(abs(v) for v in vals) or 1.0
+    return [int(round(110 * v / pk)) for v in vals]
+
+
+def paula_noise(r, n):
+    """Seeded white-noise one-shot, n bytes, 8-bit signed."""
+    lfsr = 1 + r.below(0x7FFF)
+    out = []
+    for _ in range(n):
+        bit = (lfsr ^ (lfsr >> 1)) & 1
+        lfsr = (lfsr >> 1) | (bit << 14)
+        out.append((lfsr & 0xFF) - 128)
+    return out
+
+
+def paula_kick(n=2400):
+    """Procedural kick one-shot (sine with a falling pitch), meant for ~16.7 kHz."""
+    out, ph = [], 0.0
+    for i in range(n):
+        t = i / 16726.0
+        ph += (50 + 120 * math.exp(-t * 30)) / 16726.0
+        out.append(int(round(118 * math.exp(-t * 12) * math.sin(2 * math.pi * ph))))
+    return out[: n - n % 2]
+
+
+def _paula_len(fmax):
+    for n in PAULA_CYCLES:
+        if paula_per(fmax, n) >= PAULA_MIN_PER:
+            return n
+    return 2
+
+
+def paula_from_sfx(res, r):
+    p = res["params"]
+    n = max(2, int(round(p["dur"] * PAULA_HZ)))
+    peak = 1.0 + p["punch"]
+    freqs, vols = [], []
+    for k in range(n):
+        t = k / float(n)
+        if p["arp"]:
+            f = p["f0"] * 2 ** (p["arp"][min(len(p["arp"]) - 1, int(t * len(p["arp"])))] / 12.0)
+        else:
+            f = p["f0"] * 2 ** (p["slide_oct"] * t)
+        if p["vib"]:
+            f *= 1 + p["vib"] * math.sin(2 * math.pi * 14 * k / PAULA_HZ)
+        freqs.append(max(20.0, f))
+        env = (1 + p["punch"] * math.exp(-t * 20)) * (1 - t) ** 1.5 / peak
+        vols.append(max(0, min(64, int(round(64 * env)))))
+    frames, want = [], []
+    if p["wave"] == "noise":
+        smp = paula_noise(r, 8192)
+        samples = [{"name": "noise", "data": smp, "loop": 0}]
+        for k in range(n):
+            row = {c: _off() for c in PAULA_CHANNELS}
+            per = max(PAULA_MIN_PER, min(65535, int(round(PAULA_CLOCK / (freqs[k] * 16)))))
+            row["ch0"] = {"on": int(vols[k] > 0), "key": int(k == 0), "sample": 0, "per": per, "vol": vols[k]}
+            frames.append(row)
+    else:
+        kind = {"square": "square", "saw": "saw", "sine": "sine"}.get(p["wave"], "additive")
+        ln = _paula_len(max(freqs))
+        samples = [{"name": kind, "data": paula_cycle(kind, ln, r, p.get("duty", 0.5)), "loop": 1}]
+        for k in range(n):
+            row = {c: _off() for c in PAULA_CHANNELS}
+            per = max(PAULA_MIN_PER, min(65535, paula_per(freqs[k], ln)))
+            row["ch0"] = {"on": int(vols[k] > 0), "key": int(k == 0), "sample": 0, "per": per, "vol": vols[k]}
+            want.append((per, ln, freqs[k]))
+            frames.append(row)
+    return samples, frames, want
+
+
+def paula_jingle(seed, base, r):
+    """Four-channel tracker fanfare: lead, third below, bass, kick + noise hat."""
+    tonic = 60 + r.range(0, 11)
+    shape = list(r.pick(JINGLE_SHAPES)) + [r.pick((7, 12))]
+    bpm = r.pick((125, 140, 150))
+    fpb = max(2, int(round(PAULA_HZ * 60.0 / bpm / 2)))
+    notes = [(d, 4 if i == len(shape) - 1 else r.pick((1, 1, 2))) for i, d in enumerate(shape)]
+    lead_kind = r.pick(("square", "saw", "additive"))
+    samples = [{"name": lead_kind, "data": paula_cycle(lead_kind, 16, r, 0.5), "loop": 1},
+               {"name": "square25", "data": paula_cycle("square", 16, r, 0.25), "loop": 1},
+               {"name": "sine", "data": paula_cycle("sine", 64), "loop": 1},
+               {"name": "kick", "data": paula_kick(), "loop": 0},
+               {"name": "hat", "data": paula_noise(r, 1024), "loop": 0}]
+
+    def third_below(d):
+        semis = d % 12
+        idx = min(range(7), key=lambda i: abs(MAJOR[i] - semis))
+        return (d - semis) + MAJOR[(idx - 2) % 7] - (12 if idx < 2 else 0)
+
+    frames, want = [], []
+    for i, (d, ln) in enumerate(notes):
+        lead, harm = tonic + d, tonic + third_below(d)
+        bass = tonic - 24 + (0 if i == len(notes) - 1 or d % 12 in (0, 4) else 7 if d % 12 in (7, 11, 2) else 5)
+        nf = ln * fpb
+        for k in range(nf):
+            t = k / float(nf)
+            vol = max(1, int(round(64 * (1 - 0.6 * t)))) if k < nf - 1 else 0
+            row = {c: _off() for c in PAULA_CHANNELS}
+            for ch, m, smp, v in (("ch0", lead, 0, vol), ("ch1", harm, 1, max(0, vol - 24)), ("ch2", bass, 2, 48 if k < nf - 1 else 0)):
+                cl = len(samples[smp]["data"])
+                f = 440.0 * 2 ** ((m - 69) / 12.0)
+                per = paula_per(f, cl)
+                row[ch] = {"on": int(v > 0), "key": int(k == 0), "sample": smp, "per": per, "vol": v, "midi": m}
+                want.append((per, cl, f))
+            nk = k % (2 * fpb)
+            beat = (len(frames) // (2 * fpb)) % 2
+            if nk == 0:
+                row["ch3"] = {"on": 1, "key": 1, "sample": 3 if beat == 0 else 4,
+                              "per": 212 if beat == 0 else 160, "vol": 64 if beat == 0 else 40}
+            elif nk < 6:
+                row["ch3"] = {"on": 1, "key": 0, "sample": 3 if beat == 0 else 4,
+                              "per": 212 if beat == 0 else 160, "vol": 64 if beat == 0 else 40}
+            frames.append(row)
+    params = {"preset": "jingle", "tonic": base.note_name(tonic), "bpm": bpm, "lead": lead_kind,
+              "notes": [base.note_name(tonic + d) for d, _ in notes], "eighths": [ln for _, ln in notes]}
+    return params, samples, frames, want
+
+
+def paula_check(frames, samples, led=0):
+    """Paula limits: 4 channels with fixed pan, period >= 124 and 16-bit,
+    volume 0..64, samples 8-bit signed, even length <= 131070 bytes, chip RAM."""
+    bad = []
+    for i, s in enumerate(samples):
+        d = s["data"]
+        if not 2 <= len(d) <= 131070 or len(d) % 2:
+            bad.append("sample %d: %d bytes (AUDxLEN counts words, 1..65535)" % (i, len(d)))
+        if any(not isinstance(v, int) or not -128 <= v <= 127 for v in d):
+            bad.append("sample %d: not 8-bit signed" % i)
+    if sum(len(s["data"]) for s in samples) > PAULA_RAM:
+        bad.append("samples exceed the %d KB chip RAM budget" % (PAULA_RAM // 1024))
+    if led not in (0, 1):
+        bad.append("led filter must be 0 or 1")
+    for k, row in enumerate(frames):
+        if set(row) != set(PAULA_CHANNELS):
+            bad.append("frame %d: channels %s" % (k, sorted(row)))
+            continue
+        for ch in PAULA_CHANNELS:
+            v = row[ch]
+            if v["on"] and not (PAULA_MIN_PER <= v.get("per", 0) <= 65535 and 0 <= v.get("vol", -1) <= 64
+                                and 0 <= v.get("sample", -1) < len(samples)):
+                bad.append("frame %d %s: %s" % (k, ch, v))
+    return bad
+
+
+def paula_stats(frames, samples, want, led):
+    tuned = [abs(cents(paula_hz(p, n), f)) for p, n, f in want]
+    used = [c for c in PAULA_CHANNELS if any(r[c]["on"] for r in frames)]
+    return {"frames": len(frames), "seconds": round(len(frames) / float(PAULA_HZ), 3), "channels": used,
+            "pan": {c: PAULA_PAN[c] for c in used}, "led_filter": led,
+            "sample_bytes": sum(len(s["data"]) for s in samples),
+            "max_cents_off": round(max(tuned), 2) if tuned else 0.0,
+            "mean_cents_off": round(sum(tuned) / len(tuned), 2) if tuned else 0.0,
+            "breaks": len(paula_check(frames, samples, led))}
+
+
+def paula(seed, preset, mutate, base):
+    """One seeded Amiga sound: samples, 50 Hz driver frames, check and stats."""
+    r = base.Rng(seed, "chip", "paula", preset)
+    led = int(r.chance(1, 3))
+    if preset == "jingle":
+        params, samples, frames, want = paula_jingle(seed, base, r)
+    else:
+        res = base.sfx(seed, preset, mutate)
+        params = res["params"]
+        samples, frames, want = paula_from_sfx(res, r)
+    return {"seed": str(seed), "chip": "PAULA", "params": params, "led": led,
+            "samples": samples, "stats": paula_stats(frames, samples, want, led),
+            "breaks": paula_check(frames, samples, led)[:5], "frames": frames}
+
+
+def paula_range(n, preset, mutate, base):
+    return _range("PAULA", paula, n, preset, mutate, base)
+
+
+def render_paula(res, path, base, rate=None, events=None):
+    """Four DMA channels, zero-order hold at clock / period, volume / 64,
+    hard-panned then summed to mono, the fixed RC low-pass and the LED filter."""
+    rate = rate or base.WAV_RATE
+    frames, samples = res["frames"], res["samples"]
+    n = int(len(frames) * rate / PAULA_HZ)
+    out = [0.0] * n
+    pos = {c: 0.0 for c in PAULA_CHANNELS}
+    cur = {c: None for c in PAULA_CHANNELS}
+    a_rc = 1 - math.exp(-2 * math.pi * 4420.0 / rate)
+    a_led = 1 - math.exp(-2 * math.pi * 3275.0 / rate)
+    lp1 = lp2 = lp3 = 0.0
+    last = -1
+    for i in range(n):
+        fi = min(len(frames) - 1, i * PAULA_HZ // rate)
+        row = frames[fi]
+        if fi != last:
+            for c in PAULA_CHANNELS:
+                v = row[c]
+                if v["on"] and (v.get("key") or cur[c] is None or cur[c] != v["sample"]):
+                    if v.get("key") or cur[c] != v["sample"]:
+                        pos[c] = 0.0
+                    cur[c] = v["sample"]
+            last = fi
+        acc = 0.0
+        for c in PAULA_CHANNELS:
+            v = row[c]
+            if not v["on"] or cur[c] is None:
+                continue
+            s = samples[cur[c]]
+            d = s["data"]
+            j = int(pos[c])
+            if j >= len(d):
+                if not s["loop"]:
+                    continue
+                pos[c] %= len(d)
+                j = int(pos[c])
+            acc += d[j] / 128.0 * v["vol"] / 64.0
+            pos[c] += PAULA_CLOCK / v["per"] / rate
+        lp1 += a_rc * (acc / 2.0 - lp1)
+        y = lp1
+        if res.get("led"):
+            lp2 += a_led * (y - lp2)
+            lp3 += a_led * (lp2 - lp3)
+            y = lp3
+        out[i] = y
+    if events is not None:
+        for ch in PAULA_CHANNELS:
+            k = 0
+            while k < len(frames):
+                v = frames[k][ch]
+                if not v["on"]:
+                    k += 1
+                    continue
+                j = k + 1
+                while j < len(frames) and frames[j][ch]["on"] and not frames[j][ch].get("key"):
+                    j += 1
+                m = v.get("midi")
+                label = base.note_name(m) if m is not None else samples[v["sample"]]["name"]
+                events.append({"t": k / float(PAULA_HZ), "d": (j - k) / float(PAULA_HZ), "row": ch,
+                               "label": label, "group": "drum", "midi": None})
+                k = j
+    return base.write_wav(path, out, rate)
+
+
 CHIPS = {"NES": (nes, nes_range, render_nes), "GB": (gb, gb_range, render_gb),
          "SNES": (snes, snes_range, render_snes), "GEN": (gen, gen_range, render_gen),
          "SID": (sid, sid_range, render_sid), "APPLE2": (apple2, apple2_range, render_apple2),
          "PCSPK": (pcspk, pcspk_range, render_pcspk),
          "OPL2": (opl2, opl2_range, render_opl2),
-         "SB": (sb, sb_range, render_sb)}
+         "SB": (sb, sb_range, render_sb),
+         "PAULA": (paula, paula_range, render_paula)}

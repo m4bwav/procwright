@@ -707,6 +707,14 @@ AUDIO = [
     ("sb-hit-seed1", ["sfx", "--chip", "SB", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
     ("sb-blip-seed1", ["sfx", "--chip", "SB", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("sb-jingle-seed1", ["sfx", "--chip", "SB", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
+    ("paula-jump-seed1", ["sfx", "--chip", "PAULA", "--preset", "jump", "--seed", "1", "--mp4", "{out}"]),
+    ("paula-coin-seed1", ["sfx", "--chip", "PAULA", "--preset", "coin", "--seed", "1", "--mp4", "{out}"]),
+    ("paula-laser-seed1", ["sfx", "--chip", "PAULA", "--preset", "laser", "--seed", "1", "--mp4", "{out}"]),
+    ("paula-explosion-seed1", ["sfx", "--chip", "PAULA", "--preset", "explosion", "--seed", "1", "--mp4", "{out}"]),
+    ("paula-powerup-seed1", ["sfx", "--chip", "PAULA", "--preset", "powerup", "--seed", "1", "--mp4", "{out}"]),
+    ("paula-hit-seed1", ["sfx", "--chip", "PAULA", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
+    ("paula-blip-seed1", ["sfx", "--chip", "PAULA", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
+    ("paula-jingle-seed1", ["sfx", "--chip", "PAULA", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-blip-seed1", ["sfx", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-select-seed1", ["sfx", "--preset", "select", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-hurt-seed1", ["sfx", "--preset", "hurt", "--seed", "1", "--mp4", "{out}"]),
@@ -752,7 +760,7 @@ CATEGORIES = [
      ["rhythm", "chords", "melody"]),
     ("Audio", "Audio-Sfx", "Sound effects", "seeded retro sound effects, each with a player", ["sfx"]),
     ("Audio", "Audio-Chips", "Chip-era sound", "seeded sounds that obey one console or computer sound chip, "
-     "each with a player", ["chip-NES", "chip-GB", "chip-SNES", "chip-GEN", "chip-SID", "chip-APPLE2", "chip-PCSPK", "chip-OPL2", "chip-SB"]),
+     "each with a player", ["chip-NES", "chip-GB", "chip-SNES", "chip-GEN", "chip-SID", "chip-APPLE2", "chip-PCSPK", "chip-OPL2", "chip-SB", "chip-PAULA"]),
     ("Visual", "Terrain-and-nature", "Terrain and nature", "noise, erosion, regions, roads, planets, "
      "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
                                     "poisson", "forest", "ecosim"]),

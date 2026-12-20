@@ -1,0 +1,1 @@
+I'm writing an Amiga game in assembler and want seeded sound effects plus a short victory tune that only use what Paula can do: four 8-bit sample channels with hard left/right panning, periods no shorter than 124, volume 0 to 64, sample lengths in words, all generated (no ripped samples). Prove it holds over many seeds and give me WAVs.
