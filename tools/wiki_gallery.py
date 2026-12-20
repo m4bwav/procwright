@@ -445,6 +445,7 @@ RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, 
            "raygun": lambda out: render_raygun(out),
            "agate": lambda out: render_agate(out),
            "norinori": lambda out: render_norinori(out),
+           "lits": lambda out: render_lits(out),
            "constellation": render_constellation, "forest": render_forest, "ecosim": render_ecosim,
            "racetrack": render_racetrack, "golf": render_golf, "ship": render_ship, "sokoban": render_sokoban,
            "nonogram": render_nonogram, "kakuro": render_kakuro, "slitherlink": render_slitherlink,
@@ -629,6 +630,13 @@ def render_norinori(out):
                    capture_output=True, check=True)
 
 
+def render_lits(out):
+    """lits.py (not pcg.py): 4 puzzles with their answers, seeds 1-1 .. 1-4."""
+    script = os.path.join(os.path.dirname(PCG), "lits.py")
+    subprocess.run([sys.executable, script, "sheet", "--seed", "1", "--count", "4", "--png", out],
+                   capture_output=True, check=True)
+
+
 SVG_RENDERS = {
     "affix": render_affix,
     "loot": render_loot,
@@ -784,7 +792,7 @@ CATEGORIES = [
       "floorplan", "prefab", "rooms"]),
     ("Mazes and levels", "Mazes-and-puzzles", "Mazes and puzzles", "mazes and logic puzzles with one answer",
      ["maze", "prim", "polymaze", "minesweeper", "sokoban", "nonogram", "kakuro", "slitherlink",
-      "starbattle", "hashi", "norinori", "crossword"]),
+      "starbattle", "hashi", "norinori", "lits", "crossword"]),
     ("Mazes and levels", "Levels", "Levels, tracks and courses", "platformers, golf, racetracks, ships, "
      "paths and pacing", ["platform", "golf", "racetrack", "ship", "path", "dmap", "populate"]),
     ("Audio", "Audio", "Music", "chords, drum rhythms and melodies, each with a player",
@@ -909,6 +917,7 @@ EXTRA_CMDS = {
     "raygun": ["python skills/procwright/scripts/raygun.py sheet --seed 1 --count 8 --png raygun.png"],
     "agate": ["python skills/procwright/scripts/agate.py sheet --seed 1 --count 8 --png agate.png"],
     "norinori": ["python skills/procwright/scripts/norinori.py sheet --seed 1 --count 4 --png norinori.png"],
+    "lits": ["python skills/procwright/scripts/lits.py sheet --seed 1 --count 4 --png lits.png"],
 }
 SCRIPT = "python skills/procwright/scripts/pcg.py"
 

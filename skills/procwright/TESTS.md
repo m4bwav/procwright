@@ -109,3 +109,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261220-c98 trigger-63 (0.86.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-63 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.17, 1165 s; two runs hit the 300 s cap, scores unaffected). SKILL.md change: `--chip NES|GB|SNES|GEN|SID`. tests/test_chip.py 27 OK.
+
+## T-20261220-c111 trigger-73 (0.97.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-73 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.14, 468 s). SKILL.md change: LITS row (`scripts/lits.py`). tests/test_lits.py 6 OK; full suite 296 OK.
