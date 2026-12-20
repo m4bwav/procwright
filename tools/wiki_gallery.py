@@ -26,7 +26,7 @@ GRID = ["cave", "bsp", "walk", "maze", "prim", "dla", "spacecol", "rogue", "siev
 JOBS = [(g, "png", ["sheet", g, "--seeds", "8", "--cols", "4", "--out", "{out}"]) for g in GRID]
 JOBS += [
     ("noise", "png", ["noise", "--seed", "7", "--octaves", "5", "--out", "{out}"]),
-    ("noise-warp", "png", ["noise", "--seed", "7", "--octaves", "5", "--warp", "40", "--out", "{out}"]),
+    ("noise-warp", "png", ["noise", "--seed", "7", "--octaves", "5", "--warp", "1", "--out", "{out}"]),
     ("erode", "png", ["erode", "--seed", "3", "--out", "{out}"]),
     ("voronoi", "png", ["voronoi", "--seed", "5", "--out", "{out}"]),
     ("roads", "png", ["roads", "--seed", "1", "--range", "4", "--sheet", "{out}"]),
@@ -92,20 +92,27 @@ def render_poisson(out):
 
 
 def render_wfc(out):
-    import json
-    ts = json.load(open(os.path.join(os.path.dirname(PCG), "..", "examples", "pipes.json")))
-    g, _ = pcg.wfc(1, ts, 32, 20)
-    s, bar = 12, (-2, -1, 0, 1)
-    cv = Canvas(32 * s, 20 * s)
+    """examples/tubes.json, 16 pipe tiles that must meet open side to open side."""
+    # pipes.json has only straights and crossings, which draws a plain grid of lines
+    ts = json.load(open(os.path.join(os.path.dirname(PCG), "..", "examples", "tubes.json"), encoding="utf-8"))
+    g, _ = pcg.wfc(1, ts, 40, 24)
+    s, r = 14, 3
+    TEAL, RIM = (0x2a, 0x8c, 0x8c), (0x18, 0x4a, 0x50)
+    cv = Canvas(40 * s, 24 * s)
     for y, row in enumerate(g):
         for x, t in enumerate(row):
-            gl = ts["glyphs"][t]
-            for i in range(s):
-                for d in bar:
-                    if gl in "-+":
-                        cv.put(x * s + i, y * s + s // 2 + d, INK)
-                    if gl in "|+":
-                        cv.put(x * s + s // 2 + d, y * s + i, INK)
+            cx, cy = x * s + s // 2, y * s + s // 2
+            arms = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
+            for side in t if t != "x" else "":
+                dx, dy = arms[side]
+                for i in range(s // 2 + 1):
+                    for d in range(-r - 1, r + 2):
+                        c = RIM if abs(d) == r + 1 else TEAL
+                        cv.put(cx + dx * i + (d if dy else 0), cy + dy * i + (d if dx else 0), c)
+            if len(t) == 1 and t != "x" or len(t) >= 3:
+                cv.box(cx - r - 1, cy - r - 1, 2 * r + 3, RIM if len(t) == 1 else TEAL)
+                if len(t) == 1:
+                    cv.box(cx - 1, cy - 1, 3, GOLD)
     cv.save(out)
 
 

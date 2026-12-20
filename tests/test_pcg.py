@@ -1897,6 +1897,33 @@ class TestCocktail(unittest.TestCase):
             pcg.cocktail(1, family="punch")
 
 
+class TestQualityPass(unittest.TestCase):
+    """0.102.0 gallery quality pass: sheet markers and the tubes WFC tileset."""
+
+    def test_sheet_colours_markers(self):
+        import tempfile
+        d = tempfile.mkdtemp()
+        g = pcg.GENERATORS["lockkey"](1, 60, 40)
+        plain = ["".join(c if c in "#." else "." for c in r) for r in g]
+        a, b = os.path.join(d, "a.png"), os.path.join(d, "b.png")
+        pcg.grid_png(a, [g], 1)
+        pcg.grid_png(b, [plain], 1)
+        self.assertNotEqual(open(a, "rb").read(), open(b, "rb").read())
+        self.assertEqual(pcg._marker_rgb("a"), bytes([0xe8, 0xb0, 0x20]))
+        self.assertEqual(pcg._marker_rgb("A"), bytes([0xd0, 0x30, 0x30]))
+        self.assertIsNone(pcg._marker_rgb("~"))
+
+    def test_tubes_tileset_solves_with_variety(self):
+        ts = json.load(open(os.path.join(SK, "examples", "tubes.json"), encoding="utf-8"))
+        g, _ = pcg.wfc(1, ts, 16, 10)
+        kinds = {t for r in g for t in r}
+        self.assertGreaterEqual(len(kinds), 10)
+        for y in range(10):
+            for x in range(15):
+                self.assertEqual("E" in g[y][x], "W" in g[y][x + 1])
+        self.assertEqual(g, pcg.wfc(1, ts, 16, 10)[0])
+
+
 if __name__ == "__main__":
     unittest.main()
 
