@@ -30,7 +30,6 @@ JOBS += [
     ("erode", "png", ["erode", "--seed", "3", "--out", "{out}"]),
     ("voronoi", "png", ["voronoi", "--seed", "5", "--out", "{out}"]),
     ("roads", "png", ["roads", "--seed", "1", "--range", "4", "--sheet", "{out}"]),
-    ("autotile", "png", ["autotile", "--gen", "cave", "--seed", "1", "--png", "{out}"]),
     ("life", "png", ["life", "--seed", "2", "--width", "96", "--height", "64", "--steps", "60", "--png", "{out}"]),
     ("galaxy", "png", ["galaxy", "--seed", "4", "--stars", "4000", "--out", "{out}"]),
     ("streets", "png", ["streets", "--seed", "1", "--out", "{out}"]),
@@ -229,19 +228,42 @@ def render_platform(out):
     cv.save(out)
 
 
+def _thick(cv, x0, y0, x1, y1, c, t=1):
+    for dx in range(-t, t + 1):
+        for dy in range(-t, t + 1):
+            if dx * dx + dy * dy <= t * t:
+                cv.line(x0 + dx, y0 + dy, x1 + dx, y1 + dy, c)
+
+
+def _disc(cv, x, y, r, c):
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            if dx * dx + dy * dy <= r * r:
+                cv.put(x + dx, y + dy, c)
+
+
 def render_constellation(out):
-    """Seed 1 sky: stars sized and lit by magnitude, figure lines in gold."""
-    sky, k = pcg.constellation(1), 6
-    cv = Canvas(int(sky["w"] * k), int(sky["h"] * k), (0x0c, 0x10, 0x22))
+    """Seed 1 sky: stars sized and lit by magnitude, figure lines in bright gold, figure stars ringed."""
+    sky, k = pcg.constellation(1), 9
+    bg = (0x0a, 0x0e, 0x24)
+    cv = Canvas(int(sky["w"] * k), int(sky["h"] * k), bg)
     pos = {st["id"]: (int(st["x"] * k), int(st["y"] * k)) for st in sky["stars"]}
+    for st in sky["stars"]:  # faint field stars first
+        lum = max(70, min(200, int(230 - (st["mag"] + 1.5) * 18)))
+        cv.put(*pos[st["id"]], (lum, lum, min(255, lum + 25)))
+    fig = set()
     for c in sky["constellations"]:
         for a, b in c["lines"]:
-            cv.line(*pos[a], *pos[b], (0x9a, 0x80, 0x30))
+            _thick(cv, *pos[a], *pos[b], (0x60, 0x4c, 0x18), 2)
+        for a, b in c["lines"]:
+            _thick(cv, *pos[a], *pos[b], (0xf4, 0xc4, 0x48), 1)
+            fig.update((a, b))
     for st in sky["stars"]:
-        r = max(0, int((sky["limit"] + 1 - st["mag"]) / 1.5))
-        lum = max(90, min(255, int(255 - (st["mag"] + 1.5) * 20)))
-        x, y = pos[st["id"]]
-        cv.box(x - r // 2, y - r // 2, r + 1, (lum, lum, min(255, lum + 20)))
+        if st["id"] in fig or st["mag"] < 2.5:
+            r = max(2, int((sky["limit"] + 2 - st["mag"]) / 1.6))
+            x, y = pos[st["id"]]
+            _disc(cv, x, y, r + 2, (0x30, 0x3c, 0x70))
+            _disc(cv, x, y, r, (0xff, 0xfa, 0xe8))
     cv.save(out)
 
 
@@ -271,9 +293,40 @@ def render_forest(out):
 
 
 def render_ecosim(out):
-    """Seed 1 wolf-sheep-grass census over 800 steps: grass green, sheep gold, wolves red."""
-    cv = Canvas(800, 260)
-    _plot(cv, pcg.ecosim(1)["series"], {"grass": GREEN, "prey": GOLD, "pred": RED}, 0, 0, 800, 260)
+    """Seed 1 wolf-sheep-grass run over 800 steps. Left: one panel per species, each scaled
+    to its own range (grass green, sheep gold, wolves red). Right: sheep against wolves,
+    the predator-prey cycle as a loop (early steps pale, late steps dark)."""
+    ser = pcg.ecosim(1)["series"]
+    pw, ph, gap = 620, 110, 10
+    cv = Canvas(pw + gap + 3 * ph + 2 * gap + 20, 3 * ph + 2 * gap)
+    for i, (key, col) in enumerate((("grass", GREEN), ("prey", GOLD), ("pred", RED))):
+        y0 = i * (ph + gap)
+        vals = [p[key] for p in ser]
+        lo, hi = min(vals), max(vals) or 1
+        for yy in range(ph):
+            for xx in range(pw):
+                cv.put(xx, y0 + yy, (0xf2, 0xec, 0xdc))
+        for f in (0.25, 0.5, 0.75):
+            cv.line(0, y0 + int(ph * f), pw - 1, y0 + int(ph * f), (0xd8, 0xd0, 0xbc))
+        pts = [(int(j * (pw - 1) / (len(vals) - 1)), y0 + ph - 4 - int((v - lo) * (ph - 8) / max(1, hi - lo)))
+               for j, v in enumerate(vals)]
+        for a, b in zip(pts, pts[1:]):
+            _thick(cv, *a, *b, col, 1)
+    ox, side = pw + gap + 10, 3 * ph + 2 * gap
+    for yy in range(side):
+        for xx in range(side):
+            cv.put(ox + xx, yy, (0xf2, 0xec, 0xdc))
+    def smooth(v, r=12):
+        return [sum(v[max(0, j - r):j + r + 1]) / len(v[max(0, j - r):j + r + 1]) for j in range(len(v))]
+    px, pd = smooth([p["prey"] for p in ser]), smooth([p["pred"] for p in ser])
+    ax, bx, ay, by = min(px), max(px), min(pd), max(pd)
+    pts = [(ox + 6 + int((a - ax) * (side - 12) / max(1, bx - ax)), side - 6 - int((b - ay) * (side - 12) / max(1, by - ay)))
+           for a, b in zip(px, pd)]
+    for j, (a, b) in enumerate(zip(pts, pts[1:])):
+        f = j / len(pts)
+        _thick(cv, *a, *b, tuple(int(0xe0 + (c - 0xe0) * (0.25 + 0.75 * f)) for c in (0x60, 0x30, 0x80)), 1)
+    _disc(cv, *pts[0], 4, GREEN)
+    _disc(cv, *pts[-1], 4, INK)
     cv.save(out)
 
 
@@ -317,19 +370,84 @@ def _side(cvs, gap=12):
 
 
 def render_racetrack(out):
-    """Seeds 1-4: centre line of each closed track, start point red."""
+    """Seeds 1-4 in a 2x2 grid, drawn as circuits: grass, kerb, asphalt, white centre
+    dashes, a chequered start line."""
     import json
-    s, cvs = 4, []
+    s, cvs = 7, []
+    asph, kerb, grass = (0x4a, 0x4c, 0x52), (0xe8, 0xe8, 0xe8), (0x5c, 0x9c, 0x48)
     for sd in range(1, 5):
         pts = json.loads(_cli("racetrack", "--seed", str(sd), "--json"))["path"]
-        cv = Canvas(100 * s, 60 * s)
-        for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1]):
-            for d in range(-2, 3):
-                cv.line(round(x0 * s) + d, round(y0 * s), round(x1 * s) + d, round(y1 * s), INK)
-                cv.line(round(x0 * s), round(y0 * s) + d, round(x1 * s), round(y1 * s) + d, INK)
-        cv.box(round(pts[0][0] * s) - 6, round(pts[0][1] * s) - 6, 12, RED)
+        cv = Canvas(100 * s, 60 * s, grass)
+        segs = [((round(x0 * s), round(y0 * s)), (round(x1 * s), round(y1 * s)))
+                for (x0, y0), (x1, y1) in zip(pts, pts[1:] + pts[:1])]
+        for a, b in segs:
+            _thick(cv, *a, *b, kerb, 12)
+        for a, b in segs:
+            _thick(cv, *a, *b, asph, 10)
+        run = 0
+        for a, b in segs:
+            n = max(abs(b[0] - a[0]), abs(b[1] - a[1]), 1)
+            for i in range(n):
+                if (run + i) // 10 % 2 == 0:
+                    _disc(cv, round(a[0] + (b[0] - a[0]) * i / n), round(a[1] + (b[1] - a[1]) * i / n), 1, kerb)
+            run += n
+        x, y = segs[0][0]
+        for j in range(-3, 3):
+            for i in range(-1, 1):
+                cv.box(x + i * 5, y + j * 4, 5 if i else 5, kerb if (i + j) % 2 else INK)
         cvs.append(cv)
-    _side(cvs).save(out)
+    top, bot = _side(cvs[:2], 14), _side(cvs[2:], 14)
+    full = Canvas(top.w, top.h + bot.h + 14)
+    for y in range(top.h):
+        full.px[y][:] = top.px[y]
+    for y in range(bot.h):
+        full.px[top.h + 14 + y][:] = bot.px[y]
+    full.save(out)
+
+
+def _blob_tile(cv, x, y, k, m, fill):
+    """One blob-47 tile at (x, y), k px a side: fill where its 3x3 subcell is solid."""
+    t = k // 3
+    sub = {(1, 1): None, (1, 0): 1, (2, 0): 2, (2, 1): 4, (2, 2): 8, (1, 2): 16, (0, 2): 32, (0, 1): 64, (0, 0): 128}
+    for (sx, sy), b in sub.items():
+        if b is None or m & b:
+            for yy in range(t):
+                for xx in range(t):
+                    cv.put(x + sx * t + xx, y + sy * t + yy, fill)
+
+
+def _hue(i):
+    import colorsys
+    if pcg.BLOB47[i] == 255:
+        return 0x50, 0x54, 0x5c
+    r, g, b = colorsys.hsv_to_rgb((i * 0.618) % 1, 0.55, 0.62)
+    return int(r * 255), int(g * 255), int(b * 255)
+
+
+def render_autotile(out):
+    """All 47 blob tiles, then a seed-1 cave with each wall cell drawn as the pcg.autotile tile it picked."""
+    g = [list(r) for r in _cli("cave", "--seed", "1", "--width", "40", "--height", "18").split()]
+    tiles, _ = pcg.autotile(g)
+    k, cols = 24, 24
+    atlas_h = 2 * (k + 6)
+    w, h = len(tiles[0]), len(tiles)
+    cv = Canvas(max(cols * (k + 6), w * k) + 8, atlas_h + 10 + h * k + 8)
+    for i, m in enumerate(pcg.BLOB47):
+        x, y = 4 + (i % cols) * (k + 6), 4 + (i // cols) * (k + 6)
+        cv.box(x - 1, y - 1, k + 2, (0xc8, 0xc0, 0xac))
+        cv.box(x, y, k, PAPER)
+        _blob_tile(cv, x, y, k, m, _hue(i))
+    oy = atlas_h + 10
+    for y in range(h):
+        for x in range(w):
+            i = tiles[y][x]
+            if i >= 0:
+                _blob_tile(cv, 4 + x * k, oy + y * k, k, pcg.BLOB47[i], _hue(i))
+    for x in range(w + 1):
+        cv.line(4 + x * k, oy, 4 + x * k, oy + h * k, (0xc8, 0xc0, 0xac))
+    for y in range(h + 1):
+        cv.line(4, oy + y * k, 4 + w * k, oy + y * k, (0xc8, 0xc0, 0xac))
+    cv.save(out)
 
 
 GOLF_INK = {"t": (0xc0, 0x40, 0x40), "=": (0x70, 0xc0, 0x50), ",": (0x50, 0x98, 0x40), ":": (0x40, 0x78, 0x34),
@@ -458,7 +576,7 @@ RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, 
            "lits": lambda out: render_lits(out),
            "heyawake": lambda out: render_heyawake(out),
            "constellation": render_constellation, "forest": render_forest, "ecosim": render_ecosim,
-           "racetrack": render_racetrack, "golf": render_golf, "ship": render_ship, "sokoban": render_sokoban,
+           "racetrack": render_racetrack, "autotile": render_autotile, "golf": render_golf, "ship": render_ship, "sokoban": render_sokoban,
            "nonogram": render_nonogram, "kakuro": render_kakuro, "slitherlink": render_slitherlink,
            "starbattle": render_starbattle, "hashi": render_hashi}
 
