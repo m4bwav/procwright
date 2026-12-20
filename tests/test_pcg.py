@@ -1537,6 +1537,13 @@ class TestCrossword(unittest.TestCase):
             self.assertTrue(pcg.cw_connected(g))
             self.assertEqual(g, [r[::-1] for r in g[::-1]])
 
+    def test_13x13_fills(self):
+        # 2026-12-20: 50/50 seeds fill at 13x13 with the default 20 tries (40% need 2-7 pattern retries)
+        for sd in (1, 2, 3, 6, 7):
+            puz = pcg.crossword(sd, 13)
+            self.assertIsNotNone(puz, sd)
+            self.assertEqual(pcg.crossword_stats(puz)["rule_breaks"], [], sd)
+
     def test_bad_args(self):
         with self.assertRaises(ValueError):
             pcg.crossword(1, max_len=8)
