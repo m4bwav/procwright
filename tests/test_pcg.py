@@ -1681,7 +1681,22 @@ class TestStarBattle(unittest.TestCase):
 
     def test_golden(self):
         golden = hashlib.sha256(json.dumps(pcg.star_battle(7), sort_keys=True).encode()).hexdigest()[:16]
-        self.assertEqual(golden, "21fc9d1241aa6a26")
+        self.assertEqual(golden, "d200de196179a792")
+
+    def test_chunk_keeps_true_stars_whole(self):
+        # region 0 is a row 0..3 with its true star at 0; cutting cell 1 must carry 2 and 3 along
+        reg = [0, 0, 0, 0] + [1] * 12
+        self.assertEqual(pcg._star_chunk(4, reg, 1, {0}), [1, 2, 3])
+        self.assertEqual(pcg._star_chunk(4, reg, 3, {0}), [3])
+        self.assertIsNone(pcg._star_chunk(4, reg, 1, {0, 3}))  # true stars on both sides of the cut
+
+    def test_ten_by_ten_seeds_all_made(self):
+        # before 0.103.0 1 in 5 seeds failed at 10x10 (repair stalled on articulation cells, 2-star pairing gave up)
+        for seed in range(1, 9):
+            p = pcg.star_battle(seed, 10, 1)
+            self.assertIsNotNone(p, seed)
+        for seed in range(1, 4):
+            self.assertIsNotNone(pcg.star_battle(seed, 10, 2), seed)
 
     def test_checker_catches_bad_solution_and_range(self):
         p = pcg.star_battle(1)
@@ -1870,6 +1885,18 @@ class TestKakuro(unittest.TestCase):
         p = pcg.kakuro(1)
         bad = dict(p, clues=[dict(p["clues"][0], sum=p["clues"][0]["sum"] + 1)] + p["clues"][1:])
         self.assertTrue(pcg.kakuro_stats(bad)["rule_breaks"])
+
+
+class TestKakuroSize(unittest.TestCase):
+    def test_min_white_floor(self):
+        # before 0.103.0 9x9 puzzles had white p50 13 of 64 interior cells: small layouts won by settling first
+        for seed in (1, 2, 3, 4):
+            p = pcg.kakuro(seed)
+            self.assertGreaterEqual(p["white"], 0.35 * 64, seed)
+            self.assertEqual(pcg.kakuro_stats(p)["rule_breaks"], [])
+        p = pcg.kakuro(5, 11, 11)
+        self.assertGreaterEqual(p["white"], 0.35 * 100)
+        self.assertIsNotNone(pcg.kakuro(1, min_white=0))
 
 
 class TestCocktail(unittest.TestCase):
