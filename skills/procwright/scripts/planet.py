@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """planet.py: physically grounded whole-planet terrain for procwright.
 
+Cubemap export (cubemap): harvest id hesiod-cubemap, https://github.com/otto-link/Hesiod (ExportAsCubemap; GPU Gems 2 clipmaps), method only, 2026-12-19.
 Coastal shelf and plain (coast_profile): harvest id hesiod-coast, https://github.com/otto-link/Hesiod (method only), 2026-12-19.
 Glacial erosion (glacial): harvest id cordonnier-glacial, https://doi.org/10.1145/3592422 (Cordonnier et al. 2023, method only), 2026-12-19.
 Provenance: written clean-room for procwright (2026-12-18) from the terrain harvest in
@@ -19,6 +20,8 @@ Commands:
   orbit   a low-orbit window: curved limb, true-scale atmosphere, a coastline or rough region
   space   the ship's view: planet at any phase, the star (M..A) in frame, an optional moon
   sheet   every archetype (or a list) side by side in one contact sheet
+  cubemap equirect maps as six cube faces (Unity order +X,-X,+Y,-Y,+Z,-Z) and a 6x1 strip,
+          with a round-trip error check; tile faces per LOD level for a quadtree sphere
   profile ColonyTerrainProfile JSON (sky, surface, hills, craters, height slice) for a colony backdrop
   check   physical checks on a made planet: hypsometry, relief vs gravity, crater SFD slope
   list    the archetypes and their parameters
@@ -2300,6 +2303,121 @@ def stats(pl):
     return out
 
 
+# ---------------------------------------------------------------- cubemap
+# Face order and axes follow the DirectX/OpenGL cube convention Unity samples with texCUBE:
+# s runs left to right, t top to bottom, both in [-1, 1].
+CUBE_FACES = ("px", "nx", "py", "ny", "pz", "nz")
+
+
+def cube_dirs(face, n):
+    s = (np.arange(n) + 0.5) / n * 2 - 1
+    S, T = np.meshgrid(s, s)
+    one = np.ones_like(S)
+    x, y, z = {"px": (one, -T, -S), "nx": (-one, -T, S), "py": (S, one, T),
+               "ny": (S, -one, -T), "pz": (S, -T, one), "nz": (-S, -T, -one)}[face]
+    d = np.stack([x, y, z], -1)
+    return d / np.linalg.norm(d, axis=-1, keepdims=True)
+
+
+def dir_to_equirect_px(d, W, H):
+    """Unity direction -> fractional (col, row) of the equirect map, as PlanetGlobe.shader:
+    lon = atan2(x, -z), u = lon/2pi + 0.5; lat = asin(y), row 0 = north."""
+    lon = np.arctan2(d[..., 0], -d[..., 2]); lat = np.arcsin(np.clip(d[..., 1], -1, 1))
+    return (lon / (2 * np.pi) + 0.5) * W - 0.5, (0.5 - lat / np.pi) * H - 0.5
+
+
+def sample_equirect(img, col, row):
+    """Bilinear sample that wraps in longitude and clamps at the poles."""
+    H, W = img.shape[:2]
+    c0 = np.floor(col).astype(int); r0 = np.floor(row).astype(int)
+    fc = col - c0; fr = row - r0
+    if img.ndim == 3:
+        fc = fc[..., None]; fr = fr[..., None]
+    c0w, c1w = c0 % W, (c0 + 1) % W
+    r0c, r1c = np.clip(r0, 0, H - 1), np.clip(r0 + 1, 0, H - 1)
+    top = img[r0c, c0w] * (1 - fc) + img[r0c, c1w] * fc
+    bot = img[r1c, c0w] * (1 - fc) + img[r1c, c1w] * fc
+    return top * (1 - fr) + bot * fr
+
+
+def equirect_to_cube(img, n):
+    H, W = img.shape[:2]
+    return {f: sample_equirect(img, *dir_to_equirect_px(cube_dirs(f, n), W, H)) for f in CUBE_FACES}
+
+
+def cube_to_equirect(faces, W, H):
+    """Inverse lookup, used by the round-trip check."""
+    n = next(iter(faces.values())).shape[0]
+    lon = ((np.arange(W) + 0.5) / W - 0.5) * 2 * np.pi
+    lat = (0.5 - (np.arange(H) + 0.5) / H) * np.pi
+    LON, LAT = np.meshgrid(lon, lat)
+    d = np.stack([np.cos(LAT) * np.sin(LON), np.sin(LAT), -np.cos(LAT) * np.cos(LON)], -1)
+    ax = np.abs(d); big = ax.argmax(-1); sgn = np.take_along_axis(d, big[..., None], -1)[..., 0] > 0
+    out = np.zeros(d.shape[:2] + faces["px"].shape[2:])
+    for f in CUBE_FACES:
+        axis = "xyz".index(f[1]); pos = f[0] == "p"
+        m = (big == axis) & (sgn == pos)
+        if not m.any():
+            continue
+        v = d[m] / ax[m][:, axis:axis + 1]
+        x, y, z = v[:, 0], v[:, 1], v[:, 2]
+        S, T = {"px": (-z, -y), "nx": (z, -y), "py": (x, z), "ny": (x, -z),
+                "pz": (x, -y), "nz": (-x, -y)}[f]
+        col = (S + 1) / 2 * n - 0.5; row = (T + 1) / 2 * n - 0.5
+        img = faces[f]
+        c0 = np.clip(np.floor(col).astype(int), 0, n - 1); c1 = np.clip(c0 + 1, 0, n - 1)
+        r0 = np.clip(np.floor(row).astype(int), 0, n - 1); r1 = np.clip(r0 + 1, 0, n - 1)
+        fc = np.clip(col - c0, 0, 1); fr = np.clip(row - r0, 0, 1)
+        if img.ndim == 3:
+            fc = fc[:, None]; fr = fr[:, None]
+        out[m] = (img[r0, c0] * (1 - fc) + img[r0, c1] * fc) * (1 - fr) + (img[r1, c0] * (1 - fc) + img[r1, c1] * fc) * fr
+    return out
+
+
+def cmd_cubemap(arch, seed, W, out, face, lod):
+    os.makedirs(out, exist_ok=True)
+    pl = generate(arch, seed, W, log=lambda *_: None)
+    col, em, _ = colorize(pl)
+    h = pl["h"]; lo, hi = float(h.min()), float(h.max())
+    gx, gy = normals_world(h, pl["A"]["R"], pl["LAT"], 6)
+    nm = np.stack([-gx, gy, np.ones_like(h)], -1); nm /= np.linalg.norm(nm, axis=-1, keepdims=True)
+    maps = {"height": (h - lo) / (hi - lo), "albedo": np.clip(col, 0, 1),
+            "emission": em / max(em.max(), 1e-6), "normal": nm * 0.5 + 0.5}
+    face = face or max(64, W // 4)
+    meta = dict(version=VERSION, arch=arch, seed=seed, width=W, face=face, order=list(CUBE_FACES),
+                height_min_km=lo, height_max_km=hi, lod=lod, roundtrip={})
+    for name, img in maps.items():
+        faces = equirect_to_cube(img, face)
+        for f, a in faces.items():
+            p = os.path.join(out, f"{arch}_{name}_{f}.png")
+            if name == "height":
+                Image.fromarray((np.clip(a, 0, 1) * 65535).astype(np.uint16)).save(p)
+            else:
+                save_png(a, p)
+            for k in range(1, lod + 1):  # quadtree tiles: level k has 2^k x 2^k tiles per face
+                t = face >> k
+                for i in range(1 << k):
+                    for j in range(1 << k):
+                        tile = a[i * t:(i + 1) * t, j * t:(j + 1) * t]
+                        tp = os.path.join(out, "lod", f"{k}", f"{arch}_{name}_{f}_{i}_{j}.png")
+                        os.makedirs(os.path.dirname(tp), exist_ok=True)
+                        (Image.fromarray((np.clip(tile, 0, 1) * 65535).astype(np.uint16)).save(tp)
+                         if name == "height" else save_png(tile, tp))
+        strip = np.concatenate([faces[f] for f in CUBE_FACES], 1)
+        if name == "height":
+            Image.fromarray((np.clip(strip, 0, 1) * 65535).astype(np.uint16)).save(
+                os.path.join(out, f"{arch}_{name}_strip.png"))
+        else:
+            save_png(strip, os.path.join(out, f"{arch}_{name}_strip.png"))
+        back = cube_to_equirect(faces, img.shape[1], img.shape[0])
+        band = slice(img.shape[0] // 12, img.shape[0] - img.shape[0] // 12)  # skip the pole rows
+        meta["roundtrip"][name] = float(np.abs(back[band] - img[band]).mean())
+    with open(os.path.join(out, f"{arch}_cubemap.json"), "w") as fh:
+        json.dump(meta, fh, indent=1)
+    print(json.dumps(meta["roundtrip"]))
+    return meta
+
+
 # ---------------------------------------------------------------- CLI
 def make(arch, seed, W, out, size, erosion=True, surface=True):
     os.makedirs(out, exist_ok=True)
@@ -2561,6 +2679,11 @@ def main(argv=None):
     pf.add_argument("arch", choices=list(ARCH)); pf.add_argument("--seed", type=int, default=1)
     pf.add_argument("--width", type=int, default=1024); pf.add_argument("--lat", type=float)
     pf.add_argument("--lon", type=float); pf.add_argument("--out", help="write JSON here (default: stdout)")
+    cm = sp.add_parser("cubemap", help="six cube faces (+ strip, + LOD tiles) of height, albedo, emission, normal")
+    cm.add_argument("arch", choices=list(ARCH)); cm.add_argument("--seed", type=int, default=1)
+    cm.add_argument("--width", type=int, default=1024); cm.add_argument("--out", default="planet-out")
+    cm.add_argument("--face", type=int, default=0, help="face edge in pixels (default width/4)")
+    cm.add_argument("--lod", type=int, default=0, help="quadtree levels of tiles to write per face")
     o = sp.add_parser("orbit", help="low-orbit view with the curved limb")
     o.add_argument("arch", choices=list(ARCH)); o.add_argument("--seed", type=int, default=1)
     o.add_argument("--width", type=int, default=2048); o.add_argument("--out", default="planet-out")
@@ -2605,6 +2728,8 @@ def main(argv=None):
             print(f"{k:11s} g={v['g']:5.2f} R={v['R']:6d} km  {v['note']}")
     elif a.cmd == "make":
         make(a.arch, a.seed, a.width, a.out, a.size, not a.no_erosion, not a.no_surface)
+    elif a.cmd == "cubemap":
+        cmd_cubemap(a.arch, a.seed, a.width, a.out, a.face, a.lod)
     elif a.cmd == "sheet":
         cmd_sheet(a)
     elif a.cmd == "check":
