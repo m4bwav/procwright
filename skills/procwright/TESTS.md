@@ -64,3 +64,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261219-c91 trigger-58 (0.79.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-58 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $2.43, 819 s). SKILL.md change: `--mid` MIDI export on rhythm, chords, melody.
+
+## T-20261219-c92 trigger-59 (0.80.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-59 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.41, 641 s). SKILL.md change: `--chip NES` on sfx. Unit tests tests/test_chip.py (6), full suite 217+ OK.

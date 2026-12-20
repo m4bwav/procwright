@@ -1,0 +1,1 @@
+For my NES homebrew I need sound effects (jump, coin, explosion) and a short victory jingle generated from a seed, but they have to be playable on the real 2A03: only its pulse duties, a triangle with no volume, the noise periods, one register update per frame. Can you generate them, prove no value breaks the chip, and give me WAVs?
