@@ -1,0 +1,1 @@
+I'm making a rock-collecting game and want seeded banded agate slices and geodes for the item art: wavy concentric bands that follow the stone's outline, a crust on the outside, and for geodes a hollow centre lined with crystals pointing inward. Render a sheet of examples as an image and prove over many seeds that the bands always nest without skipping.

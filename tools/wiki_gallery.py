@@ -443,6 +443,7 @@ RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, 
            "voxcave": lambda out: render_voxcave(out),
            "pcb": lambda out: render_pcb(out),
            "raygun": lambda out: render_raygun(out),
+           "agate": lambda out: render_agate(out),
            "constellation": render_constellation, "forest": render_forest, "ecosim": render_ecosim,
            "racetrack": render_racetrack, "golf": render_golf, "ship": render_ship, "sokoban": render_sokoban,
            "nonogram": render_nonogram, "kakuro": render_kakuro, "slitherlink": render_slitherlink,
@@ -609,6 +610,13 @@ def render_pcb(out):
 def render_raygun(out):
     """raygun.py (not pcg.py): sheet of 8 guns, seeds 1-1 .. 1-8."""
     script = os.path.join(os.path.dirname(PCG), "raygun.py")
+    subprocess.run([sys.executable, script, "sheet", "--seed", "1", "--count", "8", "--png", out],
+                   capture_output=True, check=True)
+
+
+def render_agate(out):
+    """agate.py (not pcg.py): sheet of 8 fortification agates, seeds 1-1 .. 1-8."""
+    script = os.path.join(os.path.dirname(PCG), "agate.py")
     subprocess.run([sys.executable, script, "sheet", "--seed", "1", "--count", "8", "--png", out],
                    capture_output=True, check=True)
 
@@ -780,9 +788,9 @@ CATEGORIES = [
      "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
                                     "poisson", "forest", "ecosim"]),
     ("Visual", "Patterns-and-space", "Patterns, tiles and space", "L-systems, tiles, automata, textures, "
-     "galaxies, constellations, creatures, circuit boards and ray guns", ["lsys", "wfc", "autotile", "life", "texsynth",
+     "galaxies, constellations, creatures, circuit boards, ray guns and agates", ["lsys", "wfc", "autotile", "life", "texsynth",
                                                "galaxy", "constellation", "creature", "dla", "spacecol", "pcb",
-                                               "raygun"]),
+                                               "raygun", "agate"]),
     ("Text", "Text", "Text and tables", "names, languages, verse, dialogue, quests, sagas, cards, loot "
      "and cocktails", ["grammar", "markov", "verse", "conlang", "history", "saga", "dialogue", "quest",
                        "affix", "loot", "pieces", "cards", "cocktail"]),
@@ -891,6 +899,7 @@ EXTRA_CMDS = {
                 "--connect tunnel --sheet voxcave.png"],
     "pcb": ["python skills/procwright/scripts/pcb.py gen --seed 3 --png pcb.png"],
     "raygun": ["python skills/procwright/scripts/raygun.py sheet --seed 1 --count 8 --png raygun.png"],
+    "agate": ["python skills/procwright/scripts/agate.py sheet --seed 1 --count 8 --png agate.png"],
 }
 SCRIPT = "python skills/procwright/scripts/pcg.py"
 
