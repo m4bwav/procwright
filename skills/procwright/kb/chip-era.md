@@ -29,6 +29,24 @@ Recipe per category: jump = pulse, upward slide 0.8-1.5 octaves, 25-50 % duty; c
 
 Mapping choices (GB): the wave channel takes saw (a saw table) and sine (a sine table), so those sounds keep their timbre where the NES had to use a thin pulse or the triangle; volume slides on the wave channel step through only 4 levels, so its sounds fade in coarse steps; hit uses the 7-bit noise. Jingle: pulse 1 lead (duty seeded from 12.5/25/50 %), pulse 2 a third below at 25 % and 6 steps quieter, wave-channel bass from a seeded table (triangle, sine, organ, 25 % square), noise tick per beat alternating 15- and 7-bit. The frame rate is really 59.73 Hz (VBlank); 60 is used for both chips. Tuning is finer than the NES in the bass (x counts down from 2048) and coarser at the top: `max_cents_off` reaches about 40 cents on high teleport sweeps.
 
+## Genesis / Mega Drive (YM2612 + SN76489 PSG) - `--chip GEN` since 0.85.0
+
+| Part | Limits the generator obeys |
+|---|---|
+| FM channels | 6 (YM2612, clock 7670453 Hz NTSC, sample rate clock / 144 = 53267 Hz); pitch = 11-bit F-number 0..2047 and 3-bit block 0..7, f = fnum x 53267 x 2^(block-1) / 2^20; channel 6 may instead be an 8-bit PCM DAC (not used: no samples) |
+| operators | 4 per channel, 8 algorithms (0 = 1>2>3>4 chain ... 4 = two pairs ... 7 = four carriers); feedback 0..7 on operator 1 only; per operator MUL 0..15 (0 = x0.5), DT 0..7, TL 0..127 in 0.75 dB steps, AR/D1R/D2R 0..31, SL 0..15 in 3 dB steps, RR 0..15 |
+| PSG tones | 3 squares (SN76489 in the VDP, clock 3579545 Hz), f = clock / (32 N), N 10-bit 1..1023; attenuation 4-bit, 2 dB a step, 15 = off |
+| PSG noise | 16-bit LFSR, Sega variant: white taps bits 0 and 3, periodic is a plain rotate; shifted at clock / 16 / N with N = 16, 32, 64 or tone 3's N (rate code 3, so a silent tone 3 can sweep the noise pitch) |
+| output | one 9-bit DAC per FM channel, summed with the PSG; Model 1 boards add a low-pass around 3.4 kHz (board revisions differ) |
+
+Mapping choices (Genesis): square sounds play on a PSG tone, which is a true square; saw becomes a one-operator FM voice driven into a saw by feedback 6; sine becomes a seeded two-operator bell or e-piano (algorithm 4); noise uses the PSG noise through tone 3's counter so the sweep keeps its pitch motion, periodic for `hit`. Volume envelopes are written as carrier TL (FM) or PSG attenuation once a frame. Jingle: FM lead (seeded brass, e-piano or bell patch), FM bass (algorithm 0 chain), PSG tone a diatonic third below the lead, PSG noise hat each eighth (periodic on the off-beat). Simplified in the renderer: envelope rates come from an approximate table (time for 96 dB = 25 s x 2^(-rate/2), attack 6x faster), DT is a fixed few-cents offset, no LFO, SSG-EG, key scaling or the DAC ladder distortion; the low-pass is first-order at 3390 Hz.
+
+Sources for the Genesis:
+- Sega, "Genesis Technical Overview" / Genesis Software Manual, the YM2612 and PSG sections (period developer document)
+- Plutiedev, "YM2612 registers" and "PSG": https://plutiedev.com/ym2612-registers , https://plutiedev.com/psg
+- SMS Power, "SN76489" (Sega LFSR taps, noise rates, attenuation): https://www.smspower.org/Development/SN76489
+- Yamaha YM2612 application manual (register map; OPN2 is the YM2203/OPN family)
+
 ## SNES (S-SMP SPC700 + S-DSP) - `--chip SNES` since 0.84.0
 
 | Part | Limits the generator obeys |

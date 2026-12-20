@@ -76,3 +76,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261219-c95 trigger-61 (0.84.1)
 `claude plugin eval . --trust-plugin --case trigger-61 --runs 3` (with-without): with 1.00, without 0.00, +1.00 (6 runs, $1.31, 688 s). Change: tools/wiki_gallery.py --recipes (no SKILL.md behaviour change). Full suite 231 OK incl. RecipeTests.
+
+## T-20261219-c97 trigger-62 (0.85.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-62 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.30, 726 s; one baseline run hit the 300 s cap, score unaffected). SKILL.md change: `--chip NES|GB|SNES|GEN`. tests/test_chip.py 22, full suite 236 OK.

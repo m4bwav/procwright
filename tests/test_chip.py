@@ -172,5 +172,57 @@ class TestChipSNES(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout)["breaks"], 0)
 
 
+class TestChipGEN(unittest.TestCase):
+    def test_register_formulas(self):
+        b, fn = chip.gen_fnum(440.0)
+        self.assertEqual((b, fn), (4, 1083))                          # 1083 * 53267 * 8 / 2^20 = 440.1 Hz
+        self.assertLess(abs(chip.cents(chip.gen_fm_hz(b, fn), 440.0)), 2)
+        self.assertEqual(chip.gen_psg_n(440.0), 254)                  # 3579545 / (32 * 254) = 440.4 Hz
+        self.assertEqual(chip.gen_fnum(20000.0)[0], 7)
+
+    def test_every_category_obeys_the_chip(self):
+        for pr in chip.CATEGORIES:
+            r = chip.gen_range(25, pr, 0.0, pcg)
+            self.assertEqual(r["breaks"], 0, pr)
+            self.assertGreaterEqual(r["distinct"], 20, pr)
+        self.assertEqual(chip.gen_range(5, "jingle", 0.0, pcg)["channels"], ["fm1", "fm2", "noise", "psg1"])
+
+    def test_check_catches_illegal_values(self):
+        x = chip.gen(2, "jingle", 0.0, pcg)
+        row = dict(x["frames"][0])
+        row["fm1"] = dict(row["fm1"], fnum=2048)                     # F-number is 11-bit
+        row["psg1"] = dict(row["psg1"], att=16)                      # attenuation is 4-bit
+        row["noise"] = {"on": 1, "white": 1, "rate": 4, "att": 0}      # rate code 0..3
+        self.assertEqual(len(chip.gen_check([row], x["patches"])), 3)
+        bad = [dict(x["patches"][0], alg=8)]
+        self.assertTrue(chip.gen_check([], bad))
+        op = dict(x["patches"][0]["ops"][0], tl=128)
+        self.assertTrue(chip.gen_check([], [dict(x["patches"][0], ops=[op] * 4)]))
+
+    def test_waves_pick_the_right_chip(self):
+        for pr, ch in (("explosion", "noise"), ("coin", "psg1")):
+            self.assertEqual(chip.gen(1, pr, 0.0, pcg)["stats"]["channels"], [ch], pr)
+        saw = [s for s in range(1, 40) if pcg.sfx(s, "laser")["params"]["wave"] == "saw"][0]
+        x = chip.gen(saw, "laser", 0.0, pcg)
+        self.assertEqual(x["stats"]["channels"], ["fm1"])
+        self.assertEqual(x["patches"][0]["name"], "saw")
+
+    def test_deterministic_and_other_chips_unchanged(self):
+        a, b = chip.gen(7, "jingle", 0.0, pcg), chip.gen(7, "jingle", 0.0, pcg)
+        self.assertEqual(json.dumps(a, sort_keys=True), json.dumps(b, sort_keys=True))
+        tmp = tempfile.mkdtemp()
+        h = []
+        for i in range(2):
+            p = os.path.join(tmp, "%d.wav" % i)
+            ev = []
+            chip.render_gen(chip.gen(3, "jingle", 0.0, pcg), p, pcg, events=ev)
+            h.append(hashlib.sha1(open(p, "rb").read()).hexdigest())
+            self.assertTrue(ev)
+        self.assertEqual(h[0], h[1])
+        out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "gen",
+                              "--preset", "hit", "--range", "5"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout)["breaks"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
