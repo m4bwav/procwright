@@ -273,7 +273,12 @@ def render_ecosim(out):
 FONT = dict(DIGITS, **{"0": "111101101101111", "9": "111101111001111", "/": "001001010100100"})
 
 
+RECORD = None  # a list while --recipes renders: every pcg.py call a picture makes
+
+
 def _cli(*args):
+    if RECORD is not None:
+        RECORD.append(list(args))
     return subprocess.run([sys.executable, PCG] + list(args), capture_output=True, text=True, check=True).stdout
 
 
@@ -449,6 +454,8 @@ EX = os.path.join(os.path.dirname(PCG), "..", "examples")
 
 
 def _cliu(*args):
+    if RECORD is not None:
+        RECORD.append(list(args))
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     return subprocess.run([sys.executable, PCG] + list(args), capture_output=True, check=True,
                           env=env).stdout.decode("utf-8").replace("\r\n", "\n")
@@ -653,6 +660,9 @@ AUDIO = [
     ("snes-blip-seed1", ["sfx", "--chip", "SNES", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("snes-jingle-seed1", ["sfx", "--chip", "SNES", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-blip-seed1", ["sfx", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
+    ("sfx-select-seed1", ["sfx", "--preset", "select", "--seed", "1", "--mp4", "{out}"]),
+    ("sfx-hurt-seed1", ["sfx", "--preset", "hurt", "--seed", "1", "--mp4", "{out}"]),
+    ("sfx-teleport-seed1", ["sfx", "--preset", "teleport", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-laser-mutate-seed7", ["sfx", "--preset", "laser", "--seed", "7", "--mutate", "0.8", "--mp4", "{out}"]),
     ("melody-seed3-minor-song", ["melody", "--seed", "3", "--minor", "--key", "A", "--bpm", "90", "--song", "{wav}", "--mp4", "{out}"]),
 ]
@@ -797,6 +807,176 @@ def sidebar_links(wiki, subpages):
         fh.write("\n".join(out))
 
 
+# ------------------------------------------------ recipes (wikiwright L-174 `gallery-item-recipe`)
+# Every gallery item has a brief description before it and the exact command after it. `--recipes`
+# writes both into the Gallery-* sub-pages: the description from the generator page's first
+# sentence (only when the item has none), the command block from JOBS, AUDIO or the pcg.py calls a
+# drawn picture makes (recorded by running it), replaced on every run so it never goes stale.
+ATTACH = os.path.join(HERE, "wiki_attachments.json")
+EXTRA_CMDS = {
+    "planet": ["python skills/procwright/scripts/planet.py sheet --seed 1 --out planet-out"],
+    "voxcave": ["python skills/procwright/scripts/voxcave.py ca --seed 1 --width 48 --height 48 --depth 8 "
+                "--connect tunnel --sheet voxcave.png"],
+}
+SCRIPT = "python skills/procwright/scripts/pcg.py"
+
+
+def _q(arg, out_name=None):
+    import shlex
+    a = str(arg)
+    if out_name and a in ("{out}",):
+        return out_name
+    if os.path.isabs(a):
+        ex = os.path.abspath(EX)
+        a = ("skills/procwright/examples/" + os.path.relpath(a, ex).replace(os.sep, "/")
+             if os.path.abspath(a).startswith(ex) else os.path.basename(a))
+    return shlex.quote(a)
+
+
+def _pcg_line(args, out_name=None, wav_name=None):
+    parts = []
+    for x in args:
+        if x == "{out}":
+            parts.append(out_name)
+        elif x == "{wav}":
+            parts.append(wav_name)
+        else:
+            parts.append(_q(x))
+    return SCRIPT + " " + " ".join(parts)
+
+
+def recipe_commands():
+    """stem -> list of command lines (images by stem, audio by AUDIO stem)."""
+    import inspect
+    import re
+    import tempfile
+    global RECORD
+    cmds = {}
+    for name, ext, args in JOBS:
+        cmds[name] = [_pcg_line(args, name + "." + ext)]
+    for stem, args in AUDIO:
+        cmds[stem] = [_pcg_line(args, stem + ".mp4", stem + ".wav")]
+    tmp = tempfile.mkdtemp()
+    for table, ext in ((RENDERS, "png"), (SVG_RENDERS, "svg")):
+        for name, fn in table.items():
+            if name in EXTRA_CMDS:
+                cmds[name] = list(EXTRA_CMDS[name])
+                continue
+            RECORD = []
+            try:
+                fn(os.path.join(tmp, name + "." + ext))
+            except Exception as e:  # noqa: BLE001 - report the picture, keep the others
+                print("FAIL recipe %s: %r" % (name, e))
+            calls, RECORD = RECORD, None
+            lines = []
+            for c in calls:
+                line = _pcg_line(c)
+                if line not in lines:
+                    lines.append(line)
+            if not lines:
+                try:
+                    src = inspect.getsource(fn)
+                except (OSError, TypeError):
+                    src = ""
+                lines = ["# pcg as a library: " + m
+                         for m in dict.fromkeys(re.findall(r"pcg\.\w+\([^()]*\)", src))][:3]
+                doc = (inspect.getdoc(fn) or "").split("\n")[0]
+                if doc:
+                    lines.insert(0, "# shows: " + doc)
+            lines.append("# picture: python tools/wiki_gallery.py images --only %s" % name)
+            cmds[name] = lines
+    for k, v in EXTRA_CMDS.items():
+        cmds.setdefault(k, list(v))
+    return cmds
+
+
+def _blurb(wiki, gen):
+    """First sentence of Generator-<gen>.md's opening paragraph, without the `cmd`: lead-in."""
+    import re
+    path = os.path.join(wiki, "Generator-%s.md" % gen)
+    if not os.path.exists(path):
+        return None
+    for line in open(path, encoding="utf-8").read().split("\n"):
+        t = line.strip()
+        if not t or t.startswith(("#", "!", "```", "|", "<", "**")):
+            continue
+        t = re.sub(r"^`[^`]+`(\s*\([^)]*\))?\s*:\s*", "", t)
+        m = re.match(r"(.+?[.!?])(\s|$)", t)
+        t = (m.group(1) if m else t)
+        return t[0].upper() + t[1:] if t else None
+    return None
+
+
+ITEM_RE = __import__("re").compile(r"^\s*!\[[^\]]*\]\((images/([A-Za-z0-9_.-]+?)\.\w+)\)\s*$")
+ATT_RE = __import__("re").compile(r"^\s*https://github\.com/user-attachments/assets/([\w-]+)\s*$")
+
+
+def add_recipes(wiki, cmds=None):
+    """Write description + command blocks around every item of every Gallery-* page; returns
+    (pages changed, items without a known command)."""
+    import glob
+    import re
+    cmds = cmds if cmds is not None else recipe_commands()
+    att = json.load(open(ATTACH, encoding="utf-8"))
+    changed, unknown = 0, []
+    for path in sorted(glob.glob(os.path.join(wiki, "Gallery-*.md"))):
+        old = open(path, encoding="utf-8").read()
+        src, out, gen, i, fence = old.split("\n"), [], None, 0, False
+        while i < len(src):
+            line = src[i]
+            if line.startswith("```"):
+                fence = not fence
+            h = re.match(r"^## .*\]\(Generator-([A-Za-z0-9-]+)\)", line)
+            if h and not fence:
+                gen = h.group(1)
+            m, a = ITEM_RE.match(line), ATT_RE.match(line)
+            if fence or not (m or a):
+                out.append(line)
+                i += 1
+                continue
+            stem = m.group(2) if m else att.get(a.group(1))
+            # a description: any prose line back to the previous item, heading or code block
+            described = False
+            for prev in reversed(out):
+                p = prev.strip()
+                if not p:
+                    continue
+                if p.startswith(("#", "```")) or ITEM_RE.match(prev) or ATT_RE.match(prev):
+                    break
+                described = True
+                break
+            if not described:
+                blurb = _blurb(wiki, gen) or "What `%s` makes with a fixed seed." % (gen or stem)
+                out += [blurb, ""]
+            out.append(line)
+            i += 1
+            # drop an existing recipe block right after the item, then write the fresh one
+            j = i
+            while j < len(src) and not src[j].strip():
+                j += 1
+            if j < len(src) and src[j].startswith("```"):
+                k = j + 1
+                while k < len(src) and not src[k].startswith("```"):
+                    k += 1
+                old_block = src[j + 1:k]
+                i = k + 1
+            else:
+                old_block = None
+            lines = cmds.get(stem)
+            if not lines:
+                unknown.append("%s: %s" % (os.path.basename(path), stem))
+                lines = old_block
+            if lines:
+                out += ["", "```sh"] + lines + ["```"]
+        new = "\n".join(out)
+        new = re.sub(r"\n{3,}", "\n\n", new)
+        if new != old:
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(new)
+            changed += 1
+    return changed, unknown
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("outdir")
@@ -804,7 +984,16 @@ def main():
     ap.add_argument("--split", action="store_true",
                     help="outdir is the wiki clone: split Gallery and Recipes into category sub-pages "
                          "and link them in the sidebar (renders nothing)")
+    ap.add_argument("--recipes", action="store_true",
+                    help="outdir is the wiki clone: give every Gallery-* item a description before it and "
+                         "its exact command after it (wikiwright L-174); renders into a temp folder only")
     a = ap.parse_args()
+    if a.recipes:
+        changed, unknown = add_recipes(a.outdir)
+        print("recipes: %d pages changed" % changed)
+        for u in unknown:
+            print("no command known for " + u)
+        return 1 if unknown else 0
     if a.split:
         subs = {b: split_pages(a.outdir, b) for b in ("Gallery", "Recipes")}
         sidebar_links(a.outdir, subs)
