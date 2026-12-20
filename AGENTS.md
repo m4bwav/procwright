@@ -31,7 +31,7 @@ Clone the wiki into a uniquely named folder (e.g. `wiki-<branch>`): parallel chi
 
 ## Commands
 
-- CI: `.github/workflows/tests.yml` runs the size budget, the golden outputs and the full suite on ubuntu and windows, Python 3.9 and 3.12, on every push and pull request. Merge only after CI is green; after any late fix or rebase, rerun the full suite.
+- CI: `.github/workflows/tests.yml` runs the size budget, the golden outputs and the full suite on ubuntu 24.04 (ubuntu-latest has no 3.9 build) and windows, Python 3.9 and 3.12, on every push and pull request. Merge only after CI is green; after any late fix or rebase, rerun the full suite.
 - Tests: `python -m unittest discover -s tests` (about 125 s since 0.69.0, past the 120 s default shell timeout: give a 300 s timeout or run it in the background and grep `^(Ran|OK|FAILED)`, since a `| tail` cuts the summary off)
 - Plugin manifest: `claude plugin validate .`
 - Evals: `claude plugin eval . --no-publish --trust-plugin --case "trigger-*"`
