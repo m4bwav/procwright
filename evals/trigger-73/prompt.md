@@ -1,0 +1,1 @@
+I want seeded LITS puzzles for a puzzle book: regions on a grid, the solver shades one L, I, T or S tetromino per region, all shaded cells connected, no 2x2 shaded block, and matching shapes never touch. Each must have exactly one solution; generate a few with answer images and show uniqueness holds over many seeds.

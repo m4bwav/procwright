@@ -83,6 +83,15 @@ python norinori.py gen --seed 1 --solution --png nori.png
 python norinori.py range --seeds 100
 ```
 
+## lits.py: LITS logic puzzles
+
+`skills/procwright/scripts/lits.py` (standard library, built on norinori.py) makes LITS puzzles with exactly one answer: one L, I, T or S tetromino per region, all connected, no 2x2 block, no same-shape tetrominoes touching. Tetrominoes are planted, regions grown around them, then the region walls are annealed cell by cell until the solver finds a single shading.
+
+```
+python lits.py gen --seed 1 --solution --png lits.png
+python lits.py range --seeds 40
+```
+
 ## agate.py: agate and geode slices
 
 `skills/procwright/scripts/agate.py` (standard library) draws polished agate cross-sections: a noisy blob, bands as offset rings of an exact distance transform from the wall, bent by smooth noise, and for geodes a lining of quartz crystals pointing into a hollow centre. Every slice re-checks that its rings nest and its crystals fill the core.
