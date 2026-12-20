@@ -2,6 +2,7 @@
 Provenance: written for procwright 2026-12-18, terrain harvest.
 Harvest ids: hesiod (https://github.com/ottolink-dev/Hesiod), top100 (https://www.redblobgames.com/maps/terrain-from-noise/).
 Harvest id hesiod-coast (https://github.com/otto-link/Hesiod): coast_profile test, 2026-12-19.
+Harvest id hesiod-cubemap (https://github.com/otto-link/Hesiod): cubemap round-trip test, 2026-12-19.
 Harvest id cordonnier-glacial (https://doi.org/10.1145/3592422): glacial test, 2026-12-19."""
 import os, sys, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -184,6 +185,19 @@ class TestPlanet(unittest.TestCase):
         out = planet.tonemap_scene(img)
         self.assertTrue(out.min() >= 0 and out.max() <= 1)
 
+
+    def test_cubemap_roundtrip(self):
+        np = planet.np
+        H, W = 64, 128
+        lat = np.linspace(1, -1, H)[:, None]; lon = np.linspace(0, 6.28, W)[None, :]
+        img = 0.5 + 0.4 * np.sin(3 * lon) * np.cos(2 * lat)
+        faces = planet.equirect_to_cube(img, 48)
+        self.assertEqual(sorted(faces), sorted(planet.CUBE_FACES))
+        back = planet.cube_to_equirect(faces, W, H)
+        self.assertLess(float(np.abs(back[8:-8] - img[8:-8]).mean()), 0.01)
+        # +Y face centre is the north pole: the top row of the equirect map
+        d = planet.cube_dirs("py", 3)[1, 1]
+        self.assertGreater(d[1], 0.99)
 
 if __name__ == "__main__":
     unittest.main()

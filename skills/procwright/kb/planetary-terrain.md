@@ -63,6 +63,10 @@ A global map at 1536 px has 10–30 km pixels: a close-up made from it alone is 
 4. re-run stream power and talus on the crop for wet worlds.
 Render with a heightfield column renderer (the Comanche "voxel space" method): no mesh, sky by atmosphere, fog length by pressure, stars only when airless.
 
+## Cube faces and LOD for zooming in (planet.py cubemap, 0.76.0)
+
+An equirect map wastes pixels at the poles and pinches there; a cube spends them evenly and splits into a quadtree per face, which is what a zoom-to-surface LOD sphere (GPU Gems 2 clipmaps, Hoimar's Planet-Generator) needs. `planet.py cubemap ARCH --lod 2` writes the faces, a strip, and tiles. Keep one direction convention for the globe shader, the cube and any game code (here lon = atan2(x, -z), latitude from y), and prove it with a round trip back to equirect rather than by eye. Tangent-space normals do not carry over to cube space without a rotation per texel.
+
 ## Pitfalls found while building it
 
 - A vegetation canopy added inside the nested levels is inherited by every finer level and stacks into 100 m mesas: keep bare ground for nesting and add the canopy on top per level.

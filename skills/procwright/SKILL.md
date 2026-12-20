@@ -3,7 +3,7 @@ name: procwright
 description: "Procedural generation for games and art, with the checks that prove it works: seeded RNG and hashing, noise (Perlin, fBm, domain warp), Poisson-disc scatter, cellular-automata caves, BSP and drunkard-walk dungeons, wave function collapse, L-systems, Tracery grammars, rhyming metered verse, Markov names, loot tables, music and sound effects, NPC dialogue graphs, plus determinism tests, solvability checks, expressive range over seeds and contact sheets. Use on 'procedurally generate', 'procgen', 'make a level/dungeon/cave generator', 'noise terrain', 'wave function collapse', 'L-system tree', 'hex or circular maze', 'logic puzzles', 'no-guess minesweeper', 'seeded 8-bit sound effects', 'why does my seed give different output', 'is my generator samey', 'check my generator'. Also 'refresh procwright'. Not for world, region or campaign maps with cities, rivers or kingdoms, or D&D and tabletop maps (mapwright), fractal art (fractalwright), or whether a game should use procgen at all (ludowright)."
 license: MIT
 metadata:
-  version: "0.75.0"
+  version: "0.76.0"
 ---
 
 # procwright

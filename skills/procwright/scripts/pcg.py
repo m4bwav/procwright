@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.75.0"
+VERSION = "0.76.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
