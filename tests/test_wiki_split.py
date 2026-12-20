@@ -35,13 +35,13 @@ class SplitTests(unittest.TestCase):
 
     def test_split_index_and_sidebar(self):
         subs = self.run_split()
-        self.assertEqual(subs["Gallery"], ["Gallery-Dungeons", "Gallery-Audio"])
-        self.assertIn("## not a heading", self.read("Gallery-Audio.md"))
+        self.assertEqual(subs["Gallery"], ["Gallery-Dungeons", "Gallery-Audio-Sfx"])
+        self.assertIn("## not a heading", self.read("Gallery-Audio-Sfx.md"))
         idx = self.read("Gallery.md")
         self.assertTrue(idx.startswith("Intro line."))
         self.assertIn("(Gallery-Dungeons)", idx)
         self.assertIn("images/cave.png", idx)
-        self.assertIn("  - [Audio](Gallery-Audio)", self.read("_Sidebar.md"))
+        self.assertIn("  - [Sound effects](Gallery-Audio-Sfx)", self.read("_Sidebar.md"))
         self.assertIn("  - [Dungeons and caves](Recipes-Dungeons)", self.read("_Sidebar.md"))
 
     def test_idempotent(self):
