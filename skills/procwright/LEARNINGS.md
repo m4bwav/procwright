@@ -53,3 +53,8 @@ Procedural lessons for [SKILL.md](SKILL.md), carried in from the owner's generat
 - Trigger: 0.43.0 hand-over; `gh pr merge` run seconds after a force-push answered "Pull Request is not mergeable" (mergeable UNKNOWN), and the chained `gh release create` still tagged the old main SHA.
 - Rule: merge, then read `git rev-parse origin/main` after a fetch and check its subject is "Merge pull request #N" before `gh release create --target`; never chain the release in the same command as the merge. If the merge says not mergeable right after a push, wait until `gh pr view N --json mergeable` is MERGEABLE.
 - Evidence: release v0.43.0 first pointed at 59061b3 (0.42.0 merge); deleted with `gh release delete v0.43.0 --cleanup-tag`, re-created at 27bd4005 after the merge went through.
+
+### L-010 · 2026-12-19 · `new-family-needs-description-words`
+- Trigger: sfx (0.73.0) eval trigger-56 scored with 0.67 until the SKILL.md description named "music and sound effects" and 'seeded 8-bit sound effects'; then 1.00 (trigger-55 still 1.00).
+- Rule: a generator outside the description's existing families (audio, new media) needs its words in the description before its trigger eval. The description sits at ~1005 of 1024 chars: trim an existing list item to make room, and check the length (`len` of the description string) before running the eval.
+- Evidence: evals/results 2026-12-19T23-40 (0.67) vs 23-57 (1.00).
