@@ -9,7 +9,8 @@ in its own module (Rng, sfx, write_wav, note_name) so seeds match pcg exactly.
 
 Chips: NES (Ricoh 2A03/2A07 APU, NTSC timing), GB (Game Boy DMG APU),
 SNES (S-SMP/SPC700 + S-DSP: 8 BRR sample voices, ADSR, noise, echo + FIR),
-GEN (Sega Genesis / Mega Drive: YM2612 6-channel 4-op FM + SN76489 PSG).
+GEN (Sega Genesis / Mega Drive: YM2612 6-channel 4-op FM + SN76489 PSG),
+SID (Commodore 64 MOS 6581/8580: 3 voices, ADSR, ring mod, hard sync, filter).
 Later chips plug into CHIPS (name -> one, range, render).
 
 NES 2A03 facts used (kb/chip-nes.md has the sources):
@@ -28,7 +29,7 @@ NES 2A03 facts used (kb/chip-nes.md has the sources):
 """
 import math
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 NES_CPU = 1789773.0
 FRAME_HZ = 60
 DUTIES = (0.125, 0.25, 0.5, 0.75)
@@ -1206,5 +1207,312 @@ def render_gen(res, path, base, rate=None, events=None):
     return base.write_wav(path, out, rate)
 
 
+# ----------------------------------------------------------------------- SID
+# Commodore 64 SID (MOS 6581, later 8580) facts used (kb/chip-era.md has the
+# sources: the MOS 6581 SID datasheet, the Commodore 64 Programmer's Reference
+# Guide chapter 4 and appendix O, reSID notes):
+#   3 voices, clock 1022727 Hz (NTSC; PAL 985248). Pitch: 16-bit register,
+#            f = Fn * clock / 2^24 (0.061 Hz steps, top about 3995 Hz).
+#   Waveform bits per voice: triangle, sawtooth, pulse, noise (one each here;
+#            combined waveforms AND together on real chips and are not used).
+#            Pulse width: 12-bit PW, duty = PW / 4096.
+#   Noise: 23-bit LFSR (taps 22 and 17), clocked when oscillator bit 19 rises,
+#            so its pitch follows the voice frequency.
+#   Ring mod: voice N's triangle is replaced by its XOR with voice N-1's
+#            oscillator MSB (voice 1 by voice 3); needs the triangle waveform.
+#   Hard sync: voice N's oscillator resets when voice N-1's wraps.
+#   ADSR per voice, 4 bits each: attack 2 ms..8 s, decay and release 6 ms..24 s,
+#            sustain a level 0..15; the envelope runs while GATE is set and
+#            releases when it is cleared (a new note needs gate off, then on).
+#   Filter: one multimode filter (low, band, high pass) any voice can be routed
+#            through; 11-bit cutoff, 4-bit resonance; 4-bit master volume.
+#   Simplifications (stated in kb): the 8580's near-linear cutoff curve (30 Hz
+#            + 5.8 Hz a step; the 6581's curve differs chip to chip), a
+#            Chamberlin state-variable filter, the exponential decay counter
+#            approximated, no combined waveforms, no ADSR delay bug.
+SID_CLOCK = 1022727.0
+SID_VOICES = ("v1", "v2", "v3")
+SID_WAVES = ("tri", "saw", "pulse", "noise")
+SID_ATTACK_MS = (2, 8, 16, 24, 38, 56, 68, 80, 100, 250, 500, 800, 1000, 3000, 5000, 8000)
+SID_DECAY_MS = tuple(3 * x for x in SID_ATTACK_MS)
+SID_WAVE_TO = {"square": "pulse", "saw": "saw", "sine": "tri", "noise": "noise"}
+SID_MOD = {"v1": "v3", "v2": "v1", "v3": "v2"}
+
+
+def sid_freq(f):
+    return min(65535, max(0, int(round(f * 2 ** 24 / SID_CLOCK))))
+
+
+def sid_hz(n):
+    return n * SID_CLOCK / 2 ** 24
+
+
+def sid_ms_index(ms, table):
+    return min(range(16), key=lambda i: abs(table[i] - ms))
+
+
+def sid_cutoff_hz(fc):
+    return 30.0 + 5.8 * fc
+
+
+def _sid_filter_off():
+    return {"fc": 0, "res": 0, "mode": "lp", "vol": 15}
+
+
+def sid_from_sfx(res, base):
+    """Driver frames for one pcg.sfx result on voice 1: square as pulse (a
+    teleport sweeps the pulse width), saw as sawtooth (a laser is hard-synced
+    to voice 3 for the sync sweep), sine as a triangle ring-modulated by voice 3,
+    noise as noise through the low-pass filter sweeping shut."""
+    p = res["params"]
+    r = base.Rng(res.get("seed", 0), "chip", "sid", p["preset"])
+    wave = SID_WAVE_TO[p["wave"]]
+    n = max(2, int(round(p["dur"] * FRAME_HZ)))
+    ms = p["dur"] * 1000.0
+    adsr = {"a": 0, "d": sid_ms_index(ms * 0.9, SID_DECAY_MS), "s": 0 if p["punch"] > 0.3 else 4,
+            "r": sid_ms_index(ms * 0.3, SID_DECAY_MS)}
+    ring = int(wave == "tri")
+    sync = int(wave == "saw" and p["preset"] == "laser")
+    ratio = r.pick((1.41, 1.5, 2.37, 3.11)) if ring else r.pick((0.25, 0.33, 0.5))
+    res_q = r.range(6, 15)
+    frames, want = [], []
+    for k in range(n):
+        t = k / float(n)
+        if p["arp"]:
+            f = p["f0"] * 2 ** (p["arp"][min(len(p["arp"]) - 1, int(t * len(p["arp"])))] / 12.0)
+        else:
+            f = p["f0"] * 2 ** (p["slide_oct"] * t)
+        if p["vib"]:
+            f *= 1 + p["vib"] * math.sin(2 * math.pi * 14 * k / FRAME_HZ)
+        row = {v: _off() for v in SID_VOICES}
+        row["filter"] = _sid_filter_off()
+        held = int(k < n - 1)
+        if wave == "noise":
+            fn = sid_freq(max(f, 30.0) * 2.0)
+        else:
+            fn = sid_freq(f)
+            want.append(f)
+        pw = int(round(p["duty"] * 4095)) if wave == "pulse" else 2048
+        if wave == "pulse" and p["preset"] == "teleport":
+            pw = int(2048 + 1800 * math.sin(2 * math.pi * 3 * t))
+        v1 = dict(adsr, on=held, key=int(k == 0), wave=wave, freq=fn, pw=max(0, min(4095, pw)),
+                  ring=ring, sync=sync, filt=int(wave == "noise"))
+        row["v1"] = v1
+        if ring or sync:
+            row["v3"] = {"on": 0, "freq": sid_freq(f * ratio), "wave": "tri", "pw": 2048}
+        if wave == "noise":
+            row["filter"] = {"fc": max(0, min(2047, int(round(1400 * (1 - t) ** 2)) + 60)), "res": res_q,
+                             "mode": "lp", "vol": 15}
+        frames.append(row)
+    return frames, want
+
+
+def sid_jingle(seed, base):
+    """Seeded fanfare in the C64 style: voice 1 a pulse lead with a pulse-width
+    sweep, voice 2 a sawtooth bass through the resonant low-pass, voice 3
+    multiplexed (two noise frames for a hat on each eighth, then a triangle a
+    diatonic third below the lead); ends on the tonic."""
+    r = base.Rng(seed, "chip", "sid", "jingle")
+    tonic = 60 + r.range(0, 11)
+    shape = list(r.pick(JINGLE_SHAPES)) + [r.pick((7, 12))]
+    bpm = r.pick((132, 144, 160, 176))
+    fc0 = r.range(500, 1100)
+    res_q = r.range(8, 15)
+    fpb = int(round(FRAME_HZ * 60.0 / bpm / 2))
+    notes = [(d, 4 if i == len(shape) - 1 else r.pick((1, 1, 2))) for i, d in enumerate(shape)]
+
+    def third_below(d):
+        semis = d % 12
+        idx = min(range(7), key=lambda i: abs(MAJOR[i] - semis))
+        return (d - semis) + MAJOR[(idx - 2) % 7] - (12 if idx < 2 else 0)
+
+    frames, want = [], []
+    fr = 0
+    for i, (d, ln) in enumerate(notes):
+        lm, hm = tonic + 12 + d, tonic + third_below(d)
+        bm = tonic - 24 + (0 if i == len(notes) - 1 or d % 12 in (0, 4) else 7 if d % 12 in (7, 11, 2) else 5)
+        nf = ln * fpb
+        for k in range(nf):
+            held = int(k < nf - 1)
+            fl, fb, fh = (440.0 * 2 ** ((m - 69) / 12.0) for m in (lm, bm, hm))
+            row = {"v1": {"on": held, "key": int(k == 0), "wave": "pulse", "freq": sid_freq(fl),
+                          "pw": int(1024 + 900 * math.sin(2 * math.pi * fr / 48.0)), "a": 1, "d": 6, "s": 10, "r": 4,
+                          "ring": 0, "sync": 0, "filt": 0, "midi": lm},
+                   "v2": {"on": held, "key": int(k == 0), "wave": "saw", "freq": sid_freq(fb), "pw": 2048,
+                          "a": 0, "d": 5, "s": 8, "r": 3, "ring": 0, "sync": 0, "filt": 1, "midi": bm}}
+            want += [fl, fb]
+            nk = k % fpb
+            if nk < 2:
+                row["v3"] = {"on": 1, "key": int(nk == 0), "wave": "noise", "freq": sid_freq(3000.0), "pw": 2048,
+                             "a": 0, "d": 1, "s": 0, "r": 0, "ring": 0, "sync": 0, "filt": 0}
+            else:
+                row["v3"] = {"on": int(nk < fpb - 1), "key": int(nk == 2), "wave": "tri", "freq": sid_freq(fh),
+                             "pw": 2048, "a": 0, "d": 4, "s": 6, "r": 2, "ring": 0, "sync": 0, "filt": 0, "midi": hm}
+                want.append(fh)
+            row["filter"] = {"fc": max(0, min(2047, fc0 + int(500 * (1 - k / float(nf))))), "res": res_q,
+                             "mode": "lp", "vol": 15}
+            frames.append(row)
+            fr += 1
+    params = {"preset": "jingle", "tonic": base.note_name(tonic), "bpm": bpm, "cutoff": fc0, "resonance": res_q,
+              "notes": [base.note_name(tonic + 12 + d) for d, _ in notes], "eighths": [ln for _, ln in notes]}
+    return params, frames, want
+
+
+def sid_check(frames):
+    """Every register value inside the SID's limits."""
+    bad = []
+    for k, row in enumerate(frames):
+        if set(row) != set(SID_VOICES) | {"filter"}:
+            bad.append("frame %d: registers %s" % (k, sorted(row)))
+            continue
+        for v in SID_VOICES:
+            x = row[v]
+            if "freq" in x and not (isinstance(x["freq"], int) and 0 <= x["freq"] <= 65535):
+                bad.append("frame %d %s: freq %s" % (k, v, x["freq"]))
+            if not x["on"]:
+                continue
+            ok = (x.get("wave") in SID_WAVES and 0 <= x.get("pw", -1) <= 4095
+                  and all(isinstance(x.get(e), int) and 0 <= x[e] <= 15 for e in "adsr")
+                  and x.get("ring") in (0, 1) and x.get("sync") in (0, 1) and x.get("filt") in (0, 1))
+            if not ok:
+                bad.append("frame %d %s: %s" % (k, v, x))
+                continue
+            if x["ring"] and x["wave"] != "tri":
+                bad.append("frame %d %s: ring mod needs the triangle" % (k, v))
+            if (x["ring"] or x["sync"]) and "freq" not in row[SID_MOD[v]]:
+                bad.append("frame %d %s: modulator %s has no frequency" % (k, v, SID_MOD[v]))
+        fl = row["filter"]
+        if not (0 <= fl.get("fc", -1) <= 2047 and 0 <= fl.get("res", -1) <= 15 and 0 <= fl.get("vol", -1) <= 15
+                and fl.get("mode") in ("lp", "bp", "hp")):
+            bad.append("frame %d filter: %s" % (k, fl))
+    return bad
+
+
+def sid_stats(frames, want):
+    tuned = [abs(cents(sid_hz(sid_freq(f)), f)) for f in want if f < sid_hz(65535)]
+    used = [v for v in SID_VOICES if any(r[v]["on"] for r in frames)]
+    return {"frames": len(frames), "seconds": round(len(frames) / float(FRAME_HZ), 3), "channels": used,
+            "max_cents_off": round(max(tuned), 2) if tuned else 0.0,
+            "mean_cents_off": round(sum(tuned) / len(tuned), 2) if tuned else 0.0,
+            "ring_or_sync": any(r[v].get("ring") or r[v].get("sync") for r in frames for v in SID_VOICES),
+            "breaks": len(sid_check(frames))}
+
+
+def sid(seed, preset, mutate, base):
+    """One seeded C64 SID sound: params, driver frames, check, stats."""
+    if preset == "jingle":
+        params, frames, want = sid_jingle(seed, base)
+    else:
+        res = base.sfx(seed, preset, mutate)
+        params = res["params"]
+        frames, want = sid_from_sfx(dict(res, seed=str(seed)), base)
+    return {"seed": str(seed), "chip": "SID", "params": params, "stats": sid_stats(frames, want),
+            "breaks": sid_check(frames)[:5], "frames": frames}
+
+
+def sid_range(n, preset, mutate, base):
+    return _range("SID", sid, n, preset, mutate, base)
+
+
+def render_sid(res, path, base, rate=None, events=None):
+    """Model the SID: 24-bit phase accumulators, the four waveforms, the 23-bit
+    noise LFSR, ring mod and hard sync, ADSR envelopes, the multimode filter
+    (Chamberlin state-variable), master volume and a DC high-pass."""
+    rate = rate or base.WAV_RATE
+    frames = res["frames"]
+    tail = int(0.25 * rate)
+    n = int(len(frames) * rate / FRAME_HZ) + tail
+    out = [0.0] * n
+    dt = 1.0 / rate
+    st = {v: {"acc": 0, "env": 0.0, "stage": "off", "lfsr": 0x7FFFF8, "noise": 0.0, "wrap": False} for v in SID_VOICES}
+    lo = bp = 0.0
+    hp_x = hp_y = 0.0
+    last = {v: _off() for v in SID_VOICES}
+    last["filter"] = _sid_filter_off()
+    for i in range(n):
+        fi = i * FRAME_HZ // rate
+        row = frames[fi] if fi < len(frames) else last
+        newframe = fi < len(frames) and (i * FRAME_HZ) % rate < FRAME_HZ
+        msb = {}
+        for v in SID_VOICES:
+            s, x = st[v], row[v]
+            step = int(x.get("freq", 0) * SID_CLOCK / rate)
+            old = s["acc"]
+            s["acc"] = (old + step) & 0xFFFFFF
+            s["wrap"] = s["acc"] < old
+            if (old >> 19) & 1 == 0 and (s["acc"] >> 19) & 1 or step >= 1 << 20:
+                for _ in range(max(1, step >> 20)):
+                    b = ((s["lfsr"] >> 22) ^ (s["lfsr"] >> 17)) & 1
+                    s["lfsr"] = ((s["lfsr"] << 1) | b) & 0x7FFFFF
+                s["noise"] = ((s["lfsr"] >> 15) & 0xFF) / 127.5 - 1.0
+            msb[v] = s["acc"] >> 23
+        for v in SID_VOICES:
+            if row[v].get("sync") and st[SID_MOD[v]]["wrap"]:
+                st[v]["acc"] = 0
+        unf = filt = 0.0
+        for v in SID_VOICES:
+            s, x = st[v], row[v]
+            if newframe:
+                if x["on"] and (x.get("key") or s["stage"] in ("off", "rel")):
+                    s["stage"] = "att"
+                elif not x["on"] and s["stage"] not in ("off", "rel"):
+                    s["stage"] = "rel"
+                if x["on"]:
+                    s["adsr"] = (x["a"], x["d"], x["s"], x["r"])
+            if s["stage"] == "off":
+                continue
+            a, d, su, rl = s["adsr"]
+            if s["stage"] == "att":
+                s["env"] += dt * 1000.0 / SID_ATTACK_MS[a]
+                if s["env"] >= 1.0:
+                    s["env"], s["stage"] = 1.0, "dec"
+            elif s["stage"] == "dec":
+                s["env"] = max(su / 15.0, s["env"] - dt * 1000.0 / SID_DECAY_MS[d] * max(0.15, s["env"]) * 2.5)
+            elif s["stage"] == "rel":
+                s["env"] -= dt * 1000.0 / SID_DECAY_MS[rl] * max(0.15, s["env"]) * 2.5
+                if s["env"] <= 0.001:
+                    s["env"], s["stage"] = 0.0, "off"
+                    continue
+            ph = s["acc"] / float(1 << 24)
+            w = x.get("wave", s.get("wave", "tri"))
+            s["wave"] = w
+            if w == "tri":
+                up = s["acc"] >> 23
+                if x.get("ring"):
+                    up ^= msb[SID_MOD[v]]
+                tv = ((s["acc"] >> 11) & 0xFFF) / 4095.0
+                y = (1.0 - tv if up else tv) * 2 - 1
+            elif w == "saw":
+                y = ph * 2 - 1
+            elif w == "pulse":
+                y = 1.0 if ph < x.get("pw", 2048) / 4096.0 else -1.0
+            else:
+                y = s["noise"]
+            y *= s["env"]
+            if x.get("filt"):
+                filt += y
+            else:
+                unf += y
+        fl = row["filter"]
+        fhz = min(sid_cutoff_hz(fl["fc"]), rate / 6.0)
+        f1 = 2 * math.sin(math.pi * fhz / rate)
+        q = 1.0 / (0.707 + fl["res"] / 15.0 * 1.7)
+        hi = filt - lo - q * bp
+        bp += f1 * hi
+        lo += f1 * bp
+        fo = {"lp": lo, "bp": bp, "hp": hi}[fl["mode"]]
+        mix = (unf + fo) * fl["vol"] / 15.0 / 3.0
+        hp_y = mix - hp_x + 0.995 * hp_y
+        hp_x = mix
+        out[i] = max(-1.0, min(1.0, hp_y))
+        if fi < len(frames):
+            last = {v: dict(frames[fi][v], on=0) for v in SID_VOICES}
+            last["filter"] = frames[fi]["filter"]
+    if events is not None:
+        _events(frames, [v for v in SID_VOICES if any(r[v]["on"] for r in frames)], base, events)
+    return base.write_wav(path, out, rate)
+
+
 CHIPS = {"NES": (nes, nes_range, render_nes), "GB": (gb, gb_range, render_gb),
-         "SNES": (snes, snes_range, render_snes), "GEN": (gen, gen_range, render_gen)}
+         "SNES": (snes, snes_range, render_snes), "GEN": (gen, gen_range, render_gen),
+         "SID": (sid, sid_range, render_sid)}

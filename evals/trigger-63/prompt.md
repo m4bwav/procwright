@@ -1,0 +1,1 @@
+My Commodore 64 homebrew needs seeded sound effects (laser, coin, explosion) and a short victory jingle that a real SID driver could play: pulse width, ADSR per voice, ring mod or hard sync, and filter cutoff sweeps across the three voices. Generate them from a seed, prove no register value breaks the SID's limits, and give me WAVs.
