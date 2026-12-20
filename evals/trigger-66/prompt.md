@@ -1,0 +1,1 @@
+My DOS game targets the AdLib card. I need seeded FM sound effects (jump, coin, explosion) and a short victory tune with drums, using only what the YM3812 can do: 2-operator patches, 10-bit F-numbers, the four OPL2 waveforms. Generate them from a seed, prove nothing breaks the chip's limits, and give me WAVs to audition.
