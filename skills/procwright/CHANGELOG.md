@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.105.0] · 2026-12-20
+- C-20261220-marsblue · `planet.py` sky: the dust Henyey-Greenstein asymmetry `gM` may now be an rgb triple (scalar still works); Mars set to (0.60, 0.70, 0.82), so ~1.5 um dust throws blue into a tighter forward lobe and a low sun gets a blue-white halo inside a butterscotch sky (Curiosity/Spirit sunsets). Away from the sun the sky is unchanged (sky_dir at cos -1..0 within 0.01). Moved outputs: Mars sky colours near the sun (ground, pano, profile skyMap/skyStates); every other archetype byte-identical. Reason: harvest-terrain follow-up, Mars blue sunset.
+
 ## [0.104.0] · 2026-12-20
 - C-20261220-dress · new `dress` command and `pcg.dress()`: furniture dressing by room role on any dungeon grid (file or `--gen`). Rooms are open-floor regions; entrance (holds S, else top-left), boss (farthest by path), treasure (next), the rest hall/barracks/library/storage/shrine/crypt. Centre items near the room middle, wall items against walls, torches in walls, rubble in corridors; a blocking item is placed only if all walkable cells stay connected and it is not in a doorway. Item glyphs are punctuation so lock/key letters stay. `dress_check` re-verifies independently; `--range` over 20 seeds of bsp, rogue, cave, sieve, lockkey, cyclic, mission, prefab, floorplan, walk: 0 rule breaks. No existing output changed. Reason: owner backlog item (child 119).
 
