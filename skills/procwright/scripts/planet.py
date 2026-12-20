@@ -54,7 +54,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -2530,6 +2530,7 @@ def colony_profile(arch, seed=1, width=1024, lat=None, lon=None, slice_n=256):
         sky = sky_dir(O, els, cos_th, sun_el) * star_rgb(STAR_T[st_cls])
         top, bot = tonemap(sky[0], 1.25), tonemap(sky[1], 1.25)
         top = np.maximum(top, 0.01); bot = np.maximum(bot, top * 0.8)
+    smap, sun = colony_sky_map(A, O, lat, lon)
     # colour from the ground the base stands on: a dry site ignores sea pixels in the patch
     dry = (np.asarray(ocean)[np.ix_(rr, cc)] <= 0.5).ravel()
     if dry[dry.size // 2] and dry.sum() >= 4:
@@ -2537,6 +2538,11 @@ def colony_profile(arch, seed=1, width=1024, lat=None, lon=None, slice_n=256):
     surf = np.median(patch_c, 0)
     rock = patch_c[steep >= np.quantile(steep, 0.8)].mean(0) if steep.size > 4 else surf * 0.85
     haze = float(1 - math.exp(-1.5 * tau))
+    # aerial perspective (Hillaire 2020): a horizontal path d at the ground crosses tau*d/H of the
+    # column, so the near ridge (~20 km) and far ridge (~60 km) fade toward the horizon colour
+    Hs = scale_height_km(A) if O is not None else 1.0
+    hz_near = 0.0 if O is None else float(1 - math.exp(-tau * 20.0 / Hs))
+    hz_far = 0.0 if O is None else float(1 - math.exp(-tau * 60.0 / Hs))
     # east-west slice through the site, ~400 km (one colony view), detrended and scaled to 0..1
     span = int(np.clip(400.0 / (A["px_km"] * max(math.cos(math.radians(lat)), 0.2)), 32, W // 4))
     sl = h[r, (c - span // 2 + np.arange(span)) % W].astype(float)
@@ -2563,8 +2569,11 @@ def colony_profile(arch, seed=1, width=1024, lat=None, lon=None, slice_n=256):
         rockTint=rgba(rock),
         craterDensity=round(float(np.clip(craters * 0.04, 0, 0.01)), 5),
         enableMountains=True,
-        mountainColor=rgba(rock * 0.6 * (1 - haze) + bot * haze, 1 - 0.5 * haze),
-        mountainFarColor=rgba(rock * 0.5 * (1 - haze) + bot * (0.4 + haze) / 1.4, 0.6),
+        mountainColor=rgba(rock * 0.6, 1 - hz_near),
+        mountainFarColor=rgba(rock * 0.5, 1 - hz_far),
+        hazeNear=round(hz_near, 4), hazeFar=round(hz_far, 4),
+        skyMapWidth=SKYMAP_W, skyMapHeight=SKYMAP_H, skyMapTopElevation=SKYMAP_TOP,
+        skyMap=smap, **sun,
         mountainHeight=round(float(np.clip(0.5 + 4.5 * local_km / (0.5 * A["relief_cap"]), 0.5, 5)), 3),
         mountainParallax=0.7,
         heightSlice=[round(float(x), 4) for x in hn],
@@ -2572,6 +2581,38 @@ def colony_profile(arch, seed=1, width=1024, lat=None, lon=None, slice_n=256):
                     g=A["g"], relief_cap_km=A["relief_cap"], slice_relief_km=round(rel_km, 3),
                     slice_span_km=round(span * A["px_km"] * math.cos(math.radians(lat)), 1),
                     sky_tau=round(tau, 4), version=VERSION))
+
+
+SKYMAP_W, SKYMAP_H, SKYMAP_TOP, SKYMAP_FOV = 48, 24, 55.0, 180.0
+
+
+def colony_sky_map(A, O, lat=0.0, lon=0.0, sun_el=None, sun_x=0.62):
+    """The colony sky as a small azimuth x elevation grid (Hillaire 2020's sky-view LUT, flattened
+    for a 2D side view): SKYMAP_FOV degrees of azimuth across, 0..SKYMAP_TOP degrees of elevation
+    up, horizon on the first row, flat sRGB 0-1 rgb, row-major. Brighter sun-side horizon, Mie halo
+    round the sun and a darker anti-sun side come from sky_dir. Also the sun disk: position in the
+    map, angular radius and an HDR linear colour (>1 so Bloom catches it). Airless: black sky."""
+    if sun_el is None:
+        sun_el = 16.0
+        if A.get("locked"):
+            sun_el = max(3.0, math.degrees(math.asin(np.clip(ll2v(math.radians(lat), math.radians(lon)) @ ll2v(0, 0), -1, 1))))
+    st_cls, st_r = SITE_STAR.get(A["name"], ("G", 0.27))
+    srgb = star_rgb(STAR_T[st_cls])
+    az = (np.linspace(0, 1, SKYMAP_W) - sun_x) * SKYMAP_FOV
+    el = np.linspace(0.3, SKYMAP_TOP, SKYMAP_H)
+    E, Z = np.meshgrid(np.radians(el), np.radians(az), indexing="ij")
+    se = math.radians(sun_el)
+    cos_th = np.sin(E) * math.sin(se) + np.cos(E) * math.cos(se) * np.cos(Z)
+    if O is None:
+        img = np.zeros((SKYMAP_H, SKYMAP_W, 3))
+        ext = np.ones(3)
+    else:
+        img = tonemap(sky_dir(O, np.degrees(E), cos_th, sun_el) * srgb, 1.25)
+        ext = np.exp(-O["tau"] * float(airmass(max(sun_el, 0.5))))
+    sun_lin = srgb * ext / max(float((srgb * ext).max()), 1e-6) * (6.0 if O is None else 2.0 + 4.0 * float(ext.mean()))
+    smap = [round(float(v), 4) for v in np.clip(img, 0, 1).reshape(-1)]
+    return smap, dict(sunAzimuth01=sun_x, sunElevation=round(float(sun_el), 3), sunRadiusDeg=st_r,
+                      sunColor=[round(float(v), 4) for v in sun_lin] + [round(float(np.clip((ext.mean() - 0.05) / 0.1, 0, 1)), 4)])
 
 
 def orbit_target(pl, ocean):
