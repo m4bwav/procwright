@@ -683,6 +683,14 @@ AUDIO = [
     ("apple2-hit-seed1", ["sfx", "--chip", "APPLE2", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
     ("apple2-blip-seed1", ["sfx", "--chip", "APPLE2", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("apple2-jingle-seed1", ["sfx", "--chip", "APPLE2", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
+    ("pcspk-jump-seed1", ["sfx", "--chip", "PCSPK", "--preset", "jump", "--seed", "1", "--mp4", "{out}"]),
+    ("pcspk-coin-seed1", ["sfx", "--chip", "PCSPK", "--preset", "coin", "--seed", "1", "--mp4", "{out}"]),
+    ("pcspk-laser-seed1", ["sfx", "--chip", "PCSPK", "--preset", "laser", "--seed", "1", "--mp4", "{out}"]),
+    ("pcspk-explosion-seed1", ["sfx", "--chip", "PCSPK", "--preset", "explosion", "--seed", "1", "--mp4", "{out}"]),
+    ("pcspk-powerup-seed1", ["sfx", "--chip", "PCSPK", "--preset", "powerup", "--seed", "1", "--mp4", "{out}"]),
+    ("pcspk-hit-seed1", ["sfx", "--chip", "PCSPK", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
+    ("pcspk-blip-seed1", ["sfx", "--chip", "PCSPK", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
+    ("pcspk-jingle-seed1", ["sfx", "--chip", "PCSPK", "--preset", "jingle", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-blip-seed1", ["sfx", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-select-seed1", ["sfx", "--preset", "select", "--seed", "1", "--mp4", "{out}"]),
     ("sfx-hurt-seed1", ["sfx", "--preset", "hurt", "--seed", "1", "--mp4", "{out}"]),
@@ -728,7 +736,7 @@ CATEGORIES = [
      ["rhythm", "chords", "melody"]),
     ("Audio", "Audio-Sfx", "Sound effects", "seeded retro sound effects, each with a player", ["sfx"]),
     ("Audio", "Audio-Chips", "Chip-era sound", "seeded sounds that obey one console or computer sound chip, "
-     "each with a player", ["chip-NES", "chip-GB", "chip-SNES", "chip-GEN", "chip-SID", "chip-APPLE2"]),
+     "each with a player", ["chip-NES", "chip-GB", "chip-SNES", "chip-GEN", "chip-SID", "chip-APPLE2", "chip-PCSPK"]),
     ("Visual", "Terrain-and-nature", "Terrain and nature", "noise, erosion, regions, roads, planets, "
      "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
                                     "poisson", "forest", "ecosim"]),

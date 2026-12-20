@@ -323,5 +323,49 @@ class TestChipAPPLE2(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout)["breaks"], 0)
 
 
+class TestChipPCSPK(unittest.TestCase):
+    def test_timer_formulas(self):
+        self.assertEqual(chip.pc_div(1193182.0 / 1000), 1000)          # f = PIT / divisor
+        self.assertEqual(chip.pc_div(1.0), 65535)                       # 16-bit divisor
+        self.assertLess(abs(chip.cents(chip.pc_hz(chip.pc_div(440.0)), 440.0)), 2)
+
+    def test_every_category_obeys_the_chip(self):
+        for pr in chip.CATEGORIES:
+            r = chip.pcspk_range(25, pr, 0.0, pcg)
+            self.assertEqual(r["breaks"], 0, pr)
+            self.assertGreaterEqual(r["distinct"], 20, pr)
+            self.assertEqual(r["channels"], ["spk"], pr)
+
+    def test_check_catches_illegal_values(self):
+        self.assertEqual(len(chip.pc_check([{"spk": {"on": 1}, "spk2": {"on": 1}}])), 1)
+        self.assertEqual(len(chip.pc_check([{"spk": {"on": 1, "mode": "tone", "div": 65536}}])), 1)
+        self.assertEqual(len(chip.pc_check([{"spk": {"on": 1, "mode": "pwm", "div": 16, "src": "noise",
+                                                     "hold": 1, "amp": 0.5}}])), 1)  # carrier audible
+        self.assertEqual(len(chip.pc_check([{"spk": {"on": 1, "mode": "fm"}}])), 1)
+
+    def test_noise_is_pwm_and_tones_cut_off(self):
+        ex = chip.pcspk(1, "explosion", 0.0, pcg)["frames"]
+        self.assertTrue(all(f["spk"]["mode"] == "pwm" for f in ex))
+        self.assertGreater(ex[0]["spk"]["amp"], ex[-1]["spk"]["amp"])
+        coin = chip.pcspk(1, "coin", 0.0, pcg)["frames"]
+        self.assertEqual(coin[0]["spk"]["mode"], "tone")
+
+    def test_deterministic_and_other_chips_unchanged(self):
+        a, b = chip.pcspk(7, "jingle", 0.0, pcg), chip.pcspk(7, "jingle", 0.0, pcg)
+        self.assertEqual(json.dumps(a, sort_keys=True), json.dumps(b, sort_keys=True))
+        tmp = tempfile.mkdtemp()
+        h = []
+        for i in range(2):
+            p = os.path.join(tmp, "%d.wav" % i)
+            ev = []
+            chip.render_pcspk(chip.pcspk(3, "jingle", 0.0, pcg), p, pcg, events=ev)
+            h.append(hashlib.sha1(open(p, "rb").read()).hexdigest())
+            self.assertIn("spk", {e["row"] for e in ev})
+        self.assertEqual(h[0], h[1])
+        out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "pcspk",
+                              "--preset", "hit", "--range", "5"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout)["breaks"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

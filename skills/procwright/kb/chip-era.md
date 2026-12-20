@@ -47,6 +47,22 @@ Sources for the Apple II:
 - Jim Sather, "Understanding the Apple II" (Quality Software, 1983), chapter 7 (speaker toggle, cycle timing at 1.0205 MHz)
 - Paul Lutus, "Electric Duet" (1981), the two-voice speaker music routine (two counters in one loop, XOR output); later 1-bit engines (e.g. the ZX Spectrum beeper engines) use the same idea
 
+## IBM PC speaker (8253/8254 PIT channel 2) - `--chip PCSPK` since 0.89.0
+
+| Part | Limits the generator obeys |
+|---|---|
+| timer | Intel 8253 (8254 on the AT) clocked at 1193182 Hz (14.31818 MHz / 12); channel 2 in mode 3 gives a square f = 1193182 / d, d a 16-bit divisor (0 means 65536), so 18.2 Hz up to ultrasonic; tuning is fine (under 2 cents over 25 seeds) |
+| port 61h | bit 0 gates channel 2, bit 1 connects its output to the speaker; clearing them is the only "note off" |
+| voices and volume | one voice, one 50 % square (odd divisors make the high half one tick longer); no volume, envelope or noise in hardware |
+| PWM playback | channel 0 interrupts at a carrier rate (here PIT / 64 = 18.6 kHz) and each handler loads channel 2 as a one-shot whose high time is the sample level (1..63 ticks), so the cone averages a 6-bit sample; the carrier must stay above hearing and the CPU does little else (the "RealSound" approach) |
+
+Mapping choices (PCSPK): square, saw and sine all become the timer square; their volume curve cannot be followed, so a sound stops when the envelope falls under a quarter (the abrupt ending of many PC games). Noise sounds are PWM playback of a 16-bit Galois LFSR (taps 0xB400) held for a number of carrier periods set by the pitch, scaled by the envelope: the one way the speaker fades. Jingle: one timer voice that arpeggiates the chord once per 60 Hz segment on held notes (the usual trick for harmony on one square), a one-segment gap between notes, and a single PWM noise segment as a beat tick. Simplified in the renderer: the cone is a one-pole 10 kHz low-pass plus a DC high-pass; the interrupt latency jitter of real PWM playback and the 8254 read-back are ignored.
+
+Sources for the PC speaker:
+- Intel, "8253/8253-5 Programmable Interval Timer" datasheet (modes 0 and 3, 16-bit counters) and "8254 Programmable Interval Timer" datasheet
+- IBM, "Technical Reference: Personal Computer" (1981) and "Personal Computer AT Technical Reference" (1984): timer at 1.19318 MHz, channel 2 and port 61h to the speaker
+- Access Software's RealSound (1988-) and the PC-speaker PWM technique as documented in period demos and Ralf Brown's port list (port 61h, 40h-43h)
+
 ## Commodore 64 (MOS 6581 / 8580 SID) - `--chip SID` since 0.86.0
 
 | Part | Limits the generator obeys |

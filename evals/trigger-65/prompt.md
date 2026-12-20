@@ -1,0 +1,1 @@
+My retro DOS-style game only has the PC speaker. I need seeded sound effects (jump, coin, explosion) and a short victory tune that the 8253 timer and port 61h could really play, with the explosion done as PWM samples. Generate them from a seed, prove every divisor fits, and give me WAVs to audition.
