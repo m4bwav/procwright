@@ -128,5 +128,5 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 ## T-20261220-c119 trigger-78 (0.104.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-78 --ablation with-without` (furnish BSP rooms by role, prove no path blocked): with 1.00, without 0.00, +1.00 (6 runs, $1.97, 621 s). SKILL.md change: grid row names `dress`. Full suite 325 tests OK.
 
-## T-20261220-c120 trigger-79 (0.105.0)
+## T-20261220-c120 trigger-79 (0.106.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-79 --ablation with-without` (seeded seamless rain/wind/thunder/cricket loops with a waveform-position video): with 1.00, without 0.00, +1.00 (6 runs, $2.03, 740 s; one baseline run timed out at 300 s and scored 0). SKILL.md change: audio row names `ambience.py`. Full suite 331 tests OK.
