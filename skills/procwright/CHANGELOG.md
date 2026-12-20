@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.83.0] · 2026-12-19
+- planet.py 0.7.0 `profile`: the body in the colony sky (SKY_BODY) as `skyBodyArchetype`, `skyBodyRadiusDeg`, `skyBodyAzimuth01` (mirrored to the anti-sun side of the panorama), `skyBodyElevation` and `skyBodyTransmission` (line-of-sight exp(-tau X), Earth's Moon 0.59, airless 1). Unity lights it from the sun for the right phase. Reason: SpaceDeckBuilder2 sky research item 5.
+
 ## [0.82.0] · 2026-12-19
 - planet.py 0.6.0 `profile`: sky map and aerial haze for the colony backdrop. New fields `skyMap` (48x24 azimuth x elevation sRGB grid, 180 deg across, 0-55 deg up, horizon first, from `sky_dir` x star colour, Hillaire 2020 sky-view LUT flattened for a side view), `skyMapWidth/Height/TopElevation`, sun disk `sunAzimuth01`, `sunElevation`, `sunRadiusDeg`, `sunColor` (HDR linear, alpha = disk visibility: 0 under Venus or Titan haze), and `hazeNear`/`hazeFar` = 1-exp(-tau d/H) for 20 km and 60 km paths over the scale height, now carried in the mountain colour alphas (Moon 0/0, Earth 0.39/0.77, Mars 0.61/0.94, Venus 0.73/0.98). Other fields unchanged. Test: test_colony_sky_map. Reason: SpaceDeckBuilder2 sky/universe look, research note items 3+4.
 
