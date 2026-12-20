@@ -36,6 +36,21 @@ class TestHeyawake(unittest.TestCase):
                 self.assertTrue(complete)
                 self.assertEqual(sorted(found), sorted(brute(p["regions"], clues, 4, 4)), sd)
 
+    def test_shaded_clue_is_readable_on_answer_image(self):
+        lum = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+        for sd in range(40):
+            p = heyawake.generate(str(sd), 6, 6, "all")
+            shaded = [k for k in p["clues"] if p["solution"][p["regions"].index(int(k))]]
+            if shaded:
+                break
+        self.assertTrue(shaded)
+        img, W, _ = heyawake.pixels(p, True)
+        cell = p["regions"].index(int(shaded[0]))
+        x0, y0 = (cell % p["w"]) * 24 + 4, (cell // p["w"]) * 24 + 4
+        cols = {bytes(img[y][3 * x:3 * x + 3]) for y in range(y0, y0 + 10) for x in range(x0, x0 + 6)}
+        # the clue digit must stand far off the dark shading (40, 44, 60)
+        self.assertTrue(any(lum(c) - lum((40, 44, 60)) > 120 for c in cols))
+
     def test_check_catches_bad_answer(self):
         p = heyawake.generate("3", 6, 6)
         bad = copy.deepcopy(p)

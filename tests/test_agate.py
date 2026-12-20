@@ -55,5 +55,17 @@ class TestAgate(unittest.TestCase):
                 self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
 
 
+    def test_eyes_sit_in_outer_bands_and_leave_plain_slices_alone(self):
+        plain = agate.generate("4", 128)
+        eyed = agate.generate("4", 128, eyes=4)
+        self.assertEqual(plain["eyes"], [])
+        self.assertEqual(plain["hash"], eyed["hash"])
+        self.assertEqual(len(eyed["eyes"]), 4)
+        for x, y, r in eyed["eyes"]:
+            self.assertGreaterEqual(eyed["band"][y][x], 1)
+        self.assertNotEqual(agate.pixels(plain), agate.pixels(eyed))
+        self.assertEqual(agate.pixels(eyed), agate.pixels(agate.generate("4", 128, eyes=4)))
+
+
 if __name__ == "__main__":
     unittest.main()

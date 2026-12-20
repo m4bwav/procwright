@@ -27,7 +27,7 @@ import argparse, collections, hashlib, json, os, string, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pcg import Rng, search_count, write_png  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 NODES = 40000
 
 
@@ -284,7 +284,18 @@ def generate(seed, w=8, h=8, density=0.5, moves=40, regrows=6, layouts=4):
     p["region_count"] = len(set(reg))
     p["hash"] = hashlib.sha256(json.dumps([w, h, reg]).encode()).hexdigest()[:16]
     p["check"] = check(p)
+    p["solve_nodes"], p["grade"] = grade(reg, w, h)
     return p
+
+
+GRADES = ((50, "easy"), (180, "medium"))  # 8x8 seeds 1-30: thirds of the solve-node spread
+
+
+def grade(reg, w, h):
+    """Difficulty by search nodes a fresh solve needs to prove the answer unique (cap 2)."""
+    _, _, used = count_solutions(reg, w, h)
+    scale = used * 64 / (w * h)  # normalise to the 8x8 cut points
+    return used, next((g for cut, g in GRADES if scale <= cut), "hard")
 
 
 def check(p):
@@ -383,7 +394,7 @@ def render_png(items, path, gap=10):
 
 
 def summary(p):
-    return {k: p[k] for k in ("seed", "w", "h", "region_count", "repairs", "regrows", "nodes", "hash", "check")} | {
+    return {k: p[k] for k in ("seed", "w", "h", "region_count", "repairs", "regrows", "nodes", "solve_nodes", "grade", "hash", "check")} | {
         "shaded": sum(p["solution"])}
 
 
@@ -431,17 +442,17 @@ def main(argv=None):
                     print()
                     print(text(p, True))
                 s = summary(p)
-                print("norinori %s: %dx%d, %d regions, %d shaded, repairs %d, regrows %d, search nodes %d"
+                print("norinori %s: %dx%d, %d regions, %d shaded, repairs %d, regrows %d, search nodes %d, grade %s (%d)"
                       % (s["seed"], s["w"], s["h"], s["region_count"], s["shaded"], s["repairs"], s["regrows"],
-                         s["nodes"]))
+                         s["nodes"], s["grade"], s["solve_nodes"]))
             print("check: " + ("ok" if not p["check"] else "; ".join(p["check"])), file=sys.stderr)
             return 1 if p["check"] else 0
         if a.cmd == "sheet":
             ps = [generate("%s-%d" % (a.seed, i), a.width, a.height, a.density) for i in range(1, a.count + 1)]
             render_png([(p, s) for p in ps for s in (False, True)], a.png)
             for p in ps:
-                print("%-6s regions %2d repairs %3d regrows %2d %s" % (p["seed"], p["region_count"], p["repairs"],
-                                                                     p["regrows"],
+                print("%-6s regions %2d repairs %3d regrows %2d %-6s %s" % (p["seed"], p["region_count"], p["repairs"],
+                                                                     p["regrows"], p["grade"],
                                                                      "ok" if not p["check"] else "; ".join(p["check"])))
             return 1 if any(p["check"] for p in ps) else 0
         ps = [generate(str(sd), a.width, a.height, a.density) for sd in range(1, a.seeds + 1)]
@@ -453,7 +464,8 @@ def main(argv=None):
                "failed_checks": sum(bool(p["check"]) for p in ps), "distinct": len({p["hash"] for p in ps}),
                "regions_p50": p50([p["region_count"] for p in ps]), "repairs_p50": p50([p["repairs"] for p in ps]),
                "repairs_max": max(p["repairs"] for p in ps), "regrows_total": sum(p["regrows"] for p in ps),
-               "nodes_p50": p50([p["nodes"] for p in ps]), "nodes_max": max(p["nodes"] for p in ps)}
+               "nodes_p50": p50([p["nodes"] for p in ps]), "nodes_max": max(p["nodes"] for p in ps),
+               "grades": {g: sum(p["grade"] == g for p in ps) for g in ("easy", "medium", "hard")}}
         print(json.dumps(out, indent=1))
         return 1 if out["failed_checks"] else 0
     except ValueError as e:
