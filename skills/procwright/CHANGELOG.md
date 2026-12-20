@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.87.0] · 2026-12-20
+- planet.py 0.8.0: `profile` adds `skyStates`, the colony sky map and sun colour re-baked at sun elevations 4, -3 and -12 degrees (golden hour, civil twilight, night), so a side view can blend day into night as the planet turns. Tidally locked worlds get none: their sun does not move. Existing fields unchanged. Reason: SpaceDeckBuilder2 day/night sky (sky research item 6).
+
 ## [0.86.0] · 2026-12-20
 - `sfx --chip SID`: the Commodore 64 joins the chip-era catalog (scripts/chip.py 0.5.0). MOS 6581/8580 SID: 3 voices with a 16-bit frequency register (f = Fn x 1022727 / 2^24), triangle/saw/pulse/noise, 12-bit pulse width, 23-bit noise LFSR clocked by oscillator bit 19, ring mod (needs the triangle) and hard sync off the previous voice, 4-bit ADSR per voice gated by the driver, one multimode filter (11-bit cutoff, 4-bit resonance, LP/BP/HP) and 4-bit master volume. Square plays as pulse (teleport sweeps PW), saw as sawtooth (saw laser hard-synced to a silent voice 3), sine as a ring-modulated triangle, noise through the low-pass sweeping shut; jingle = pulse lead with PW sweep, filtered saw bass, voice 3 multiplexed between a noise hat and a triangle harmony. `sid_check` covers frequency, PW, ADSR, ring-needs-triangle, modulator frequency, filter and volume: 0 breaks over 25 seeds x 11 categories. Renderer simplifications in kb/chip-era.md (8580 cutoff curve, Chamberlin SVF). NES, GB, SNES and GEN outputs unchanged; tests/test_chip.py unknown-chip case now uses NOPE. Reason: owner series item 0b, next chip.
 
