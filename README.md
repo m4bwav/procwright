@@ -111,6 +111,15 @@ python agate.py gen --seed 4 --style geode --png geode.png
 python agate.py range --seeds 50
 ```
 
+## sprite.py: pixel-art sprites
+
+`skills/procwright/scripts/sprite.py` (standard library) makes seeded pixel characters, monsters and ships by the mirrored-mask method: a half template says which cells are always body, maybe body, or body-else-outline; the seed fills the maybes, the half is mirrored, stray islands are dropped and a dark outline is drawn round the body. Every sprite is checked (symmetric, one piece, closed outline, fill band).
+
+```
+python sprite.py sheet --seed 1 --count 16 --kind mix --png sprites.png
+python sprite.py range --kind monster --seeds 200
+```
+
 ## raygun.py: ray guns from parts
 
 `skills/procwright/scripts/raygun.py` (standard library) builds sci-fi guns from typed parts: a body with barrel, grip, core, sight and mod sockets, barrels with an emitter and mirrored fins, assembled by the same socket code as `creature`. Each part's stats are rolled, the roll quality sets the rarity and the best stat names the gun. Every run re-checks its gun.
