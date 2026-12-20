@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.77.1] · 2026-12-19
+- kb/planetary-terrain.md: learned terrain section (InfiniteDiffusion, arXiv 2512.08309; Earthbender, MIG 2025): what to borrow without a model (coarse-to-fine per-tile purity, band encoding, sketch as low band) and why procwright stays fractal. because: terrain harvest leftover, harvest id diffusion-terrain.
+
 ## [0.77.0] · 2026-12-19
 - pcg.py `scatter`: layered rock and plant scatter after Infinigen (Raistrick et al. 2023, BSD-3, method only). Four layers (boulder, tree, rock, shrub), each a Bridson set thinned by noise x slope mask x altitude band x share, with clearance from earlier layers and optional camera culling (`--camera x,y,heading --view --fov`); JSON reports placed, min spacing, max slope and starved layers, `--png` draws it. Seeds 1-6: all layers placed, spacing and slope limits held; held-out seed 7: plain Poisson puts 56% of trees where the masks forbid, scatter 0%. kb/placement-plants-buildings.md gains the method. Test test_scatter_layers. because: terrain harvest leftover, harvest id infinigen-scatter.
 
