@@ -444,6 +444,7 @@ RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, 
            "pcb": lambda out: render_pcb(out),
            "raygun": lambda out: render_raygun(out),
            "sprite": lambda out: render_sprite(out),
+           "icon": lambda out: render_icon(out),
            "agate": lambda out: render_agate(out),
            "agate-eyes": lambda out: render_agate(out, eyes=5),
            "norinori": lambda out: render_norinori(out),
@@ -622,6 +623,13 @@ def render_raygun(out):
 def render_sprite(out):
     """sprite.py (not pcg.py): sheet of 16 sprites (humanoid, monster, ship in turn), seeds 1-1 .. 1-16."""
     script = os.path.join(os.path.dirname(PCG), "sprite.py")
+    subprocess.run([sys.executable, script, "sheet", "--seed", "1", "--count", "16", "--kind", "mix", "--png", out],
+                   capture_output=True, check=True)
+
+
+def render_icon(out):
+    """icon.py (not pcg.py): sheet of 16 item icons (gem, potion, shield, sword in turn), seeds 1-1 .. 1-16."""
+    script = os.path.join(os.path.dirname(PCG), "icon.py")
     subprocess.run([sys.executable, script, "sheet", "--seed", "1", "--count", "16", "--kind", "mix", "--png", out],
                    capture_output=True, check=True)
 
@@ -822,9 +830,11 @@ CATEGORIES = [
      "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
                                     "poisson", "forest", "ecosim"]),
     ("Visual", "Patterns-and-space", "Patterns, tiles and space", "L-systems, tiles, automata, textures, "
-     "galaxies, constellations, creatures, circuit boards, ray guns and agates", ["lsys", "wfc", "autotile", "life", "texsynth",
+     "galaxies, constellations, creatures, circuit boards and agates", ["lsys", "wfc", "autotile", "life", "texsynth",
                                                "galaxy", "constellation", "creature", "dla", "spacecol", "pcb",
-                                               "raygun", "agate", "sprite"]),
+                                               "agate"]),
+    ("Visual", "Items-and-sprites", "Items and sprites", "pixel sprites, item icons and ray guns",
+     ["sprite", "icon", "raygun"]),
     ("Text", "Text", "Text and tables", "names, languages, verse, dialogue, quests, sagas, cards, loot "
      "and cocktails", ["grammar", "markov", "verse", "conlang", "history", "saga", "dialogue", "quest",
                        "affix", "loot", "pieces", "cards", "cocktail"]),
@@ -934,6 +944,7 @@ EXTRA_CMDS = {
     "pcb": ["python skills/procwright/scripts/pcb.py gen --seed 3 --png pcb.png"],
     "raygun": ["python skills/procwright/scripts/raygun.py sheet --seed 1 --count 8 --png raygun.png"],
     "sprite": ["python skills/procwright/scripts/sprite.py sheet --seed 1 --count 16 --kind mix --png sprite.png"],
+    "icon": ["python skills/procwright/scripts/icon.py sheet --seed 1 --count 16 --kind mix --png icon.png"],
     "agate": ["python skills/procwright/scripts/agate.py sheet --seed 1 --count 8 --png agate.png"],
     "agate-eyes": ["python skills/procwright/scripts/agate.py sheet --seed 1 --count 8 --eyes 5 --png agate-eyes.png"],
     "norinori": ["python skills/procwright/scripts/norinori.py sheet --seed 1 --count 4 --png norinori.png"],

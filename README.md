@@ -111,6 +111,15 @@ python agate.py gen --seed 4 --style geode --png geode.png
 python agate.py range --seeds 50
 ```
 
+## icon.py: item icons
+
+`skills/procwright/scripts/icon.py` (standard library) draws seeded 16x16 inventory icons: potions, swords, shields and gems. The seed picks each silhouette's parameters (bottle shape and fill level, blade and guard, shield outline and emblem, gem cut), the half drawing is mirrored and outlined, colours come per material and a rarity roll adds saturation, gold and socket gems. Every icon is checked (symmetric, one piece, closed outline, required parts).
+
+```
+python icon.py sheet --seed 1 --count 16 --kind mix --png icons.png
+python icon.py range --kind sword --seeds 200
+```
+
 ## sprite.py: pixel-art sprites
 
 `skills/procwright/scripts/sprite.py` (standard library) makes seeded pixel characters, monsters and ships by the mirrored-mask method: a half template says which cells are always body, maybe body, or body-else-outline; the seed fills the maybes, the half is mirrored, stray islands are dropped and a dark outline is drawn round the body. Every sprite is checked (symmetric, one piece, closed outline, fill band).
