@@ -1681,7 +1681,7 @@ class TestStarBattle(unittest.TestCase):
 
     def test_golden(self):
         golden = hashlib.sha256(json.dumps(pcg.star_battle(7), sort_keys=True).encode()).hexdigest()[:16]
-        self.assertEqual(golden, "4a00da1124ba82de")
+        self.assertEqual(golden, "d200de196179a792")
 
     def test_chunk_keeps_true_stars_whole(self):
         # region 0 is a row 0..3 with its true star at 0; cutting cell 1 must carry 2 and 3 along

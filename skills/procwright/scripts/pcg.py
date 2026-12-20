@@ -9354,18 +9354,26 @@ def star_battle(seed, n=8, s=1, tries=40, repairs=60, nodes=20000):
                 for d in _star_adj(n, c):
                     if reg[d] != r:
                         moves.append((c, reg[d]))
-            moved = False
-            while moves and not moved:
-                c, r2 = moves.pop(rng.below(len(moves)))
-                if reg[c] == r2:
-                    continue
+            # shuffled; take the first move by preference: one cell leaving >= 2 behind, then any chunk leaving
+            # >= 2, then anything (a region shrunk to its star alone is a free given, so it comes last)
+            order = []
+            while moves:
+                order.append(moves.pop(rng.below(len(moves))))
+            pick = None
+            for c, r2 in order:
                 chunk = _star_chunk(n, reg, c, true)
-                if chunk is not None:
-                    for e in chunk:
-                        reg[e] = r2
-                    moved = True
-            if not moved:
+                if chunk is None:
+                    continue
+                left = sum(1 for v in reg if v == reg[c]) - len(chunk)
+                rank = 0 if len(chunk) == 1 and left >= 2 else 1 if left >= 2 else 2
+                if pick is None or rank < pick[0]:
+                    pick = (rank, chunk, r2)
+                    if rank == 0:
+                        break
+            if pick is None:
                 break
+            for e in pick[1]:
+                reg[e] = pick[2]
     return None
 
 
