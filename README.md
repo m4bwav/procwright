@@ -54,6 +54,7 @@ python skills/procwright/scripts/pcg.py prefab --seed 3 --stats   # room prefabs
 python skills/procwright/scripts/pcg.py life --rule brian --seed 3 --png brain.png   # Life-like / Generations CA from a rule string, period detection
 python skills/procwright/scripts/pcg.py life --rule majority --fill 50 --wrap --rle caves.rle   # Larger than Life (range-r), hex B2/S34H, RLE in/out
 python skills/procwright/scripts/pcg.py autotile --gen cave --seed 3 --png tiles.png   # blob-47 tile index per wall cell, coverage of the 47 set
+python skills/procwright/scripts/pcg.py dress --gen bsp --seed 3 --png dressed.png    # furniture by room role: torches, tables, chests, throne; never blocks a path
 python skills/procwright/scripts/pcg.py streets --seed 1 --segments 800 --out city.png   # planar city road graph; blocks from faces
 python skills/procwright/scripts/pcg.py streets --seed 1 --lots --out town.png     # a floorplan building on every street lot, doors on the street
 python skills/procwright/scripts/pcg.py galaxy --seed 1 --stars 4000 --arms 3 --out galaxy.png   # spiral arms; --system ID for one star's planets
