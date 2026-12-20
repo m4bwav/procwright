@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pcg import Rng, search_count, write_png  # noqa: E402
 from norinori import nbrs, regions_of, connected, LETTERS  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 NODES = 60000
 
 
@@ -308,7 +308,8 @@ def pixels(p, solution, cs=24):
     for k, v in p["clues"].items():
         cell = reg.index(int(k))  # top-left cell of the room
         x0, y0 = (cell % w) * cs + 4, (cell // w) * cs + 4
-        col = (200, 60, 50) if solution and sol[cell] else (30, 60, 160)
+        # a clue in a shaded cell is drawn light on the dark fill (was red on navy, unreadable)
+        col = (255, 226, 120) if solution and sol[cell] else (30, 60, 160)
         for n, ch in enumerate(str(v)):
             bits = FONT[int(ch)]
             for b, on in enumerate(bits):

@@ -1,0 +1,1 @@
+For my puzzle book I need seeded Norinori puzzles (each region holds exactly two shaded cells, shaded cells form isolated dominoes) with exactly one solution each, and I want them sorted into easy, medium and hard by how much search a solver needs. Make a few, grade them, and show the spread over many seeds.

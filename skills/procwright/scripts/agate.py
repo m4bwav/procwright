@@ -26,7 +26,7 @@ import argparse, bisect, collections, hashlib, json, math, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pcg import Rng, write_png  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 INF = 1e20
 PALETTES = {  # (dark, light, rind)
     "carnelian": ((150, 40, 20), (245, 205, 160), (110, 80, 60)),
@@ -202,7 +202,7 @@ def _crystals(rng, band, nb, size):
     return seeds, owner, (cx, cy)
 
 
-def generate(seed, size=192, style="fort", palette="mix", warp=1.0):
+def generate(seed, size=192, style="fort", palette="mix", warp=1.0, eyes=0):
     if style not in STYLES:
         raise ValueError("style must be one of %s" % ", ".join(STYLES))
     if palette != "mix" and palette not in PALETTES:
@@ -228,7 +228,27 @@ def generate(seed, size=192, style="fort", palette="mix", warp=1.0):
     inside = sum(r.count(True) for r in mask)
     a["core_share"] = round(sum(r.count(nb) for r in band) / max(1, inside), 3)
     a["hash"] = hashlib.sha256(json.dumps(band).encode()).hexdigest()[:16]
+    a["eyes"] = _eyes(Rng(seed, "agate-eyes"), band, nb, size, eyes) if eyes else []
     return a
+
+
+def _eyes(rng, band, nb, size, count):
+    """Eye agate: small concentric spots in the outer bands, kept apart and inside the stone.
+    Separate stream, drawn over the bands, so --eyes 0 leaves every slice byte-identical."""
+    out, outer = [], max(1, nb // 3)
+    for _ in range(count * 40):
+        if len(out) >= count:
+            break
+        r = max(3, size // 24 + rng.below(max(1, size // 32)))
+        x, y = rng.range(r, size - 1 - r), rng.range(r, size - 1 - r)
+        if not 1 <= band[y][x] <= outer:
+            continue
+        if any(band[y + dy][x + dx] < 0 for dx, dy in ((r, 0), (-r, 0), (0, r), (0, -r))):
+            continue
+        if any(math.hypot(x - ex, y - ey) < r + er + 2 for ex, ey, er in out):
+            continue
+        out.append((x, y, r))
+    return out
 
 
 # ---------------------------------------------------------------- check
@@ -332,6 +352,12 @@ def pixels(a):
                     c = tuple(int(v * facet) for v in c)
             else:
                 c = cols[min(b, nb)]
+            for ex, ey, er in a.get("eyes", ()):
+                d = math.hypot(x - ex, y - ey)
+                if d <= er and b >= 0:
+                    k = int(d * 4 / er)  # four rings, dark pupil in the centre
+                    c = _mix(dark, light, (0.1, 0.9, 0.35, 0.75, 0.75)[k]) if k else (int(dark[0] * 0.6), int(dark[1] * 0.6), int(dark[2] * 0.6))
+                    break
             row += bytes(c)
         rows.append(row)
     return rows
@@ -366,6 +392,7 @@ def main(argv=None):
         s.add_argument("--palette", default="mix", help="mix or " + ", ".join(PALETTES))
         s.add_argument("--warp", type=float, default=1.0, help="band wobble, 0 = pure offset rings")
         s.add_argument("--size", type=int, default=192 if name != "range" else 96)
+        s.add_argument("--eyes", type=int, default=0, help="eye agate spots in the outer bands (0 = none)")
         if name == "gen":
             s.add_argument("--seed", default="1")
             s.add_argument("--json", action="store_true")
@@ -379,7 +406,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         if a.cmd == "gen":
-            g = generate(a.seed, a.size, a.style, a.palette, a.warp)
+            g = generate(a.seed, a.size, a.style, a.palette, a.warp, a.eyes)
             if a.png:
                 render_png([g], a.png, cols=1)
             s = summary(g)
@@ -389,13 +416,13 @@ def main(argv=None):
             print("check: " + ("ok" if not g["check"] else "; ".join(g["check"])), file=sys.stderr)
             return 1 if g["check"] else 0
         if a.cmd == "sheet":
-            gs = [generate("%s-%d" % (a.seed, i), a.size, a.style, a.palette, a.warp) for i in range(1, a.count + 1)]
+            gs = [generate("%s-%d" % (a.seed, i), a.size, a.style, a.palette, a.warp, a.eyes) for i in range(1, a.count + 1)]
             render_png(gs, a.png)
             for g in gs:
                 print("%-6s %-10s bands %2d core %.2f %s" % (g["seed"], g["palette"], g["bands"], g["core_share"],
                                                             "ok" if not g["check"] else "; ".join(g["check"])))
             return 1 if any(g["check"] for g in gs) else 0
-        gs = [generate(str(sd), a.size, a.style, a.palette, a.warp) for sd in range(1, a.seeds + 1)]
+        gs = [generate(str(sd), a.size, a.style, a.palette, a.warp, a.eyes) for sd in range(1, a.seeds + 1)]
         bands = sorted(g["bands"] for g in gs)
         out = {"seeds": a.seeds, "style": a.style, "failed_checks": sum(bool(g["check"]) for g in gs),
                "rerolls": sum(g["rerolls"] for g in gs), "distinct": len({g["hash"] for g in gs}),

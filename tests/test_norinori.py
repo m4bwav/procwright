@@ -53,6 +53,15 @@ class TestNorinori(unittest.TestCase):
             open(txt, "w").write(norinori.text(p))
             self.assertEqual(norinori.main(["solve", txt]), 0)
 
+    def test_grade_spreads_and_is_deterministic(self):
+        gs = set()
+        for sd in range(1, 13):
+            p = norinori.generate(str(sd), 8, 8)
+            self.assertIn(p["grade"], ("easy", "medium", "hard"))
+            self.assertEqual(norinori.grade(p["regions"], 8, 8), (p["solve_nodes"], p["grade"]))
+            gs.add(p["grade"])
+        self.assertGreaterEqual(len(gs), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

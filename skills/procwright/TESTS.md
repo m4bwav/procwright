@@ -115,3 +115,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261220-c112 trigger-74 (0.98.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-74 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $3.06, 814 s). SKILL.md change: Heyawake row (`scripts/heyawake.py`). tests/test_heyawake.py 5 OK; full suite 301 OK.
+
+## T-20261220-c113 trigger-75 (0.99.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-75 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.58, 924 s; one baseline run timed out at 300 s, scored 0). SKILL.md change: agate `--eyes`, norinori grade, raygun suffix, pcb `sheet` in the rows. Full suite 306 OK.

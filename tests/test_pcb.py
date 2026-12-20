@@ -57,3 +57,12 @@ class TestPcb(unittest.TestCase):
                                        "--parts", "8", "--png", out]), 0)
             with open(out, "rb") as f:
                 self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
+
+    def test_sheet_writes_png(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "s.png")
+            self.assertEqual(pcb.main(["sheet", "--count", "2", "--width", "32", "--height", "20",
+                                       "--parts", "5", "--png", out]), 0)
+            self.assertEqual(open(out, "rb").read(4)[1:], b"PNG")
+

@@ -444,6 +444,7 @@ RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, 
            "pcb": lambda out: render_pcb(out),
            "raygun": lambda out: render_raygun(out),
            "agate": lambda out: render_agate(out),
+           "agate-eyes": lambda out: render_agate(out, eyes=5),
            "norinori": lambda out: render_norinori(out),
            "lits": lambda out: render_lits(out),
            "heyawake": lambda out: render_heyawake(out),
@@ -617,10 +618,11 @@ def render_raygun(out):
                    capture_output=True, check=True)
 
 
-def render_agate(out):
-    """agate.py (not pcg.py): sheet of 8 fortification agates, seeds 1-1 .. 1-8."""
+def render_agate(out, eyes=0):
+    """agate.py (not pcg.py): sheet of 8 fortification agates, seeds 1-1 .. 1-8 (eyes > 0: eye agate)."""
     script = os.path.join(os.path.dirname(PCG), "agate.py")
-    subprocess.run([sys.executable, script, "sheet", "--seed", "1", "--count", "8", "--png", out],
+    extra = ["--eyes", str(eyes)] if eyes else []
+    subprocess.run([sys.executable, script, "sheet", "--seed", "1", "--count", "8", "--png", out] + extra,
                    capture_output=True, check=True)
 
 
@@ -924,6 +926,7 @@ EXTRA_CMDS = {
     "pcb": ["python skills/procwright/scripts/pcb.py gen --seed 3 --png pcb.png"],
     "raygun": ["python skills/procwright/scripts/raygun.py sheet --seed 1 --count 8 --png raygun.png"],
     "agate": ["python skills/procwright/scripts/agate.py sheet --seed 1 --count 8 --png agate.png"],
+    "agate-eyes": ["python skills/procwright/scripts/agate.py sheet --seed 1 --count 8 --eyes 5 --png agate-eyes.png"],
     "norinori": ["python skills/procwright/scripts/norinori.py sheet --seed 1 --count 4 --png norinori.png"],
     "lits": ["python skills/procwright/scripts/lits.py sheet --seed 1 --count 4 --png lits.png"],
     "heyawake": ["python skills/procwright/scripts/heyawake.py sheet --seed 1 --count 4 --png heyawake.png"],

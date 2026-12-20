@@ -20,10 +20,12 @@ import argparse, collections, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pcg import Rng, creature, creature_stats, write_png  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 STATS = ["damage", "rate", "range", "heat", "mass"]
 ROLL = 15  # each part's stat contribution is rolled within +-ROLL %
 RARITY = [(0.0, "common"), (0.35, "uncommon"), (0.6, "rare"), (0.8, "epic"), (0.93, "legendary")]
+RARITY_NAMES = [n for _, n in RARITY]
+SUFFIX = {"damage": "of Embers", "rate": "of Haste", "range": "of Reach", "heat": "of Frost", "mass": "of the Feather"}
 PREFIX = {"damage": "Searing", "rate": "Rapid", "range": "Longshot", "heat": "Cool-running", "mass": "Featherweight"}
 
 # s = base stats (damage, rate, range, heat, mass); higher heat and mass are worse.
@@ -106,8 +108,11 @@ def generate(seed, lib=None, budget=12):
     score = {k: stats[k] for k in ("damage", "rate", "range")}
     score["heat"], score["mass"] = -stats["heat"], -stats["mass"]
     best = max(STATS, key=lambda k: (score[k], -STATS.index(k)))
+    second = max((k for k in STATS if k != best), key=lambda k: (score[k], -STATS.index(k)))
     noun = {"body_pistol": "Blaster", "body_rifle": "Ray Rifle", "body_cannon": "Beam Cannon"}[c["nodes"][0]["part"]]
     gun = dict(c, stats=stats, quality=round(quality, 3), rarity=rarity, name="%s %s" % (PREFIX[best], noun))
+    if RARITY_NAMES.index(rarity) >= RARITY_NAMES.index("rare"):  # rare and up earn a suffix affix
+        gun["name"] += " " + SUFFIX[second]
     gun["check"] = check(gun, lib)
     return gun
 

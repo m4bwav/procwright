@@ -20,7 +20,7 @@ import argparse, heapq, json, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pcg import Rng, write_png  # noqa: E402
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 DIRS = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]  # 45-degree steps
 VIA_COST, TURN = 40, {0: 0, 1: 3, 2: 12}
 
@@ -331,7 +331,7 @@ def check(board):
 
 
 # ---------------------------------------------------------------- render
-def render_png(board, path, scale=8):
+def board_pixels(board, scale=8):
     w, h = board["width"], board["height"]
     W, H = w * scale, h * scale
     img = [bytearray(bytes((18, 82, 40)) * W) for _ in range(H)]
@@ -372,7 +372,27 @@ def render_png(board, path, scale=8):
     for part in board["parts"]:
         for x, y in part["pads"]:
             ring(c(x), c(y), 3, (225, 195, 85), (10, 30, 15))
+    return img, W, H
+
+
+def render_png(board, path, scale=8):
+    img, W, H = board_pixels(board, scale)
     write_png(path, W, H, img, rgb=True)
+
+
+def render_sheet(boards, path, scale=6, gap=8, cols=3):
+    """Several boards on one dark contact sheet, row-major."""
+    tiles = [board_pixels(b, scale) for b in boards]
+    cols = min(cols, len(tiles))
+    tw, th = max(t[1] for t in tiles), max(t[2] for t in tiles)
+    rows = (len(tiles) + cols - 1) // cols
+    W, H = cols * tw + (cols + 1) * gap, rows * th + (rows + 1) * gap
+    canvas = [bytearray(bytes((28, 30, 34)) * W) for _ in range(H)]
+    for k, (img, iw, ih) in enumerate(tiles):
+        ox, oy = gap + (k % cols) * (tw + gap), gap + (k // cols) * (th + gap)
+        for y in range(ih):
+            canvas[oy + y][3 * ox:3 * (ox + iw)] = img[y]
+    write_png(path, W, H, canvas, rgb=True)
 
 
 # ---------------------------------------------------------------- cli
@@ -380,7 +400,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="pcb.py", description=__doc__.split("\n")[0])
     ap.add_argument("--version", action="version", version=VERSION)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("gen", "range"):
+    for name in ("gen", "sheet", "range"):
         s = sub.add_parser(name)
         s.add_argument("--width", type=int, default=64)
         s.add_argument("--height", type=int, default=40)
@@ -391,6 +411,10 @@ def main(argv=None):
             s.add_argument("--seed", default="1")
             s.add_argument("--png")
             s.add_argument("--json", action="store_true")
+        elif name == "sheet":
+            s.add_argument("--seed", default="1", help="boards use seeds <seed>-1 .. <seed>-N")
+            s.add_argument("--count", type=int, default=6)
+            s.add_argument("--png", required=True)
         else:
             s.add_argument("--seeds", type=int, default=20)
     a = ap.parse_args(argv)
@@ -409,6 +433,17 @@ def main(argv=None):
                   f"{s['vias']} vias, {s['bends']} bends, wire {s['wire']}, best ordering {b['attempt']}")
             print("check: ok" if not probs else "check: FAIL\n  " + "\n  ".join(probs[:20]))
         return 1 if probs else 0
+    if a.cmd == "sheet":
+        bs = [generate("%s-%d" % (a.seed, i), **kw) for i in range(1, a.count + 1)]
+        render_sheet(bs, a.png)
+        bad = 0
+        for b in bs:
+            probs = check(b)
+            bad += bool(probs)
+            st = b["stats"]
+            print(f"{b['seed']} {st['routed']}/{st['nets']} nets, {st['vias']} vias, "
+                  f"wire {st['wire']}: {'ok' if not probs else 'FAIL'}")
+        return 1 if bad else 0
     rows, bad = [], 0
     for sd in range(1, a.seeds + 1):
         b = generate(str(sd), **kw)

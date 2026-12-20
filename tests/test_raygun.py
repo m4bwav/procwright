@@ -49,5 +49,15 @@ class TestRaygun(unittest.TestCase):
                 self.assertEqual(f.read(8), b"\x89PNG\r\n\x1a\n")
 
 
+    def test_rare_and_up_get_a_suffix_from_the_second_stat(self):
+        seen = set()
+        for sd in range(1, 60):
+            g = raygun.generate(str(sd))
+            has = any(g["name"].endswith(v) for v in raygun.SUFFIX.values())
+            self.assertEqual(has, g["rarity"] in ("rare", "epic", "legendary"), g["name"])
+            seen.add(has)
+        self.assertEqual(seen, {True, False})
+
+
 if __name__ == "__main__":
     unittest.main()
