@@ -81,6 +81,23 @@ Sources for the OPL2:
 - Ad Lib Inc., "Programmer's Guide" for the Ad Lib Music Synthesizer Card (1987): registers 20h-F5h, rhythm mode, port 388h
 - Jeffrey S. Lee, "Programming the AdLib/Sound Blaster FM Music Chips" (1992)
 
+## Sound Blaster 1.x/2.0 (OPL2 + DSP 8-bit PCM) - `--chip SB` since 0.91.0
+
+| Part | Limits the generator obeys |
+|---|---|
+| FM | the AdLib's YM3812 (OPL2), same limits as `--chip OPL2`, at ports 388h and base+8 |
+| DSP DAC | one mono 8-bit unsigned PCM stream, 128 = silence; a new sample cuts the one playing (no hardware mixing) |
+| rate | time constant TC = 256 - 1000000 / rate, one byte; DSP 1.xx/2.00 normal mode tops out near 23 kHz (TC <= 212 here), 4 kHz floor (TC >= 6) |
+| DMA | 8-bit single-cycle (command 14h), at most 64 KB per transfer (one DMA page) |
+| output | fixed output low-pass on the card, summed with the FM |
+
+Mapping choices (SB): tonal presets are the OPL2 mapping unchanged; noise presets (explosion, hit and any noise wave) are a seeded digitized noise burst (sample-and-hold LFSR at a falling pitch, envelope) at 8000, 11025, 15000 or 22050 Hz; the jingle is the OPL2 jingle with rhythm mode off and PCM kick and snare samples on the beats (the common split: music on FM, drums and effects on the DAC). Simplified: the output filter is a one-pole low-pass at 0.45 x the sample rate; no DMA start latency or speaker on/off click.
+
+Sources for the Sound Blaster:
+- Creative Labs, "Sound Blaster Series Hardware Programming Guide" (DSP commands 14h, 40h, D1h/D3h, time constant)
+- Creative Labs, "Developer Kit for Sound Blaster Series", 2nd ed. (1993)
+- The YM3812 sources under AdLib above
+
 ## Commodore 64 (MOS 6581 / 8580 SID) - `--chip SID` since 0.86.0
 
 | Part | Limits the generator obeys |

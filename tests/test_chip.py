@@ -415,5 +415,48 @@ class TestChipOPL2(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout)["breaks"], 0)
 
 
+class TestChipSB(unittest.TestCase):
+    def test_time_constant(self):
+        self.assertEqual(chip.sb_tc(22050), 211)
+        self.assertAlmostEqual(chip.sb_rate(156), 10000.0)
+
+    def test_every_category_obeys_the_chip(self):
+        for pr in chip.CATEGORIES:
+            r = chip.sb_range(25, pr, 0.0, pcg)
+            self.assertEqual(r["breaks"], 0, pr)
+            self.assertGreaterEqual(r["distinct"], 20, pr)
+
+    def test_check_catches_illegal_values(self):
+        res = chip.sb(1, "explosion", 0.0, pcg)
+        self.assertEqual(chip.sb_check(res["frames"], res["patches"], [[300]]), ["sample 0: not 8-bit unsigned"])
+        self.assertEqual(len(chip.sb_check(res["frames"], res["patches"], [[128] * 70000])), 1)
+        f = [dict(res["frames"][0], pcm=dict(res["frames"][0]["pcm"], tc=240))]
+        self.assertEqual(len(chip.sb_check(f, res["patches"], res["samples"])), 1)
+
+    def test_jingle_drums_on_pcm(self):
+        j = chip.sb(2, "jingle", 0.0, pcg)
+        self.assertIn("pcm", j["stats"]["channels"])
+        self.assertFalse(any(f["rhy"]["on"] for f in j["frames"]))
+        self.assertEqual(len(j["samples"]), 2)
+
+    def test_fm_part_matches_opl2_and_deterministic(self):
+        tmp = tempfile.mkdtemp()
+        a, b = os.path.join(tmp, "o.wav"), os.path.join(tmp, "s.wav")
+        chip.render_opl2(chip.opl2(4, "coin", 0.0, pcg), a, pcg)
+        chip.render_sb(chip.sb(4, "coin", 0.0, pcg), b, pcg)
+        self.assertEqual(open(a, "rb").read(), open(b, "rb").read())
+        h = []
+        for i in range(2):
+            p = os.path.join(tmp, "%d.wav" % i)
+            ev = []
+            chip.render_sb(chip.sb(3, "jingle", 0.0, pcg), p, pcg, events=ev)
+            h.append(hashlib.sha1(open(p, "rb").read()).hexdigest())
+            self.assertIn("pcm", {e["row"] for e in ev})
+        self.assertEqual(h[0], h[1])
+        out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "sb",
+                              "--preset", "hit", "--range", "5"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout)["breaks"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

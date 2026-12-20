@@ -13,7 +13,8 @@ GEN (Sega Genesis / Mega Drive: YM2612 6-channel 4-op FM + SN76489 PSG),
 SID (Commodore 64 MOS 6581/8580: 3 voices, ADSR, ring mod, hard sync, filter),
 APPLE2 (Apple II 1-bit speaker: counted delay loops, pulse-width volume, duet XOR),
 PCSPK (IBM PC speaker: 8253 PIT channel 2 square, PWM sample playback),
-OPL2 (AdLib YM3812: 9 channels x 2-op FM, 4 waveforms, rhythm mode).
+OPL2 (AdLib YM3812: 9 channels x 2-op FM, 4 waveforms, rhythm mode),
+SB (Sound Blaster 1.x/2.0: OPL2 FM + one 8-bit mono PCM DAC on DMA).
 Later chips plug into CHIPS (name -> one, range, render).
 
 NES 2A03 facts used (kb/chip-nes.md has the sources):
@@ -32,7 +33,7 @@ NES 2A03 facts used (kb/chip-nes.md has the sources):
 """
 import math
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 NES_CPU = 1789773.0
 FRAME_HZ = 60
 DUTIES = (0.125, 0.25, 0.5, 0.75)
@@ -2329,8 +2330,214 @@ def render_opl2(res, path, base, rate=None, events=None):
     return base.write_wav(path, out, rate)
 
 
+# ------------------------------------------------------------- Sound Blaster
+# Creative Sound Blaster 1.x/2.0 facts used (kb/chip-era.md has the sources:
+# Creative Labs "Sound Blaster Series Hardware Programming Guide", the
+# "Developer Kit for Sound Blaster Series" (1993), and the YM3812 sources):
+#   FM: the same YM3812 (OPL2) as the AdLib card, at 388h (and base+8).
+#   DSP: one mono 8-bit unsigned PCM DAC (128 = silence), fed by 8-bit DMA
+#            (command 14h, single-cycle). Rate from the time constant
+#            TC = 256 - 1000000 / rate (one byte); DSP 1.xx/2.00 play up to
+#            about 23 kHz (TC <= 212 here), 4 kHz minimum used (TC >= 6).
+#            One DMA transfer is at most 64 KB (one DMA page) and there is one
+#            PCM stream: a new sample cuts the one playing (no hardware mix).
+#   Output: the card's fixed output low-pass (simplified here to a one-pole
+#            at 0.45 x the sample rate), summed with the FM.
+#   Driver split used here: tonal sounds on the OPL2 (as `--chip OPL2`),
+#   noise sounds as seeded digitized PCM; the jingle plays FM lead, third and
+#   bass with PCM kick and snare samples instead of OPL rhythm mode.
+SB_MAX_TC = 212
+SB_MIN_TC = 6
+SB_RATES = (8000, 11025, 15000, 22050)
+
+
+def sb_tc(rate):
+    return 256 - int(round(1000000.0 / rate))
+
+
+def sb_rate(tc):
+    return 1000000.0 / (256 - tc)
+
+
+def _sb_noise_sample(r, dur, f0, slide, punch, tc):
+    """Seeded digitized noise burst: sample-and-hold LFSR at a falling pitch,
+    envelope, quantised to 8-bit unsigned."""
+    rate = sb_rate(tc)
+    n = max(8, int(dur * rate))
+    lfsr = 1 + r.below(0x7FFF)
+    held, acc, out = 0.0, 0.0, []
+    for i in range(n):
+        t = i / float(n)
+        f = max(40.0, f0 * 2 ** (slide * t)) * 8
+        acc += f / rate
+        while acc >= 1.0:
+            acc -= 1.0
+            bit = (lfsr ^ (lfsr >> 1)) & 1
+            lfsr = (lfsr >> 1) | (bit << 14)
+            held = 1.0 if lfsr & 1 else -1.0
+        env = (1 + punch * math.exp(-t * 20)) * (1 - t) ** 1.5 / (1.0 + punch)
+        out.append(max(0, min(255, 128 + int(round(127 * env * held)))))
+    return out
+
+
+def _sb_drum(kind, tc):
+    rate = sb_rate(tc)
+    n = int((0.18 if kind == "kick" else 0.14) * rate)
+    out, ph, lfsr = [], 0.0, 0x4A5
+    for i in range(n):
+        t = i / rate
+        if kind == "kick":
+            ph += (55 + 110 * math.exp(-t * 35)) / rate
+            v = math.exp(-t * 14) * math.sin(2 * math.pi * ph)
+        else:
+            bit = (lfsr ^ (lfsr >> 2)) & 1
+            lfsr = (lfsr >> 1) | (bit << 14)
+            ph += 190.0 / rate
+            v = math.exp(-t * 22) * (0.7 * (1.0 if lfsr & 1 else -1.0) + 0.3 * math.sin(2 * math.pi * ph))
+        out.append(max(0, min(255, 128 + int(round(120 * v)))))
+    return out
+
+
+def _sb_row(row, pcm):
+    r = dict(row)
+    r["pcm"] = pcm
+    return r
+
+
+def sb(seed, preset, mutate, base):
+    """One seeded Sound Blaster sound: OPL2 frames plus a PCM track."""
+    r = base.Rng(seed, "chip", "sb", preset)
+    if preset == "jingle":
+        params, patches, frames, want = opl_jingle(seed, base)
+        tc = sb_tc(r.pick(SB_RATES[1:]))
+        samples = [_sb_drum("kick", tc), _sb_drum("snare", tc)]
+        rows = []
+        for k, row in enumerate(frames):
+            rh = row["rhy"]
+            pcm = {"on": 0}
+            if rh.get("bd") or rh.get("sd"):
+                pcm = {"on": 1, "key": 1, "sample": 0 if rh.get("bd") else 1, "tc": tc}
+            rows.append(_sb_row(dict(row, rhy={"on": 0}), pcm))
+        frames = rows
+        params = dict(params, pcm_rate=round(sb_rate(tc)), drums="pcm kick + snare")
+    else:
+        res = base.sfx(seed, preset, mutate)
+        params = res["params"]
+        if params["wave"] == "noise":
+            patches = [_opl_patch("organ")]
+            tc = sb_tc(r.pick(SB_RATES))
+            smp = _sb_noise_sample(r, params["dur"], params["f0"], params["slide_oct"], params["punch"], tc)
+            samples = [smp]
+            n = max(2, int(round(params["dur"] * FRAME_HZ)))
+            frames, want = [], []
+            for k in range(n):
+                row = {c: _off() for c in OPL_CHANNELS}
+                row["rhy"] = {"on": 0}
+                pcm = {"on": 1, "key": int(k == 0), "sample": 0, "tc": tc}
+                if k == 0:
+                    pcm["crc"] = sum((i + 1) * v for i, v in enumerate(smp)) % 65521
+                frames.append(_sb_row(row, pcm))
+        else:
+            patches, frames, want = opl_from_sfx(dict(res, seed=str(seed)), base)
+            samples = []
+            frames = [_sb_row(f, {"on": 0}) for f in frames]
+    return {"seed": str(seed), "chip": "SB", "params": params, "patches": patches, "samples": samples,
+            "stats": sb_stats(frames, patches, samples, want), "breaks": sb_check(frames, patches, samples)[:5],
+            "frames": frames}
+
+
+def sb_check(frames, patches, samples):
+    """OPL2 limits on the FM part; one 8-bit PCM stream with a legal time
+    constant and DMA length on the DSP."""
+    bad = opl_check([{k: v for k, v in f.items() if k != "pcm"} for f in frames], patches)
+    for i, smp in enumerate(samples):
+        if not 1 <= len(smp) <= 65536:
+            bad.append("sample %d: %d bytes (one DMA page is 64 KB)" % (i, len(smp)))
+        if any(not isinstance(v, int) or not 0 <= v <= 255 for v in smp):
+            bad.append("sample %d: not 8-bit unsigned" % i)
+    for k, f in enumerate(frames):
+        p = f.get("pcm")
+        if not isinstance(p, dict):
+            bad.append("frame %d: no pcm" % k)
+        elif p.get("on") and not (SB_MIN_TC <= p.get("tc", -1) <= SB_MAX_TC and 0 <= p.get("sample", -1) < len(samples)):
+            bad.append("frame %d pcm: %s" % (k, p))
+        if f.get("rhy", {}).get("on"):
+            bad.append("frame %d: SB driver plays drums as PCM, not rhythm mode" % k)
+    return bad
+
+
+def sb_stats(frames, patches, samples, want):
+    st = opl_stats([{k: v for k, v in f.items() if k != "pcm"} for f in frames], patches, want)
+    tcs = sorted({f["pcm"]["tc"] for f in frames if f["pcm"].get("on")})
+    if tcs:
+        st["channels"] = st["channels"] + ["pcm"]
+    st.update(pcm_rates=[round(sb_rate(t)) for t in tcs], pcm_bytes=sum(len(s) for s in samples),
+              breaks=len(sb_check(frames, patches, samples)))
+    return st
+
+
+def sb_range(n, preset, mutate, base):
+    return _range("SB", sb, n, preset, mutate, base)
+
+
+class _Capture(object):
+    """Stand-in for pcg that keeps render_opl2's raw buffer instead of
+    writing it, so the FM part renders exactly as `--chip OPL2` does."""
+    def __init__(self, base):
+        self._b, self.buf = base, None
+
+    def __getattr__(self, k):
+        return getattr(self._b, k)
+
+    def write_wav(self, path, buf, rate=None):
+        self.buf = buf
+        return {}
+
+
+def render_sb(res, path, base, rate=None, events=None):
+    """OPL2 FM through render_opl2, plus the DSP: each PCM trigger plays its
+    8-bit sample at 1e6 / (256 - TC) Hz (zero-order hold, cutting the one
+    before), then the output low-pass, summed."""
+    rate = rate or base.WAV_RATE
+    frames = res["frames"]
+    cap = _Capture(base)
+    fm_res = dict(res, frames=[dict({k: v for k, v in f.items() if k != "pcm"}) for f in frames])
+    render_opl2(fm_res, path, cap, rate=rate, events=events)
+    fm = cap.buf
+    out = list(fm)
+    cur, pos, step, lp = None, 0.0, 0.0, 0.0
+    for i in range(len(out)):
+        fi = i * FRAME_HZ // rate
+        if fi < len(frames) and (i * FRAME_HZ) % rate < FRAME_HZ:
+            p = frames[fi]["pcm"]
+            if p.get("on") and p.get("key"):
+                cur, pos, step = res["samples"][p["sample"]], 0.0, sb_rate(p["tc"]) / rate
+                a = min(1.0, 2 * math.pi * 0.45 * sb_rate(p["tc"]) / rate)
+        v = 0.0
+        if cur is not None:
+            j = int(pos)
+            if j < len(cur):
+                v = (cur[j] - 128) / 128.0
+                pos += step
+            else:
+                cur = None
+            lp += a * (v - lp)
+        else:
+            lp *= 0.999
+        out[i] = fm[i] + 0.8 * lp
+    if events is not None:
+        for k, f in enumerate(frames):
+            p = f["pcm"]
+            if p.get("on") and p.get("key"):
+                ln = len(res["samples"][p["sample"]]) / sb_rate(p["tc"])
+                events.append({"t": k / float(FRAME_HZ), "d": ln, "row": "pcm",
+                               "label": "pcm %d" % p["sample"], "group": "drum", "midi": None})
+    return base.write_wav(path, out, rate)
+
+
 CHIPS = {"NES": (nes, nes_range, render_nes), "GB": (gb, gb_range, render_gb),
          "SNES": (snes, snes_range, render_snes), "GEN": (gen, gen_range, render_gen),
          "SID": (sid, sid_range, render_sid), "APPLE2": (apple2, apple2_range, render_apple2),
          "PCSPK": (pcspk, pcspk_range, render_pcspk),
-         "OPL2": (opl2, opl2_range, render_opl2)}
+         "OPL2": (opl2, opl2_range, render_opl2),
+         "SB": (sb, sb_range, render_sb)}
