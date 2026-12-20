@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.76.1] · 2026-12-19
+- avclip.py 0.1.1: on an ffmpeg without the drawtext filter (Homebrew's, built without freetype) the video drops its text labels and keeps the highlighting and playhead instead of failing with a broken pipe; the result carries a `warning`. Found when musicwright 0.1.63 vendored avclip and its macOS CI failed. Reason: musicwright adoption (HANDOFF item 0).
+
 ## [0.76.0] · 2026-12-19
 - planet.py `cubemap`: height (16-bit), albedo, emission and normal as six cube faces in Unity's order (+X,-X,+Y,-Y,+Z,-Z, DirectX face axes) plus a 6x1 strip for Unity's "horizontal line" import, and `--lod N` quadtree tiles (2^k x 2^k per face per level) for a zoom-in LOD sphere. Directions map to the equirect map exactly as SpaceDeckBuilder2's PlanetGlobe shader does (lon = atan2(x, -z), row 0 north), so a cube sampled with texCUBE matches the globe. A round trip back to equirect is written to <arch>_cubemap.json (mars w512: mean error 0.1-0.2% outside the pole rows). The normal faces keep the equirect tangent frame; rotate them before use as cube-space normals. Test test_cubemap_roundtrip. because: terrain harvest leftover (Hesiod ExportAsCubemap, GPU Gems 2 clipmaps), harvest id hesiod-cubemap.
 

@@ -34,7 +34,7 @@ import subprocess
 import sys
 import wave
 
-VERSION = "0.1.0"
+VERSION = "0.1.1"
 W, H = 640, 360
 X0, X1 = 70, 630          # plot area, x
 TOP, BOT = 74, 350        # roll / wave area, y
@@ -204,6 +204,20 @@ def frames(wav_samples, rate, events, view, fps, pad=0.0):
         yield now, bytes(cv.b)
 
 
+_DRAWTEXT = {}
+
+
+def has_drawtext(ff):
+    """True when this ffmpeg has the drawtext filter (some builds, e.g. Homebrew's, lack freetype)."""
+    if ff not in _DRAWTEXT:
+        try:
+            out = subprocess.run([ff, "-hide_banner", "-filters"], capture_output=True, text=True, timeout=30).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        _DRAWTEXT[ff] = " drawtext " in out
+    return _DRAWTEXT[ff]
+
+
 def render(wav, out, events=None, view="roll", title="", fps=30, pad=None):
     """Write out (MP4, H.264 yuv420p + AAC, faststart) from wav and its events."""
     ff = shutil.which("ffmpeg")
@@ -215,7 +229,7 @@ def render(wav, out, events=None, view="roll", title="", fps=30, pad=None):
         pad = max(0.0, 1.2 - len(samples) / float(rate)) + (0.3 if view == "wave" else 0.0)
     dur = len(samples) / float(rate)
     rows, rh, _ = _layout(events, dur)
-    chain = _text_filters(events, rows, rh, title, dur, view)
+    chain = _text_filters(events, rows, rh, title, dur, view) if has_drawtext(ff) else []
     vf = "[0:v]" + (",".join(chain) if chain else "null") + "[v]"
     cmd = [ff, "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H),
            "-r", str(fps), "-i", "pipe:0", "-i", wav, "-filter_complex", vf, "-map", "[v]", "-map", "1:a",
@@ -232,8 +246,11 @@ def render(wav, out, events=None, view="roll", title="", fps=30, pad=None):
         p.stdin.close()
     if p.wait() != 0 or not os.path.exists(out):
         raise RuntimeError("ffmpeg failed writing " + out)
-    return {"mp4": out, "frames": nf, "fps": fps, "seconds": round(dur, 3), "pad": round(pad, 3), "events": len(events),
-            "view": view, "bytes": os.path.getsize(out)}
+    res = {"mp4": out, "frames": nf, "fps": fps, "seconds": round(dur, 3), "pad": round(pad, 3), "events": len(events),
+           "view": view, "bytes": os.path.getsize(out)}
+    if not chain and (rows or title):
+        res["warning"] = "this ffmpeg has no drawtext filter (built without freetype): labels left off, highlighting kept"
+    return res
 
 
 def main(argv=None):
