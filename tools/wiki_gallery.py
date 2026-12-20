@@ -2,10 +2,10 @@
 """Render the wiki Gallery images from pcg.py output.
 
 Usage: python tools/wiki_gallery.py <wiki-clone>/images [--only NAME ...]
-Audio examples (AUDIO jobs) go to the sibling <wiki-clone>/audio folder as WAV,
-plus MP3 when ffmpeg is on PATH; the wiki links the MP3 (GitHub wikis strip
-<audio>/<video> tags, so a link to the file is what plays; see
-ai-docs/notes/2026-12-19-wiki-audio-players.md).
+Audio examples (AUDIO jobs) go to the sibling <wiki-clone>/audio folder as
+H.264+AAC MP4s made by pcg.py --mp4 (avclip.py: the video lights each note,
+chord, drum hit or waveform position as it plays). Needs ffmpeg. See
+ai-docs/notes/2026-12-19-wiki-audio-players.md for how the wiki shows them.
 
 Every image is a pcg.py run with a fixed seed, so a rerun on the same version
 gives the same files. Add a generator by adding one entry to JOBS: the name
@@ -616,40 +616,37 @@ SVG_RENDERS = {
 
 # (audio file stem, pcg.py args); "{out}" is the WAV path.
 AUDIO = [
-    ("rhythm-seed1", ["rhythm", "--seed", "1", "--wav", "{out}"]),
-    ("rhythm-seed2-dorian", ["rhythm", "--seed", "2", "--scale", "dorian", "--bars", "4", "--wav", "{out}"]),
-    ("chords-seed1", ["chords", "--seed", "1", "--wav", "{out}"]),
-    ("chords-seed3-minor", ["chords", "--seed", "3", "--minor", "--key", "A", "--wav", "{out}"]),
-    ("melody-seed1", ["melody", "--seed", "1", "--wav", "{out}"]),
-    ("melody-seed1-song", ["melody", "--seed", "1", "--song", "{out}"]),
-    ("sfx-coin-seed1", ["sfx", "--preset", "coin", "--seed", "1", "--wav", "{out}"]),
-    ("sfx-jump-seed1", ["sfx", "--preset", "jump", "--seed", "1", "--wav", "{out}"]),
-    ("sfx-laser-seed1", ["sfx", "--preset", "laser", "--seed", "1", "--wav", "{out}"]),
-    ("sfx-explosion-seed1", ["sfx", "--preset", "explosion", "--seed", "1", "--wav", "{out}"]),
-    ("sfx-powerup-seed1", ["sfx", "--preset", "powerup", "--seed", "1", "--wav", "{out}"]),
-    ("sfx-hit-seed1", ["sfx", "--preset", "hit", "--seed", "1", "--wav", "{out}"]),
-    ("sfx-blip-seed1", ["sfx", "--preset", "blip", "--seed", "1", "--wav", "{out}"]),
-    ("sfx-laser-mutate-seed7", ["sfx", "--preset", "laser", "--seed", "7", "--mutate", "0.8", "--wav", "{out}"]),
-    ("melody-seed3-minor-song", ["melody", "--seed", "3", "--minor", "--key", "A", "--bpm", "90", "--song", "{out}"]),
+    ("rhythm-seed1", ["rhythm", "--seed", "1", "--mp4", "{out}"]),
+    ("rhythm-seed2-dorian", ["rhythm", "--seed", "2", "--scale", "dorian", "--bars", "4", "--mp4", "{out}"]),
+    ("chords-seed1", ["chords", "--seed", "1", "--mp4", "{out}"]),
+    ("chords-seed3-minor", ["chords", "--seed", "3", "--minor", "--key", "A", "--mp4", "{out}"]),
+    ("melody-seed1", ["melody", "--seed", "1", "--mp4", "{out}"]),
+    ("melody-seed1-song", ["melody", "--seed", "1", "--song", "{wav}", "--mp4", "{out}"]),
+    ("sfx-coin-seed1", ["sfx", "--preset", "coin", "--seed", "1", "--mp4", "{out}"]),
+    ("sfx-jump-seed1", ["sfx", "--preset", "jump", "--seed", "1", "--mp4", "{out}"]),
+    ("sfx-laser-seed1", ["sfx", "--preset", "laser", "--seed", "1", "--mp4", "{out}"]),
+    ("sfx-explosion-seed1", ["sfx", "--preset", "explosion", "--seed", "1", "--mp4", "{out}"]),
+    ("sfx-powerup-seed1", ["sfx", "--preset", "powerup", "--seed", "1", "--mp4", "{out}"]),
+    ("sfx-hit-seed1", ["sfx", "--preset", "hit", "--seed", "1", "--mp4", "{out}"]),
+    ("sfx-blip-seed1", ["sfx", "--preset", "blip", "--seed", "1", "--mp4", "{out}"]),
+    ("sfx-laser-mutate-seed7", ["sfx", "--preset", "laser", "--seed", "7", "--mutate", "0.8", "--mp4", "{out}"]),
+    ("melody-seed3-minor-song", ["melody", "--seed", "3", "--minor", "--key", "A", "--bpm", "90", "--song", "{wav}", "--mp4", "{out}"]),
 ]
 
 
 def render_audio(outdir, only):
-    """Render AUDIO jobs to WAV (+ MP3 if ffmpeg exists); returns failures."""
-    import shutil
+    """Render AUDIO jobs to MP4 (synced highlight video + AAC); returns failures."""
     bad = 0
     os.makedirs(outdir, exist_ok=True)
     for stem, args in AUDIO:
         if only and stem.split("-")[0] not in only:
             continue
-        wav = os.path.join(outdir, stem + ".wav")
-        r = subprocess.run([sys.executable, PCG] + [x.replace("{out}", wav) for x in args], capture_output=True, text=True)
-        ok = r.returncode == 0 and os.path.exists(wav)
-        if ok and shutil.which("ffmpeg"):
-            ok = subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", wav, "-b:a", "96k",
-                                 os.path.join(outdir, stem + ".mp3")]).returncode == 0
-            if ok:
-                os.remove(wav)   # the wiki commits MP3s only
+        wav, mp4 = os.path.join(outdir, stem + ".tmp.wav"), os.path.join(outdir, stem + ".mp4")
+        r = subprocess.run([sys.executable, PCG] + [x.replace("{out}", mp4).replace("{wav}", wav) for x in args],
+                           capture_output=True, text=True)
+        ok = r.returncode == 0 and os.path.exists(mp4)
+        if os.path.exists(wav):
+            os.remove(wav)       # the wiki commits MP4s only
         bad += not ok
         print(("ok  " if ok else "FAIL") + " audio/" + stem + ("" if ok else " " + r.stderr[-300:]))
     return bad

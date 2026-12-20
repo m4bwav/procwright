@@ -46,7 +46,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.72.0"
+VERSION = "0.74.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -2865,7 +2865,7 @@ def sfx_range(n, preset, mutate=0.0):
             "waves": dict(collections.Counter(x["params"]["wave"] for x in rows))}
 
 
-def render_rhythm_wav(res, path, bpm=110, loops=1, rate=WAV_RATE):
+def render_rhythm_wav(res, path, bpm=110, loops=1, rate=WAV_RATE, events=None):
     """Drums (by voice name: kick/snare/hat, other names a tom) plus the melody
     notes; one step is a sixteenth at `bpm` when steps=16 (a bar is 4 beats)."""
     step = 4 * 60.0 / bpm / res["steps"]
@@ -2880,12 +2880,37 @@ def render_rhythm_wav(res, path, bpm=110, loops=1, rate=WAV_RATE):
             for i, c in enumerate(pat):
                 if c == "x":
                     _add_drum(buf, int((off + i) * step * rate), kind, 0.8 if kind != "hat" else 0.5, rate)
+                    _ev(events, (off + i) * step, step, name, name, "drum")
         for n in res["notes"]:
             _add_tone(buf, int((off + n["step"]) * step * rate), n["dur"] * step * 0.95, n["midi"], 0.3, rate)
+            _ev(events, (off + n["step"]) * step, n["dur"] * step * 0.95, n["note"], n["note"], "note", n["midi"])
     return write_wav(path, buf, rate)
 
 
-def render_chords_wav(res, path, bpm=80, beats=2, rate=WAV_RATE):
+def _wav_for(a):
+    """The WAV path to render: --wav if given, else a temp file next to --mp4."""
+    return a.wav or os.path.splitext(a.mp4)[0] + ".tmp.wav"
+
+
+def _mp4_out(a, res, events, view, title):
+    """Mux the rendered WAV with avclip.py's synced highlight video when --mp4 is set."""
+    if not getattr(a, "mp4", None):
+        return
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import avclip
+    wav = res["audio"]["wav"]
+    res["video"] = avclip.render(wav, a.mp4, events=events, view=view, title=title)
+    if not a.wav and wav.endswith(".tmp.wav"):
+        os.remove(wav)
+
+
+def _ev(events, t, d, row, label, group, midi=None):
+    """Record one sounding event (seconds) for the synced video (avclip.py)."""
+    if events is not None:
+        events.append({"t": t, "d": d, "row": row, "label": label, "group": group, "midi": midi})
+
+
+def render_chords_wav(res, path, bpm=80, beats=2, rate=WAV_RATE, events=None):
     """Each SATB chord held `beats` beats; the final chord twice as long."""
     beat = 60.0 / bpm
     durs = [beats * beat] * len(res["chords"])
@@ -2893,8 +2918,10 @@ def render_chords_wav(res, path, bpm=80, beats=2, rate=WAV_RATE):
     buf = [0.0] * int((sum(durs) + 0.2) * rate)
     t = 0.0
     for c, d in zip(res["chords"], durs):
-        for m in c["satb"]:
+        for v, m in enumerate(c["satb"]):
             _add_tone(buf, int(t * rate), d * 0.97, m, 0.22, rate)
+            _ev(events, t, d * 0.97, note_name(m), "SATB"[v], "note", m)
+        _ev(events, t, d, "chord", c["roman"], "chord")
         t += d
     return write_wav(path, buf, rate)
 
@@ -2991,32 +3018,39 @@ def melody_stats(res, prog):
             "span": max(ms) - min(ms)}
 
 
-def render_song_wav(prog, mel, path, bpm=100, voices="kick:4,snare:2:4,hat:8", rate=WAV_RATE):
+def render_song_wav(prog, mel, path, bpm=100, voices="kick:4,snare:2:4,hat:8", rate=WAV_RATE, events=None):
     """Song mode: chord pad (SATB, quiet) + bass an octave down + Euclidean
     drums (one bar per chord, the last bar drums only on beat 1) + the melody."""
     step = 60.0 / bpm / 4
     bars = len(prog["chords"])
     buf = [0.0] * int((bars * 16 * step + 0.6) * rate)
-    pats = [(_drum_kind(n), euclid(k, 16, rot)) for n, k, rot in parse_voices(voices)]
+    pats = [(n, _drum_kind(n), euclid(k, 16, rot)) for n, k, rot in parse_voices(voices)]
     for b, c in enumerate(prog["chords"]):
         s0 = int(b * 16 * step * rate)
         for m in c["satb"][:3]:
             _add_tone(buf, s0, 16 * step * 0.98, m, 0.07, rate)
         _add_tone(buf, s0, 16 * step * 0.9, c["satb"][3] - 12, 0.16, rate)
-        for kind, pat in pats:
+        _ev(events, b * 16 * step, 16 * step, "chord", c["roman"], "chord")
+        _ev(events, b * 16 * step, 16 * step * 0.9, "bass", note_name(c["satb"][3] - 12), "bass", c["satb"][3] - 12)
+        for name, kind, pat in pats:
             for i, ch in enumerate(pat):
                 if ch == "x" and (b < bars - 1 or i == 0):
                     _add_drum(buf, int((b * 16 + i) * step * rate), kind, 0.5 if kind != "hat" else 0.3, rate)
+                    _ev(events, (b * 16 + i) * step, step, name, name, "drum")
     for n in mel["notes"]:
         _add_tone(buf, int(n["step"] * step * rate), n["dur"] * step * 0.92, n["midi"], 0.3, rate)
+        _ev(events, n["step"] * step, n["dur"] * step * 0.92, n["note"], n["note"], "note", n["midi"])
     return write_wav(path, buf, rate)
 
 
-def render_melody_wav(mel, path, bpm=100, rate=WAV_RATE):
+def render_melody_wav(mel, path, bpm=100, rate=WAV_RATE, events=None):
     step = 60.0 / bpm / 4
     buf = [0.0] * int((mel["bars"] * 16 * step + 0.3) * rate)
+    for b, rn in enumerate(mel["roman"]):
+        _ev(events, b * 16 * step, 16 * step, "chord", rn, "chord")
     for n in mel["notes"]:
         _add_tone(buf, int(n["step"] * step * rate), n["dur"] * step * 0.92, n["midi"], 0.3, rate)
+        _ev(events, n["step"] * step, n["dur"] * step * 0.92, n["note"], n["note"], "note", n["midi"])
     return write_wav(path, buf, rate)
 
 
@@ -11146,6 +11180,7 @@ def main(argv=None):
     s.add_argument("--hits", type=int, help="melody onsets per bar (default: seeded)")
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one rhythm")
     s.add_argument("--wav", metavar="PATH", help="also render the drums and melody to a 16-bit mono WAV")
+    s.add_argument("--mp4", metavar="PATH", help="also write an H.264+AAC MP4 whose video lights each part as it plays (avclip.py, needs ffmpeg)")
     s.add_argument("--bpm", type=float, default=110)
 
     s = sub.add_parser("chords", help="functional-harmony chord progression (Markov over Roman numerals) voiced SATB with voice-leading checks")
@@ -11156,6 +11191,7 @@ def main(argv=None):
     s.add_argument("--cadence", default="authentic", help="|".join(sorted(CADENCES)))
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one progression")
     s.add_argument("--wav", metavar="PATH", help="also render the SATB chords to a 16-bit mono WAV")
+    s.add_argument("--mp4", metavar="PATH", help="also write an H.264+AAC MP4 whose video lights each part as it plays (avclip.py, needs ffmpeg)")
     s.add_argument("--bpm", type=float, default=80)
 
     s = sub.add_parser("sfx", help="seeded sfxr-style one-shot sound effect (coin, jump, laser, explosion, powerup, hit, blip); --wav renders it")
@@ -11164,6 +11200,7 @@ def main(argv=None):
     s.add_argument("--mutate", type=float, default=0.0, help="0..1: widen every preset range (0 = stay in the preset)")
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one sound")
     s.add_argument("--wav", metavar="PATH", help="render the sound to a 16-bit mono WAV")
+    s.add_argument("--mp4", metavar="PATH", help="also write an H.264+AAC MP4 whose video lights each part as it plays (avclip.py, needs ffmpeg)")
 
     s = sub.add_parser("melody", help="lead melody over a chords progression (chord tones on strong beats, arch contour, cadence); --song layers chords+drums+melody")
     s.add_argument("--seed", default="0")
@@ -11177,6 +11214,7 @@ def main(argv=None):
     s.add_argument("--range", type=int, metavar="N", help="stats over seeds 1..N instead of one melody")
     s.add_argument("--wav", metavar="PATH", help="render the melody alone to a 16-bit mono WAV")
     s.add_argument("--song", metavar="PATH", help="render chords + bass + drums + melody as one WAV")
+    s.add_argument("--mp4", metavar="PATH", help="also write an H.264+AAC MP4 whose video lights each part as it plays (avclip.py, needs ffmpeg)")
     s.add_argument("--voices", default="kick:4,snare:2:4,hat:8", help="drums for --song, name:hits[:rotation],...")
     s.add_argument("--bpm", type=float, default=100)
 
@@ -12370,8 +12408,10 @@ def main(argv=None):
             else:
                 res = rhythm(a.seed, **kw)
                 res["stats"] = rhythm_stats(res, a.low, a.high)
-                if a.wav:
-                    res["audio"] = render_rhythm_wav(res, a.wav, bpm=a.bpm)
+                if a.wav or a.mp4:
+                    ev = []
+                    res["audio"] = render_rhythm_wav(res, _wav_for(a), bpm=a.bpm, events=ev)
+                    _mp4_out(a, res, ev, "roll", "rhythm seed %s" % a.seed)
         except ValueError as e:
             p.error("rhythm: %s" % e)
         print(json.dumps(res))
@@ -12390,8 +12430,10 @@ def main(argv=None):
             else:
                 res = chords(a.seed, **kw)
                 res["stats"] = chords_stats(res)
-                if a.wav:
-                    res["audio"] = render_chords_wav(res, a.wav, bpm=a.bpm)
+                if a.wav or a.mp4:
+                    ev = []
+                    res["audio"] = render_chords_wav(res, _wav_for(a), bpm=a.bpm, events=ev)
+                    _mp4_out(a, res, ev, "roll", "chords %s seed %s" % (res["key"], a.seed))
         except ValueError as e:
             p.error("chords: %s" % e)
         print(json.dumps(res))
@@ -12401,8 +12443,9 @@ def main(argv=None):
                 res = sfx_range(a.range, a.preset, a.mutate)
             else:
                 res = sfx(a.seed, a.preset, a.mutate)
-                if a.wav:
-                    res["audio"] = render_sfx_wav(res, a.wav)
+                if a.wav or a.mp4:
+                    res["audio"] = render_sfx_wav(res, _wav_for(a))
+                    _mp4_out(a, res, [], "wave", "sfx %s seed %s" % (a.preset, a.seed))
         except ValueError as e:
             p.error("sfx: %s" % e)
         print(json.dumps(res))
@@ -12429,10 +12472,15 @@ def main(argv=None):
                 pr = chords(a.seed, **ck)
                 res = melody(a.seed, pr, **mk)
                 res["stats"] = melody_stats(res, pr)
-                if a.wav:
-                    res["audio"] = render_melody_wav(res, a.wav, bpm=a.bpm)
+                ev = []
+                if a.wav or (a.mp4 and not a.song):
+                    res["audio"] = render_melody_wav(res, _wav_for(a), bpm=a.bpm, events=ev)
                 if a.song:
-                    res["song"] = render_song_wav(pr, res, a.song, bpm=a.bpm, voices=a.voices)
+                    ev = []
+                    res["song"] = render_song_wav(pr, res, a.song, bpm=a.bpm, voices=a.voices, events=ev)
+                    res["audio"] = res["song"]
+                if a.mp4:
+                    _mp4_out(a, res, ev, "roll", "%s %s seed %s" % ("song" if a.song else "melody", res["key"], a.seed))
         except ValueError as e:
             p.error("melody: %s" % e)
         print(json.dumps(res))
