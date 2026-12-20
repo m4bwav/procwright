@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.88.0] · 2026-12-20
+- `sfx --chip APPLE2`: the Apple II 1-bit speaker joins the chip-era catalog (scripts/chip.py 0.6.0). No sound chip: every access to $C030 flips the cone, so the 6502 (1020484 Hz) makes each edge in a counted delay loop (A2_OVER 13 + 5 cycles a count, 16-bit count) and nothing else runs meanwhile. Tones are two counts (high half, low half); volume exists only as pulse width, so a fade narrows the high half; noise is a software 16-bit LFSR whose step delay follows the pitch; the jingle is a duet routine (two 8-bit counters in one 32-cycle loop, speaker flips when either runs out, XOR of two squares, f = CPU / (2 n 32)). `a2_check` rejects a second channel, counts outside 1..65535 (duet 1..255) and unknown modes; the renderer integrates the exact 1-bit edge stream per output sample, then a 7 kHz cone low-pass and DC high-pass. 0 breaks over 25 seeds x 11 categories; other chips unchanged. Wiki Generator-chip-APPLE2.
+
 ## [0.87.0] · 2026-12-20
 - planet.py 0.8.0: `profile` adds `skyStates`, the colony sky map and sun colour re-baked at sun elevations 4, -3 and -12 degrees (golden hour, civil twilight, night), so a side view can blend day into night as the planet turns. Tidally locked worlds get none: their sun does not move. Existing fields unchanged. Reason: SpaceDeckBuilder2 day/night sky (sky research item 6).
 

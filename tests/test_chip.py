@@ -275,5 +275,53 @@ class TestChipSID(unittest.TestCase):
         self.assertEqual(json.loads(out.stdout)["breaks"], 0)
 
 
+class TestChipAPPLE2(unittest.TestCase):
+    def test_loop_formulas(self):
+        self.assertEqual(chip.a2_half(1), 18)                          # 13 + 5 cycles per count
+        nh, nl = chip.a2_tone(1000.0, 0.5)
+        self.assertLess(abs(chip.cents(chip.a2_tone_hz(nh, nl), 1000.0)), 10)
+        self.assertEqual(chip.a2_duet_n(10.0), 255)                    # 8-bit duet counter
+        self.assertEqual(chip.a2_n(10 ** 9), 65535)
+
+    def test_every_category_obeys_the_chip(self):
+        for pr in chip.CATEGORIES:
+            r = chip.apple2_range(25, pr, 0.0, pcg)
+            self.assertEqual(r["breaks"], 0, pr)
+            self.assertGreaterEqual(r["distinct"], 20, pr)
+        self.assertEqual(chip.apple2_range(5, "jingle", 0.0, pcg)["channels"], ["bass", "lead"])
+        self.assertLess(chip.apple2_range(25, "jingle", 0.0, pcg)["max_cents_off"], 50)
+
+    def test_check_catches_illegal_values(self):
+        x = chip.apple2(2, "jingle", 0.0, pcg)
+        row = x["frames"][0]
+        self.assertEqual(len(chip.a2_check([dict(row, spk2={"on": 1})])), 1)     # one speaker
+        self.assertEqual(len(chip.a2_check([{"spk": dict(row["spk"], n1=256)}])), 1)
+        self.assertEqual(len(chip.a2_check([{"spk": {"on": 1, "mode": "tone", "nh": 0, "nl": 5}}])), 1)
+        self.assertEqual(len(chip.a2_check([{"spk": {"on": 1, "mode": "pwm"}}])), 1)
+
+    def test_fade_is_pulse_width(self):
+        fr = chip.apple2(1, "coin", 0.0, pcg)["frames"]
+        duty = [chip.a2_half(f["spk"]["nh"]) / float(chip.a2_half(f["spk"]["nh"]) + chip.a2_half(f["spk"]["nl"]))
+                for f in fr]
+        self.assertGreater(duty[0], duty[-1])
+        self.assertEqual(chip.apple2(1, "explosion", 0.0, pcg)["frames"][0]["spk"]["mode"], "noise")
+
+    def test_deterministic_and_other_chips_unchanged(self):
+        a, b = chip.apple2(7, "jingle", 0.0, pcg), chip.apple2(7, "jingle", 0.0, pcg)
+        self.assertEqual(json.dumps(a, sort_keys=True), json.dumps(b, sort_keys=True))
+        tmp = tempfile.mkdtemp()
+        h = []
+        for i in range(2):
+            p = os.path.join(tmp, "%d.wav" % i)
+            ev = []
+            chip.render_apple2(chip.apple2(3, "jingle", 0.0, pcg), p, pcg, events=ev)
+            h.append(hashlib.sha1(open(p, "rb").read()).hexdigest())
+            self.assertEqual({e["row"] for e in ev}, {"lead", "bass"})
+        self.assertEqual(h[0], h[1])
+        out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "pcg.py"), "sfx", "--chip", "apple2",
+                              "--preset", "hit", "--range", "5"], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(out.stdout)["breaks"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

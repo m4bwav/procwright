@@ -10,7 +10,8 @@ in its own module (Rng, sfx, write_wav, note_name) so seeds match pcg exactly.
 Chips: NES (Ricoh 2A03/2A07 APU, NTSC timing), GB (Game Boy DMG APU),
 SNES (S-SMP/SPC700 + S-DSP: 8 BRR sample voices, ADSR, noise, echo + FIR),
 GEN (Sega Genesis / Mega Drive: YM2612 6-channel 4-op FM + SN76489 PSG),
-SID (Commodore 64 MOS 6581/8580: 3 voices, ADSR, ring mod, hard sync, filter).
+SID (Commodore 64 MOS 6581/8580: 3 voices, ADSR, ring mod, hard sync, filter),
+APPLE2 (Apple II 1-bit speaker: counted delay loops, pulse-width volume, duet XOR).
 Later chips plug into CHIPS (name -> one, range, render).
 
 NES 2A03 facts used (kb/chip-nes.md has the sources):
@@ -29,7 +30,7 @@ NES 2A03 facts used (kb/chip-nes.md has the sources):
 """
 import math
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 NES_CPU = 1789773.0
 FRAME_HZ = 60
 DUTIES = (0.125, 0.25, 0.5, 0.75)
@@ -1513,6 +1514,271 @@ def render_sid(res, path, base, rate=None, events=None):
     return base.write_wav(path, out, rate)
 
 
+# ------------------------------------------------------------------ Apple II
+# Apple II speaker facts used (kb/chip-era.md has the sources):
+#   CPU 6502 at 1020484 Hz (NTSC, 14.31818 MHz / 14 with the long cycle).
+#   Speaker: one bit. Any access to $C030 flips the cone between in and out;
+#   there is no tone generator, no volume, no timer and no interrupt, so the
+#   CPU makes every edge itself in a counted delay loop and does nothing else
+#   while a sound plays (one sound at a time).
+#   Delay loop: LDA $C030 then a 16-bit count-down; each count costs 5 cycles
+#   (DEX 2 + BNE taken 3), the toggle and loop set-up A2_OVER cycles, so a
+#   high or low half lasts A2_OVER + 5 n cycles, n 1..65535.
+#   Volume: only by pulse width. A narrow pulse moves the cone less (its
+#   fundamental is ~sin(pi * duty)), so drivers fade a note by narrowing it.
+#   Two voices ("duet" routines): one loop of A2_DUET cycles counts down two
+#   8-bit counters and flips the speaker whenever either expires, so the
+#   output is the XOR of two square waves; f = CPU / (2 n A2_DUET), n 1..255.
+#   Noise: a software 16-bit LFSR stepped every A2_OVER + 5 n cycles; the
+#   speaker flips when the bit shifted out is 1.
+#   Speaker: a small paper cone driven through a transistor; modelled as a
+#   one-pole low-pass near 7 kHz plus a DC high-pass.
+A2_CPU = 1020484.0
+A2_OVER = 13
+A2_DUET = 32
+A2_MIN_N = 1
+A2_MAX_N = 65535
+A2_MODES = ("tone", "noise", "duet")
+
+
+def a2_half(n):
+    return A2_OVER + 5 * n
+
+
+def a2_n(cycles):
+    """Loop count for a half lasting `cycles` CPU cycles."""
+    return max(A2_MIN_N, min(A2_MAX_N, int(round((cycles - A2_OVER) / 5.0))))
+
+
+def a2_tone_hz(nh, nl):
+    return A2_CPU / (a2_half(nh) + a2_half(nl))
+
+
+def a2_duet_n(f):
+    return max(1, min(255, int(round(A2_CPU / (2.0 * A2_DUET * f)))))
+
+
+def a2_duet_hz(n):
+    return A2_CPU / (2.0 * A2_DUET * n)
+
+
+def a2_tone(f, duty):
+    """(nh, nl) for frequency f with the high half `duty` of the period."""
+    per = A2_CPU / f
+    nh = a2_n(per * duty)
+    nl = a2_n(per - a2_half(nh))
+    return nh, nl
+
+
+def a2_from_sfx(res, base):
+    """Driver segments (one per 60 Hz frame of CPU time) for one pcg.sfx
+    result: tones as a counted square wave whose high half narrows as the sound
+    fades (the only volume a 1-bit speaker has), saw as a thin 20 % pulse,
+    noise as a software LFSR whose step delay follows the pitch."""
+    p = res["params"]
+    n = max(2, int(round(p["dur"] * FRAME_HZ)))
+    frames, want = [], []
+    base_duty = {"square": p["duty"], "saw": 0.2, "sine": 0.5, "noise": 0.5}[p["wave"]]
+    base_duty = min(0.5, max(0.08, base_duty if base_duty <= 0.5 else 1 - base_duty))
+    for k in range(n):
+        t = k / float(n)
+        if p["arp"]:
+            f = p["f0"] * 2 ** (p["arp"][min(len(p["arp"]) - 1, int(t * len(p["arp"])))] / 12.0)
+        else:
+            f = p["f0"] * 2 ** (p["slide_oct"] * t)
+        if p["vib"]:
+            f *= 1 + p["vib"] * math.sin(2 * math.pi * 14 * k / FRAME_HZ)
+        amp = (1 - t) ** (0.6 + 1.5 * p["punch"])
+        f = max(40.0, min(8000.0, f))
+        if p["wave"] == "noise":
+            step = A2_CPU / (max(f, 30.0) * 4.0)
+            row = {"spk": {"on": 1, "mode": "noise", "n": a2_n(step), "duty": round(amp, 3)}}
+        else:
+            nh, nl = a2_tone(f, max(0.03, base_duty * amp))
+            row = {"spk": {"on": 1, "mode": "tone", "nh": nh, "nl": nl}}
+            want.append(f)
+        frames.append(row)
+    return frames, want
+
+
+def a2_jingle(seed, base):
+    """Seeded fanfare as a two-voice duet routine: lead and bass counters in one
+    loop, the speaker flipping when either runs out (XOR of two squares); a
+    one-frame rest between notes (the loop exits to fetch the next pair) and
+    the last note held. Lead stays below ~750 Hz, where 8-bit counters still
+    tune within a quarter tone."""
+    r = base.Rng(seed, "chip", "apple2", "jingle")
+    tonic = 55 + r.range(0, 11)
+    shape = list(r.pick(JINGLE_SHAPES)) + [r.pick((7, 12))]
+    bpm = r.pick((120, 132, 144, 160))
+    fpb = int(round(FRAME_HZ * 60.0 / bpm / 2))
+    notes = [(d, 4 if i == len(shape) - 1 else r.pick((1, 1, 2))) for i, d in enumerate(shape)]
+    frames, want = [], []
+    for i, (d, ln) in enumerate(notes):
+        lm = tonic + d
+        bm = tonic - 12 + (0 if i == len(notes) - 1 or d % 12 in (0, 4) else 7 if d % 12 in (7, 11, 2) else 5)
+        fl, fb = (440.0 * 2 ** ((m - 69) / 12.0) for m in (lm, bm))
+        nf = ln * fpb
+        for k in range(nf):
+            if k == nf - 1 and i < len(notes) - 1:
+                frames.append({"spk": {"on": 0}})
+                continue
+            frames.append({"spk": {"on": 1, "mode": "duet", "n1": a2_duet_n(fl), "n2": a2_duet_n(fb),
+                                   "midi1": lm, "midi2": bm}})
+            want += [fl, fb]
+    params = {"preset": "jingle", "tonic": base.note_name(tonic), "bpm": bpm,
+              "notes": [base.note_name(tonic + d) for d, _ in notes], "eighths": [ln for _, ln in notes]}
+    return params, frames, want
+
+
+def a2_check(frames):
+    """Every segment is something a counted loop on a 1-bit speaker can do."""
+    bad = []
+    for k, row in enumerate(frames):
+        if set(row) != {"spk"}:
+            bad.append("frame %d: one speaker only, got %s" % (k, sorted(row)))
+            continue
+        x = row["spk"]
+        if not x.get("on"):
+            continue
+        m = x.get("mode")
+        if m == "tone":
+            ok = all(isinstance(x.get(c), int) and A2_MIN_N <= x[c] <= A2_MAX_N for c in ("nh", "nl"))
+        elif m == "noise":
+            ok = isinstance(x.get("n"), int) and A2_MIN_N <= x["n"] <= A2_MAX_N and 0 <= x.get("duty", -1) <= 1
+        elif m == "duet":
+            ok = all(isinstance(x.get(c), int) and 1 <= x[c] <= 255 for c in ("n1", "n2"))
+        else:
+            ok = False
+        if not ok:
+            bad.append("frame %d spk: %s" % (k, x))
+    return bad
+
+
+def a2_stats(frames, want):
+    duet = any(r["spk"].get("mode") == "duet" for r in frames)
+    if duet:
+        tuned = [abs(cents(a2_duet_hz(a2_duet_n(f)), f)) for f in want]
+    else:
+        tuned = [abs(cents(a2_tone_hz(*a2_tone(f, 0.5)), f)) for f in want]
+    on = [r["spk"] for r in frames if r["spk"].get("on")]
+    return {"frames": len(frames), "seconds": round(len(frames) / float(FRAME_HZ), 3),
+            "channels": (["lead", "bass"] if duet else ["spk"]) if on else [],
+            "max_cents_off": round(max(tuned), 2) if tuned else 0.0,
+            "mean_cents_off": round(sum(tuned) / len(tuned), 2) if tuned else 0.0,
+            "min_duty": round(min((a2_half(x["nh"]) / float(a2_half(x["nh"]) + a2_half(x["nl"]))
+                                   for x in on if x["mode"] == "tone"), default=0.5), 3),
+            "breaks": len(a2_check(frames))}
+
+
+def apple2(seed, preset, mutate, base):
+    """One seeded Apple II speaker sound: params, driver segments, check, stats."""
+    if preset == "jingle":
+        params, frames, want = a2_jingle(seed, base)
+    else:
+        res = base.sfx(seed, preset, mutate)
+        params = res["params"]
+        frames, want = a2_from_sfx(dict(res, seed=str(seed)), base)
+    return {"seed": str(seed), "chip": "APPLE2", "params": params, "stats": a2_stats(frames, want),
+            "breaks": a2_check(frames)[:5], "frames": frames}
+
+
+def apple2_range(n, preset, mutate, base):
+    return _range("APPLE2", apple2, n, preset, mutate, base)
+
+
+def a2_edges(frames):
+    """Speaker flip times in CPU cycles, made by running each segment's loop for
+    one frame of CPU time (A2_CPU / 60 cycles); rests leave the cone still."""
+    seg = A2_CPU / FRAME_HZ
+    edges, t, lfsr = [], 0.0, 0xACE1
+    for k, row in enumerate(frames):
+        end = (k + 1) * seg
+        x = row["spk"]
+        if not x.get("on"):
+            t = end
+            continue
+        if x["mode"] == "tone":
+            hi, lo = a2_half(x["nh"]), a2_half(x["nl"])
+            while t < end:
+                edges.append(t)
+                t += hi
+                edges.append(t)
+                t += lo
+        elif x["mode"] == "noise":
+            step = a2_half(x["n"])
+            gate = x.get("duty", 1.0)
+            while t < end:
+                bit = lfsr & 1
+                lfsr = (lfsr >> 1) ^ (0xB400 if bit else 0)
+                # a fading noise skips flips: fewer edges, less cone travel
+                if bit and ((lfsr >> 3) & 0xFF) < 256 * gate:
+                    edges.append(t)
+                t += step
+        else:
+            c1 = c2 = 0
+            step = float(A2_DUET)
+            while t < end:
+                c1, c2 = c1 - 1, c2 - 1
+                flip = 0
+                if c1 <= 0:
+                    c1, flip = x["n1"], flip ^ 1
+                if c2 <= 0:
+                    c2, flip = x["n2"], flip ^ 1
+                if flip:
+                    edges.append(t)
+                t += step
+        t = max(t, end)
+    return edges
+
+
+def render_apple2(res, path, base, rate=None, events=None):
+    """The 1-bit stream integrated exactly per output sample (the share of each
+    sample the cone spends out), through the cone's one-pole low-pass and a DC
+    high-pass."""
+    rate = rate or base.WAV_RATE
+    frames = res["frames"]
+    edges = a2_edges(frames)
+    n = int(len(frames) * rate / FRAME_HZ) + int(0.1 * rate)
+    cyc = A2_CPU / rate
+    level = [0.0] * n
+    state, prev = -1.0, 0.0
+    for e in edges + [n * cyc]:
+        a, b = prev / cyc, min(e, n * cyc) / cyc
+        i = int(a)
+        while i < n and i < b:
+            lo, hi = max(a, i), min(b, i + 1)
+            level[i] += state * (hi - lo)
+            i += 1
+        prev, state = e, -state
+    out = [0.0] * n
+    g = 1 - math.exp(-2 * math.pi * 7000.0 / rate)
+    y = hp_x = hp_y = 0.0
+    for i in range(n):
+        y += g * (level[i] - y)
+        hp_y = y - hp_x + 0.995 * hp_y
+        hp_x = y
+        out[i] = max(-1.0, min(1.0, 0.6 * hp_y))
+    if events is not None:
+        if frames and frames[0]["spk"].get("mode") == "duet" or any(r["spk"].get("mode") == "duet" for r in frames):
+            for ch, key in (("lead", "midi1"), ("bass", "midi2")):
+                k = 0
+                while k < len(frames):
+                    m = frames[k]["spk"].get(key)
+                    if m is None:
+                        k += 1
+                        continue
+                    j = k + 1
+                    while j < len(frames) and frames[j]["spk"].get(key) == m:
+                        j += 1
+                    events.append({"t": k / float(FRAME_HZ), "d": (j - k) / float(FRAME_HZ), "row": ch,
+                                   "label": base.note_name(m), "group": "drum", "midi": None})
+                    k = j
+        else:
+            _events(frames, ["spk"], base, events)
+    return base.write_wav(path, out, rate)
+
+
 CHIPS = {"NES": (nes, nes_range, render_nes), "GB": (gb, gb_range, render_gb),
          "SNES": (snes, snes_range, render_snes), "GEN": (gen, gen_range, render_gen),
-         "SID": (sid, sid_range, render_sid)}
+         "SID": (sid, sid_range, render_sid), "APPLE2": (apple2, apple2_range, render_apple2)}
