@@ -48,7 +48,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.102.0"
+VERSION = "0.103.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -8501,6 +8501,10 @@ def kaku_solve(grid, clues, cap=2, nodes=20000):
     return [{c: m.bit_length() - 1 for c, m in f.items()} for f in found], done
 
 
+def _kaku_white(g):
+    return sum(r.count(".") for r in g)
+
+
 def kaku_pack(grid, val):
     rows = []
     for y, r in enumerate(grid):
@@ -8512,24 +8516,35 @@ def kaku_clues_of(grid, val):
     return {(d, k): sum(val[c] for c in cs) for d, k, cs in kaku_runs(grid)}
 
 
-def kakuro(seed, w=9, h=9, white=0.75, sym=False, tries=20, edits=60, nodes=3000):
-    """Layout -> digits -> run sums. While the sums allow a second filling, re-pick the digit of one cell where
-    the two fillings differ (any digit not already in its runs) and recompute the sums; a layout that will not
-    settle in `edits` repairs is dropped for a new one. Kept only when the search finds exactly one filling."""
+def kakuro(seed, w=9, h=9, white=0.75, sym=False, tries=20, edits=60, nodes=3000, min_white=0.35, loss=2):
+    """Layout -> digits -> run sums. While the sums allow a second filling: when the fillings differ in at most
+    4 cells (a 2x2 swap that digit changes only move around), blacken the differing cell that costs the fewest
+    white cells after cleanup (at most `loss`); otherwise re-pick the digit of one differing cell (any digit not
+    already in its runs). Layouts under `min_white` of the interior are redrawn (up to 50 times) and no
+    blackening may take the puzzle below it, so small puzzles no longer win just by settling first. A layout
+    that will not settle in `edits` repairs is dropped. Kept only when the search finds exactly one filling."""
     rng = Rng(seed, "kakuro")
+    floor = min_white * (w - 1) * (h - 1)
     for t in range(tries):  # `nodes` caps each uniqueness search; a layout that needs more is dropped
-        g = kaku_layout(rng, w, h, white, sym)
+        g = None
+        for _ in range(50):
+            cand = kaku_layout(rng, w, h, white, sym)
+            if g is None or _kaku_white(cand) > _kaku_white(g):
+                g = cand
+            if _kaku_white(g) >= floor:
+                break
         runs = kaku_runs(g)
         if not runs:
             continue
         val = kaku_fill(rng, g, runs)
         if val is None:
             continue
-        of = {}
-        for _, _, cs in runs:
-            for c in cs:
-                of.setdefault(c, []).append(cs)
         for e in range(edits + 1):
+            runs = kaku_runs(g)
+            of = {}
+            for _, _, cs in runs:
+                for c in cs:
+                    of.setdefault(c, []).append(cs)
             clues = kaku_clues_of(g, val)
             sols, done = kaku_solve(g, clues, 2, nodes)
             if not done:
@@ -8541,6 +8556,19 @@ def kakuro(seed, w=9, h=9, white=0.75, sym=False, tries=20, edits=60, nodes=3000
                         "solution": kaku_pack(g, val), "try": t, "edits": e,
                         "white": len(val)}
             diff = [c for c in sorted(val, key=lambda c: (c[1], c[0])) if sols[1][c] != sols[0][c]]
+            if len(diff) <= 4 and not sym:
+                best = None
+                for c in diff:
+                    g2 = [r[:] for r in g]
+                    g2[c[1]][c[0]] = "#"
+                    g2 = kaku_clean(g2)
+                    lost = len(val) - _kaku_white(g2)
+                    if best is None or lost < best[0]:
+                        best = (lost, g2)
+                if best[0] <= loss and len(val) - best[0] >= floor:
+                    g = best[1]
+                    val = {k: v for k, v in val.items() if g[k[1]][k[0]] == "."}
+                    continue
             c = rng.pick(diff)
             taken = {val[o] for cs in of[c] for o in cs if o != c}
             opts = [d for d in range(1, 10) if d not in taken and d != val[c]]
@@ -8601,10 +8629,10 @@ def kakuro_text(puz, blank=False):
     return "\n".join(out)
 
 
-def kakuro_range(n, w, h, white, sym, tries, edits):
+def kakuro_range(n, w, h, white, sym, tries, edits, min_white=0.35):
     br, made, distinct, ed, wh, rn = 0, 0, set(), [], [], []
     for sd in range(1, n + 1):
-        puz = kakuro(sd, w, h, white, sym, tries, edits)
+        puz = kakuro(sd, w, h, white, sym, tries, edits, min_white=min_white)
         if puz is None:
             continue
         made += 1
@@ -9229,7 +9257,26 @@ def _star_connected(n, cells):
     return len(seen) == len(cells)
 
 
-def star_regions(rng, n, s, stars):
+def _star_chunk(n, reg, c, true):
+    """Cells that leave c's region with c: c alone when the rest stays connected, else c plus every piece
+    cut off from the piece holding the region's true stars; None when those stars would be split."""
+    r = reg[c]
+    rest = set(e for e, v in enumerate(reg) if v == r and e != c)
+    keep = [e for e in rest if e in true]
+    if not keep:
+        return None
+    seen, todo = {keep[0]}, [keep[0]]
+    while todo:
+        e = todo.pop()
+        for d in _star_adj(n, e):
+            if d in rest and d not in seen:
+                seen.add(d); todo.append(d)
+    if any(e not in seen for e in keep):
+        return None
+    return [c] + sorted(rest - seen)
+
+
+def star_regions(rng, n, s, stars, pairings=20):
     """n regions holding s stars each: grow one patch per star by random frontier steps, then (s=2) merge
     touching patches in pairs; None when the pairing fails."""
     reg = [-1] * (n * n)
@@ -9253,15 +9300,20 @@ def star_regions(rng, n, s, stars):
         return reg
     k = len(stars)
     touch = [sorted({reg[d] for c, v in enumerate(reg) if v == r for d in _star_adj(n, c) if reg[d] != r}) for r in range(k)]
-    mate = [-1] * k
-    for r in sorted(range(k), key=lambda r: (len(touch[r]), rng.below(1000))):
-        if mate[r] != -1:
-            continue
-        opts = [q for q in touch[r] if mate[q] == -1 and q != r]
-        if not opts:
-            return None
-        q = opts[rng.below(len(opts))]
-        mate[r], mate[q] = q, r
+    for _ in range(pairings):  # greedy matching, fewest-neighbour patch first; retried in a new random order
+        mate = [-1] * k
+        for r in sorted(range(k), key=lambda r: (len(touch[r]), rng.below(1000))):
+            if mate[r] != -1:
+                continue
+            opts = [q for q in touch[r] if mate[q] == -1 and q != r]
+            if not opts:
+                break
+            q = opts[rng.below(len(opts))]
+            mate[r], mate[q] = q, r
+        if -1 not in mate:
+            break
+    else:
+        return None
     ids, out = {}, []
     for v in reg:
         key = min(v, mate[v])
@@ -9305,9 +9357,12 @@ def star_battle(seed, n=8, s=1, tries=40, repairs=60, nodes=20000):
             moved = False
             while moves and not moved:
                 c, r2 = moves.pop(rng.below(len(moves)))
-                r = reg[c]
-                if _star_connected(n, [e for e, v in enumerate(reg) if v == r and e != c]):
-                    reg[c] = r2
+                if reg[c] == r2:
+                    continue
+                chunk = _star_chunk(n, reg, c, true)
+                if chunk is not None:
+                    for e in chunk:
+                        reg[e] = r2
                     moved = True
             if not moved:
                 break
@@ -11703,6 +11758,7 @@ def main(argv=None):
     s.add_argument("--sym", action="store_true", help="180-degree rotational symmetry of the layout")
     s.add_argument("--tries", type=int, default=20)
     s.add_argument("--edits", type=int, default=60, help="digit re-picks per layout to remove a second filling")
+    s.add_argument("--min-white", type=float, default=0.35, dest="min_white", help="smallest white share of the interior to keep (0 = any size)")
     s.add_argument("--blank", action="store_true", help="text render without the digits")
     s.add_argument("--solve", help="puzzle JSON (solution rows with '#' for black, any other char white; clues list) to count fillings of")
     s.add_argument("--json", action="store_true")
@@ -12178,13 +12234,13 @@ def main(argv=None):
             print(json.dumps({"solutions": len(sols), "unique": len(sols) == 1 and done, "search_complete": done,
                               "solution": kaku_pack(g, sols[0]) if sols else None}))
             return 0 if len(sols) == 1 and done else 1
-        if a.width < 3 or a.height < 3 or not 0 < a.white < 1:
-            p.error("kakuro: need a map at least 3x3 and 0 < --white < 1")
+        if a.width < 3 or a.height < 3 or not 0 < a.white < 1 or not 0 <= a.min_white < 1:
+            p.error("kakuro: need a map at least 3x3, 0 < --white < 1 and 0 <= --min-white < 1")
         if a.range:
-            res = kakuro_range(a.range, a.width, a.height, a.white, a.sym, a.tries, a.edits)
+            res = kakuro_range(a.range, a.width, a.height, a.white, a.sym, a.tries, a.edits, a.min_white)
             print(json.dumps(res))
             return 0 if res["rule_breaks"] == 0 else 1
-        puz = kakuro(a.seed, a.width, a.height, a.white, a.sym, a.tries, a.edits)
+        puz = kakuro(a.seed, a.width, a.height, a.white, a.sym, a.tries, a.edits, min_white=a.min_white)
         if puz is None:
             print(json.dumps({"error": "no unique kakuro in %d tries; raise --edits or --tries" % a.tries}))
             return 2
