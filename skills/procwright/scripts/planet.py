@@ -54,7 +54,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -2611,7 +2611,16 @@ def colony_sky_map(A, O, lat=0.0, lon=0.0, sun_el=None, sun_x=0.62):
         ext = np.exp(-O["tau"] * float(airmass(max(sun_el, 0.5))))
     sun_lin = srgb * ext / max(float((srgb * ext).max()), 1e-6) * (6.0 if O is None else 2.0 + 4.0 * float(ext.mean()))
     smap = [round(float(v), 4) for v in np.clip(img, 0, 1).reshape(-1)]
-    return smap, dict(sunAzimuth01=sun_x, sunElevation=round(float(sun_el), 3), sunRadiusDeg=st_r,
+    body = {}
+    sb = SKY_BODY.get(A["name"])
+    if sb and sb[0]:
+        # mirrored to the anti-sun side of the panorama so it never sits on the sun; seen through
+        # the air it fades by the line-of-sight transmission (Earth's Moon by day is pale)
+        tb = 1.0 if O is None else float(np.exp(-O["tau"] * float(airmass(max(sb[3], 0.5)))).mean())
+        body = dict(skyBodyArchetype=sb[0], skyBodyRadiusDeg=sb[1],
+                    skyBodyAzimuth01=round(0.5 - sb[2] / SKYMAP_FOV, 4), skyBodyElevation=float(sb[3]),
+                    skyBodyTransmission=round(tb, 4))
+    return smap, dict(**body, sunAzimuth01=sun_x, sunElevation=round(float(sun_el), 3), sunRadiusDeg=st_r,
                       sunColor=[round(float(v), 4) for v in sun_lin] + [round(float(np.clip((ext.mean() - 0.05) / 0.1, 0, 1)), 4)])
 
 

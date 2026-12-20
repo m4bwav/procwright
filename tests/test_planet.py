@@ -62,6 +62,10 @@ class TestPlanet(unittest.TestCase):
         moon = planet.colony_profile("moon", 3, 256)
         self.assertEqual(max(moon["skyMap"]), 0.0)                # airless: black sky, hard sun, no haze
         self.assertEqual(moon["hazeFar"], 0.0); self.assertEqual(moon["sunColor"][3], 1.0)
+        eu = planet.colony_profile("europa", 1, 256)                # Jupiter hangs over Europa, unfaded
+        self.assertEqual(eu["skyBodyArchetype"], "jupiter"); self.assertEqual(eu["skyBodyTransmission"], 1.0)
+        self.assertLess(eu["skyBodyAzimuth01"], eu["sunAzimuth01"])
+        self.assertLess(e["skyBodyTransmission"], 1.0)
         venus = planet.colony_profile("venus", 1, 256)
         self.assertLess(venus["sunColor"][3], 0.5)                 # no sun disk through Venus's clouds
 
