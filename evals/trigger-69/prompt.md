@@ -1,0 +1,1 @@
+For the hacking minigame in my cyberpunk game I want seeded circuit-board backgrounds: chips and pads with copper traces at 45-degree angles on two layers with vias, traces must never cross or short, and every pin of a net actually connected. Generate a few boards as PNGs and prove the routing is valid across many seeds.
