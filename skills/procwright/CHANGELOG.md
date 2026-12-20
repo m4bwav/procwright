@@ -5,6 +5,9 @@ Every change with its reason. Newest first.
 ## [Unreleased]
 - C-20261219-skillmeta · SKILL.md metadata.version was left at 0.30.0 through 0.31.0 and 0.32.0; set to 0.32.0 and test_version_matches_plugin now also checks .claude-plugin/plugin.json and SKILL.md (it failed on the stale value before the fix). Reason: wrap-up check.
 
+## [0.95.0] · 2026-12-20
+- `scripts/agate.py` (new, 0.1.0): banded agate and geode cross-sections, concept `agate` from the 2026-12 r/proceduralgeneration pass (post 1ylu36g). Star-shaped noisy outline scaled to fit, exact EDT (Felzenszwalb-Huttenlocher) from the wall, offset-ring bands bent by smooth lattice noise, rind on every wall cell, `fort` (solid centre) or `geode` (Voronoi quartz crystals from the core wall, hollow centre), five palettes. `check` re-derives nesting (no band skips), rind, holes, missing bands, crystal cover; failing slices re-roll at half warp. `gen` (--png, --json), `sheet`, `range`. 50 seeds per style at 96 px: 0 failures, 3 re-rolls, 50 distinct. pcg.py outputs unchanged. Reason: HANDOFF item 3b next pick.
+
 ## [0.94.0] · 2026-12-20
 - `scripts/raygun.py` (new, 0.1.0): ray guns from typed parts, concept `raygun` from the 2026-12 r/proceduralgeneration pass (post 1yik5f8). Reuses `pcg.creature()` with a weapon part library (3 bodies, 4 barrels, 4 emitters, grips, cores, sights, mods, mirrored fins; `plasma`/`cryo` and `compact`/`heavy` clash), cap_chance 0 with zero-cost "none" parts for optional sockets. Per-part stat rolls (+-15 %) on their own seeded stream, rarity from signed roll quality, name from the best stat. `gen` (text, --json, --png), `sheet` (contact sheet with rarity strip and stat bars), `range`. Self-check: sockets, fits, mirror, budget, clashes, grip and emitter present, stats and rolls in bounds. 300 seeds: 0 failures, 262 distinct shapes, all five rarities. pcg.py outputs unchanged. Reason: HANDOFF item 3b next pick.
 

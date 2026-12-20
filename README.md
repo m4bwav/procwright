@@ -74,6 +74,16 @@ python skills/procwright/scripts/pcg.py range cave --seeds 200 --diversity --hea
 
 Also `seed` (stable sub-seeds) and `poisson` (Bridson scatter with a spacing check).
 
+## agate.py: agate and geode slices
+
+`skills/procwright/scripts/agate.py` (standard library) draws polished agate cross-sections: a noisy blob, bands as offset rings of an exact distance transform from the wall, bent by smooth noise, and for geodes a lining of quartz crystals pointing into a hollow centre. Every slice re-checks that its rings nest and its crystals fill the core.
+
+```
+python agate.py sheet --seed 1 --count 8 --png agates.png
+python agate.py gen --seed 4 --style geode --png geode.png
+python agate.py range --seeds 50
+```
+
 ## raygun.py: ray guns from parts
 
 `skills/procwright/scripts/raygun.py` (standard library) builds sci-fi guns from typed parts: a body with barrel, grip, core, sight and mod sockets, barrels with an emitter and mirrored fins, assembled by the same socket code as `creature`. Each part's stats are rolled, the roll quality sets the rarity and the best stat names the gun. Every run re-checks its gun.
