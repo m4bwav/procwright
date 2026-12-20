@@ -54,7 +54,7 @@ try:
 except ImportError as e:  # pragma: no cover
     sys.exit(f"planet.py needs numpy, scipy and Pillow: pip install numpy scipy pillow ({e})")
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 G_EARTH = 9.81
 
 # ---------------------------------------------------------------- archetypes
@@ -151,7 +151,7 @@ ARCH = {
 }
 
 # Atmosphere optics, per archetype: vertical optical depths (blue-channel Rayleigh tR, Mie tM),
-# Mie single-scatter colour, extra absorption (rgb tau, e.g. haze eating blue), Henyey-Greenstein g,
+# Mie single-scatter colour (gM may be one value or an rgb triple), extra absorption (rgb tau, e.g. haze eating blue), Henyey-Greenstein g,
 # and a visual scale height H in planet radii (exaggerated so a 1000 px globe can show it).
 SKY = {
     "earthlike": dict(tR=0.27, tM=0.06, mie=(0.95, 0.95, 0.95), ab=(0, 0.005, 0.02), gM=0.76, H=0.012),
@@ -162,7 +162,9 @@ SKY = {
     "eyeball": dict(tR=0.32, tM=0.06, mie=(0.95, 0.95, 0.95), ab=(0, 0.005, 0.02), gM=0.76, H=0.012),
     "desert": dict(tR=0.14, tM=0.35, mie=(0.95, 0.78, 0.58), ab=(0, 0.04, 0.12), gM=0.7, H=0.012),
     "carbon": dict(tR=0.25, tM=0.6, mie=(0.8, 0.72, 0.62), ab=(0.03, 0.08, 0.18), gM=0.65, H=0.02),
-    "mars": dict(tR=0.01, tM=0.45, mie=(0.92, 0.7, 0.5), ab=(0.01, 0.05, 0.12), gM=0.7, H=0.012),
+    # Mars: ~1.5 um dust forward-scatters blue into a tighter lobe than red, so the sky round a
+    # low sun turns blue while the rest stays butterscotch (Ehlmann et al. 2005, Spirit/Curiosity).
+    "mars": dict(tR=0.01, tM=0.45, mie=(0.92, 0.7, 0.5), ab=(0.01, 0.05, 0.12), gM=(0.6, 0.7, 0.82), H=0.012),
     "deadworld": dict(tR=0.03, tM=0.12, mie=(0.9, 0.75, 0.6), ab=(0, 0.03, 0.08), gM=0.7, H=0.01),
     "venus": dict(tR=0.6, tM=0.6, mie=(0.98, 0.93, 0.8), ab=(0.02, 0.08, 0.3), gM=0.7, H=0.02),
     "titan": dict(tR=0.2, tM=3.0, mie=(0.95, 0.7, 0.4), ab=(0.2, 0.9, 2.6), gM=0.6, H=0.05),
@@ -1276,8 +1278,8 @@ def atmosphere_rays(org, dirs, tmax, L, O, n=14):
     mu = -(dirs @ -L)  # cos of the angle between light travel (-L) and the ray back to the eye (-d)
     mu = (dirs @ L) * 1.0
     pR = (3 / (16 * math.pi) * (1 + mu * mu))[:, None]
-    g = O["gM"]
-    pM = ((1 - g * g) / (4 * math.pi * (1 + g * g - 2 * g * mu) ** 1.5))[:, None]
+    g = np.asarray(O["gM"], float)
+    pM = (1 - g * g) / (4 * math.pi * (1 + g * g - 2 * g * mu[:, None]) ** 1.5)
     ds = tmax / n
     od = np.zeros((len(org), 3)); ins = np.zeros((len(org), 3))
     sc = O["bR"] * pR + O["bM"] * O["mie"] * pM
@@ -1604,7 +1606,7 @@ def sky_dir(O, el_deg, cos_th, sun_el):
     tM = O["mie"] * (O["bM"] * O["H"])
     c = cos_th[..., None]
     pR = 3 / (16 * math.pi) * (1 + c * c)
-    g = O["gM"]
+    g = np.asarray(O["gM"], float)
     pM = (1 - g * g) / (4 * math.pi * (1 + g * g - 2 * g * c) ** 1.5)
     sp = tR * pR + tM * pM
     dm = mv - ms
@@ -1620,7 +1622,7 @@ def diffuse_sky(O, sun_el):
     keeps thick hazes glowing instead of black."""
     tau = O["tau"]
     w = O["scat"] / (tau + 1e-9)
-    Td = w ** 3 / (1 + 0.75 * tau * (1 - O["gM"]))
+    Td = w ** 3 / (1 + 0.75 * tau * (1 - np.asarray(O["gM"], float)))
     return Td * (1 - np.exp(-tau)) * max(math.sin(math.radians(max(sun_el, 0.5))), 0.05) ** 0.5 * 0.3
 
 
