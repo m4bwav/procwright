@@ -2,9 +2,13 @@
 """avclip.py: turn a WAV plus its event list into an H.264+AAC MP4 whose video
 lights up each part as it sounds. Standard library plus the ffmpeg binary.
 
-Shared by procwright (pcg.py --mp4), musicwright and sfxwright: any tool that
-renders audio from a seeded event list can hand the same list here, so the
-picture is cut from the very events that made the sound and sync is exact.
+Any tool that renders audio from a seeded event list can hand the same list
+here, so the picture is cut from the very events that made the sound and sync
+is exact.
+
+Home: skills/procwright/scripts/avclip.py in https://github.com/m4bwav/procwright
+(MIT), tested there. musicwright (mw.py render --mp4) and sfxwright (sfx.py
+--mp4) ship the same file, byte for byte: change it at home, then copy it.
 
 Views
   roll  piano roll / drum grid / chord strip over the whole piece. Rows come
