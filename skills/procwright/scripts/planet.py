@@ -1758,7 +1758,7 @@ def strata(hm, sl, X, Y, nz, T, strength=0.8, px=None):
     alone: the cliff test reads the slope and relief of the surface smoothed over 4 T.
     Returns (height, bed index)."""
     if px is not None:
-        hs = ndimage.gaussian_filter(hm, max(4 * T / px, 1.0))
+        hs = ndimage.gaussian_filter(hm, max(2 * T / px, 1.0))
         gy, gx = np.gradient(hs, px)
         sl = np.hypot(gx, gy)
         relief = ndimage.maximum_filter(hs, int(max(8 * T / px, 3))) - ndimage.minimum_filter(hs, int(max(8 * T / px, 3)))
@@ -1770,7 +1770,7 @@ def strata(hm, sl, X, Y, nz, T, strength=0.8, px=None):
     bed = np.floor(z)
     f = z - bed
     stair = (bed + smoothstep(0.78, 1.0, f) + 0.5 - 0.11) * T - warp  # 0.11 = mean of the riser term
-    w = strength * smoothstep(0.35, 0.8, sl) * big
+    w = strength * smoothstep(0.25, 0.6, sl) * big
     return hm + (stair - hm) * w, bed
 
 
@@ -1850,7 +1850,7 @@ def ground_levels(pl, col, ocean, lat_c, lon_c, az, n=384, px0=0.08, nlev=13, se
                 hm = hp * px
         T = STRATA.get(A["name"])
         bed = None
-        if T and px <= T / 2:  # beds only where a cell is finer than half a bed
+        if T and px <= 2 * T:  # beds where a cell is finer than two beds; finer levels inherit and sharpen them
             hm, bed = strata(hm, None, X, Y, nz, T, px=px)
         rockd = ROCKS.get(A["name"], 0.3)
         rocks = None
