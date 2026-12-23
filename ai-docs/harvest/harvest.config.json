@@ -5,7 +5,7 @@
   "targets": [
     {
       "name": "procwright",
-      "path": "D:\\m4bwa\\Claude\\Projects\\Ai\\procwright-harvest18\\skills\\procwright",
+      "path": "..\\procwright-harvest18\\skills\\procwright",
       "keep": "Procedural generation for games and art, with the checks that prove it works: seeded RNG and coordinate hashing that replay on every platform, noise (Perlin, va"
     }
   ],

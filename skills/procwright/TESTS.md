@@ -1,5 +1,7 @@
 # Tests: procwright
 
+Related: [RESEARCH.md](RESEARCH.md), [CHANGELOG.md](CHANGELOG.md), [LEARNINGS.md](LEARNINGS.md).
+
 Test runs for [SKILL.md](SKILL.md). Cases live in `evals/evals.json`. A test passes on evidence (a tool call, a file), never on the transcript's claim. Entry shape: `### T-YYYYMMDD-n · date · harness · env · passed/total`. Newest first.
 
 ## Runs

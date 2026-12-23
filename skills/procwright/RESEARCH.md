@@ -1,6 +1,34 @@
 # Research: procwright
 
+Related: [CHANGELOG.md](CHANGELOG.md), [LEARNINGS.md](LEARNINGS.md), [TESTS.md](TESTS.md).
+
 Findings that shaped the skill. Full survey with sources and confidence marks: [ai-docs/research/2026-12-18-procgen-survey.md](../../ai-docs/research/2026-12-18-procgen-survey.md) (repo only). Newest first.
+
+## Search plan
+
+Four tracks; every refresh runs at least one query on each, limited to the time since the last check (`<year>` is the current one).
+
+Subject (new generators and what is known about them):
+
+- arXiv, newest first: `http://export.arxiv.org/api/query?search_query=abs:%22procedural+content+generation%22&sortBy=submittedDate&sortOrder=descending&max_results=25`
+- The programmes of FDG, IEEE CoG and AIIDE; `https://www.pcgworkshop.com/`
+- r/proceduralgeneration, the top posts of the month
+
+Tooling (libraries, skills, servers):
+
+- GitHub releases of `mxgmn/WaveFunctionCollapse`, `Auburn/FastNoiseLite`, `KdotJPG/OpenSimplex2` and `ondras/rot.js`
+- `path:SKILL.md procedural generation` on GitHub code search; `https://registry.modelcontextprotocol.io/v0/servers?search=procedural` (empty on 2026-12-22); install counts at `https://skills.sh/api/search?q=procedural`
+
+Practice (people who explain what they built):
+
+- `https://www.redblobgames.com/`, `https://www.boristhebrave.com/`; `procedural generation postmortem shipped game <year>`
+
+Testing (is a generator right, and varied):
+
+- `amidos2006/pcg_benchmark` (issues and new problems); `expressive range analysis generator <year>`
+- Determinism: the notes on reproducibility in `https://docs.python.org/3/library/random.html` and `https://learn.microsoft.com/en-us/dotnet/api/system.random`
+
+## Log
 
 - R-20261218-5 · 2026-12-18 · Determinism is the main gap in existing skills: global RNGs, per-process string hashes (Python `hash()`, .NET `GetHashCode`), libm transcendental drift, unordered iteration. Sources: Python random docs, Microsoft System.Random remarks, owner's UniverseGenerator kb/rules/determinism.md. → kb/determinism.md, SKILL rules 1-5.
 - R-20261218-4 · 2026-12-18 · PCG Benchmark (Khalifa et al., FDG 2025, arXiv 2503.21474): quality, diversity, controllability over 12 problems. → kb/evaluation.md headings.

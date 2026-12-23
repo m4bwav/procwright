@@ -1,5 +1,7 @@
 # Learnings: procwright
 
+Related: [RESEARCH.md](RESEARCH.md), [CHANGELOG.md](CHANGELOG.md), [TESTS.md](TESTS.md).
+
 Procedural lessons for [SKILL.md](SKILL.md), carried in from the owner's generator repos on 2026-12-18. Format: MAINTENANCE.md (LEARNINGS-FORMAT). Newest first.
 
 ### L-006 · 2026-12-18 · `optional-feature-own-stream`
