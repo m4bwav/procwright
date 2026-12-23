@@ -1,6 +1,6 @@
 # Close the three gaps from the 120-session run
 
-Work in D:/m4bwa/Claude/Projects/Ai/procwright. Make your own worktree off origin/main for each repo you change; never touch the terrain session's planet-* branches or worktrees. Read AGENTS.md and ai-docs/HANDOFF.md first.
+Work in the repository root. Make your own worktree off origin/main for each repo you change; never touch the terrain session's planet-* branches or worktrees. Read AGENTS.md and ai-docs/HANDOFF.md first.
 
 The 2026-12-18..20 tiered run (procwright 0.4.0 -> 0.106.0) left three gaps. Close them in order, one PR each, merge your own PRs once checks pass.
 
@@ -11,4 +11,4 @@ The 2026-12-18..20 tiered run (procwright 0.4.0 -> 0.106.0) left three gaps. Clo
 Stop points: registry publishing needs Mark. Questions go on the askwright page, never block.
 
 End: run the evergreen-wrapup skill (with your own session), update ai-docs/HANDOFF.md, add a log file under ai-docs/log/, then print:
-`Execute D:/m4bwa/Claude/Projects/Ai/procwright/ai-docs/plans/procwright-continue-prompt.md`
+`Execute ai-docs/plans/procwright-continue-prompt.md`
