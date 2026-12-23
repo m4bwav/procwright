@@ -7,16 +7,19 @@ Test runs for [SKILL.md](SKILL.md). Cases live in `evals/evals.json`. A test pas
 ### T-20261219-3 · 2026-12-19 · claude plugin eval --ablation none · Windows 11 · trigger-9 3/3
 - trigger-9 (seeded heightmap rivers flowing downhill, slope-avoiding village roads with bridges, connected over many seeds): 3/3 fired (runs hit the 3-turn cap after the Skill call, as designed).
 - evals/trigger-8 had never been made as a case folder (only in evals.json); added with trigger-9. The CLI reads evals/<case>/, not skills/procwright/evals/evals.json.
+- led to: none
 
 ### T-20261219-2 · 2026-12-19 · claude plugin eval --ablation none · Windows 11 · trigger-7 3/3
 - trigger-7 (tree dungeons, want a loop, locked door with key on the loop, one-way drop back, prove beatable): 3/3 fired; baseline without the skill 0/3.
 - Default ablation runs only the [without] baseline lines last; pass `--ablation none` or read the full output, not `tail`.
+- led to: none
 
 ### T-20261219-1 · 2026-12-19 · claude plugin eval (--ablation none) · Windows 11 · 5/5 new cases after one tune
 - New cases for the newer pcg.py commands and the other two "Not for" siblings: trigger-4 (streaky loot, pity, shuffle bag), trigger-5 (seeded maze plus Dijkstra flee map), trigger-6 (hydraulic erosion of fBm), decoy-2 (Mandelbrot poster, fractalwright), decoy-3 (procedural vs handcrafted levels, ludowright).
 - trigger-5, trigger-6, decoy-2, decoy-3: 3/3 each.
 - trigger-4: 0/3 at first (description never named loot); added "loot tables (shuffle bag, pity)" and 'streaky loot drops' to the description; rerun 3/3.
 - Existing cases still match the description (decoy-1 maps, triggers on caves, seeds, WFC). One `--case` flag per run: the CLI keeps only the last, and a `[456]` glob matched nothing.
+- led to: none
 
 ### T-20261218-1 · 2026-12-18 · claude plugin eval (--ablation none) · Windows 11 · 5/5 run, action-1 not runnable here
 - trigger-1, trigger-2, trigger-3: 3/3 each (trigger-1 hit the 3-turn cap after firing; the Skill call is the evidence).
@@ -58,6 +61,7 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 - T-20261219-kakuro · trigger-38 (seeded kakuro grids for a puzzle game, exactly one valid filling, check uniqueness) 3/3 with skill, 0/3 without, delta +1.00, $1.54 for 6 runs, 548 s. claude plugin eval, Windows. Unit tests TestKakuro (127 tests).
 - T-20261219-nonogram · trigger-37 (daily picross from a date seed, exactly one solution, no guessing, prove uniqueness) 3/3 with skill, 0/3 without, delta +1.00, $0.97 for 6 runs, 282 s. claude plugin eval, Windows. Unit tests TestNonogram (124 tests).
 - T-20261219-popmaps · trigger-34 (enemies and coins on solvable Sokoban rooms and stitched room-template dungeons, same push count, coins reachable) 3/3 with skill, 0/3 without, delta +1.00, $1.04 for 6 runs, 322 s. claude plugin eval, Windows. Unit tests TestPopulateMaps (109 tests).
+- led to: none
 
 ## T-20261219-c90 trigger-56 (0.78.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-56 --ablation with-without`: with 1.00, without 0.00, +1.00 (6 runs, $1.35). SKILL.md change: sfx preset list gains select, hurt, teleport.
