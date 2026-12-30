@@ -193,6 +193,8 @@ claude plugin marketplace add m4bwav/procwright
 claude plugin install procwright@procwright
 ```
 
+Google Antigravity: `agy plugin install https://github.com/m4bwav/procwright`.
+
 Other agents: copy `skills/procwright/` into the agent's skills folder, or point the agent at `skills/procwright/SKILL.md`.
 
 ## Neighbours
