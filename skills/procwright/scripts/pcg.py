@@ -48,7 +48,7 @@ import subprocess
 import sys
 import zlib
 
-VERSION = "0.106.0"
+VERSION = "0.107.0"
 
 
 # ---------------------------------------------------------------- seeds / rng
@@ -4161,11 +4161,12 @@ def streets_png(path, g, size=512, blocks=True, lots=None):
     half = g["size"] / 2.0
     to = lambda p: (int((p[0] + half) * sc), int((p[1] + half) * sc))
     nodes = g["nodes"]
+    top = max([o.get("floors", 0) for o in (lots or {}).get("lots", [])] or [0])
     if blocks:
         for area, cyc in street_faces(g)[0]:
             pts = [to(nodes[n]) for n in cyc]
             h = seed_int("block", *sorted(cyc))
-            col = [60 + h % 70, 60 + (h >> 8) % 70, 60 + (h >> 16) % 70]
+            col = [60 + h % 70, 60 + (h >> 8) % 70, 60 + (h >> 16) % 70] if not top else [38, 46, 40]
             ys = [p[1] for p in pts]
             for y in range(max(min(ys), 0), min(max(ys), size - 1) + 1):
                 xs = []
@@ -4192,6 +4193,9 @@ def streets_png(path, g, size=512, blocks=True, lots=None):
         for y, row in enumerate(lot["grid"]):
             for x, c in enumerate(row):
                 col = [200, 60, 50] if c == "+" else [235, 225, 200] if c == "." else [70, 55, 45]
+                if top:  # a roof, the lighter the higher
+                    k = math.log(lot["floors"]) / (math.log(top) or 1.0)
+                    col = [int(70 + 185 * k), int(80 + 150 * k), int(110 + 30 * k)]
                 for i in range(sub):
                     for j in range(sub):
                         X, Y = to(_lot_point(lot, (x + (i + 0.5) / sub) * tl, lots["setback"] + (h - y - (j + 0.5) / sub) * tl))
@@ -4272,6 +4276,69 @@ def street_lots(g, seed, tile=2.0, setback=2.0, gap=2.0, max_lots=400):
                 else:
                     t += tile
     return {"tile": tile, "setback": setback, "lots": lots}
+
+
+def lot_floors(L, seed, top=20, centre=(0.0, 0.0)):
+    """Give every lot its `floors`, 1 to top, the way real cities have them: high in the middle, but distance settles only
+    about a fifth of it, and tall buildings stand in clumps. The log of the floors is a curve that falls with the distance
+    from the centre, plus a spread that falls the same way; six tenths of the spread is smooth noise (a district), the
+    rest the lot's own. The falling curve is the standard city model (Alain Bertaud, Order without Design, ch. 4); how
+    loosely real buildings follow it was measured on New York and Chicago (kb/generators.md)."""
+    if not 1 <= top <= 200:
+        raise ValueError("--floors must be 1-200")
+    lots = L["lots"]
+    if not lots:
+        return L
+    at = [_lot_point(o, o["w"] * L["tile"] / 2.0, L["setback"] + o["h"] * L["tile"] / 2.0) for o in lots]
+    away = [math.hypot(x - centre[0], y - centre[1]) for x, y in at]
+    edge = max(away) or 1.0
+    smooth = [perlin(seed_int(seed, "district"), x * 3.0 / edge, y * 3.0 / edge) for x, y in at]
+    mean = sum(smooth) / len(smooth)
+    sd = math.sqrt(sum((v - mean) ** 2 for v in smooth) / len(smooth)) or 1.0
+    rng = Rng(seed, "floors")
+    fall = [math.exp(-4.0 * d / edge) for d in away]
+    bump = [(0.4 + 0.6 * math.sqrt(f)) * (math.sqrt(0.6) * (v - mean) / sd + math.sqrt(0.4) * (sum(rng.unit() for _ in range(12)) - 6.0))
+            for f, v in zip(fall, smooth)]
+
+    def logs(core):                             # core: log of the median at the centre; at the edge the median is 1 or 2
+        rim = max(0.0, min(math.log(2.0), core - math.log(2.5)))
+        return [rim + (core - rim) * f + b for f, b in zip(fall, bump)]
+    lo, hi = 0.0, 60.0 * math.log(top)          # far above top: the middle may hold no lot, only its slope
+    for _ in range(50):                         # the centre for which the tallest building has `top` floors
+        mid = (lo + hi) / 2.0
+        lo, hi = (lo, mid) if max(logs(mid)) > math.log(top) else (mid, hi)
+    for o, v in zip(lots, logs(lo)):
+        o["floors"] = max(1, min(top, int(math.exp(v) + 0.5)))
+    return L
+
+
+def floors_stats(L, centre=(0.0, 0.0), bins=8):
+    """What a skyline should show: share of the log floors that distance explains (rings), and how much a lot's rest is
+    like that of its five nearest lots. Real: 0.14-0.29 and 0.35-0.64."""
+    lots = L["lots"]
+    if len(lots) < 2 * bins:
+        return {"floors_max": max([o["floors"] for o in lots] or [0])}
+    at = [_lot_point(o, o["w"] * L["tile"] / 2.0, L["setback"] + o["h"] * L["tile"] / 2.0) for o in lots]
+    away = [math.hypot(x - centre[0], y - centre[1]) for x, y in at]
+    ring = [min(bins - 1, int(bins * d / (max(away) or 1.0))) for d in away]
+    y = [math.log(o["floors"]) for o in lots]
+    mean = sum(y) / len(y)
+    of = collections.defaultdict(list)
+    for k, v in zip(ring, y):
+        of[k].append(v)
+    rest = [v - sum(of[k]) / len(of[k]) for k, v in zip(ring, y)]
+    total = sum((v - mean) ** 2 for v in y)
+    near = []
+    for i, (px, py) in enumerate(at):
+        js = sorted((j for j in range(len(at)) if j != i), key=lambda j: (at[j][0] - px) ** 2 + (at[j][1] - py) ** 2)[:5]
+        near.append(sum(rest[j] for j in js) / 5.0)
+    mn = sum(near) / len(near)
+    cov = sum(a * (b - mn) for a, b in zip(rest, near))
+    den = math.sqrt(sum(a * a for a in rest) * sum((b - mn) ** 2 for b in near))
+    mid = lambda ks: (lambda v: v[len(v) // 2] if v else 0)(sorted(o["floors"] for o, k in zip(lots, ring) if k in ks))
+    return {"floors_max": max(o["floors"] for o in lots), "floors_p50_centre": mid((0, 1)), "floors_p50_edge": mid((bins - 2, bins - 1)),
+            "distance_share": round(1 - sum(v * v for v in rest) / total, 3) if total else 0.0,
+            "neighbour_r": round(cov / den, 3) if den else 0.0}
 
 
 def lots_stats(g, L):
@@ -11863,6 +11930,8 @@ def main(argv=None):
     s.add_argument("--range", type=int, metavar="N", help="rule checks and variety over seeds 1..N")
     s.add_argument("--field", choices=STREET_FIELDS, help="steer streets along a tensor field (grid districts, radial plazas, or a mix); adds field_alignment_p50")
     s.add_argument("--lots", action="store_true", help="cut building lots along every block edge, a floorplan in each, door facing the street; adds lot checks")
+    s.add_argument("--floors", type=int, default=None, metavar="N", help="with lots: floors for every building, 1 to N, tall ones "
+                   "clumped near the centre as in real cities; the PNG shows roofs, lighter = higher")
 
     s = sub.add_parser("affix", help="items with rarity tiers and affixes: exclusion groups, weighted rolls, value budget")
     s.add_argument("file", help="JSON {rarities: {name: {weight, affixes: [lo, hi], budget}}, bases: {name: {weight, value}}, affixes: [{name, kind, group, weight, cost, min, max, stat, min_rarity}]}")
@@ -13200,17 +13269,24 @@ def main(argv=None):
             p.error("galaxy: %s" % e)
     elif a.cmd == "streets":
         try:
+            a.lots = a.lots or a.floors is not None
             if a.range:
                 rows, lrows = [], []
                 for sd in range(1, a.range + 1):
                     g = streets(sd, a.segments, a.size, branch=a.branch, field=a.field)
                     rows.append(dict(streets_stats(g), align=field_alignment(g)))
                     if a.lots:
-                        lrows.append(lots_stats(g, street_lots(g, sd)))
+                        L = street_lots(g, sd)
+                        lrows.append(lots_stats(g, L))
+                        if a.floors is not None:
+                            lrows[-1].update(floors_stats(lot_floors(L, sd, a.floors)))
                 med = lambda k: sorted(x[k] for x in rows)[len(rows) // 2]
                 extra = {"lots_p50": sorted(x["lots"] for x in lrows)[len(lrows) // 2],
                          "lots_min": min(x["lots"] for x in lrows),
                          "lot_rule_breaks": sum(x["rule_breaks"] for x in lrows)} if a.lots else {}
+                if a.floors is not None:
+                    for k in ("floors_max", "floors_p50_centre", "floors_p50_edge", "distance_share", "neighbour_r"):
+                        extra[k + "_mid"] = sorted(x.get(k, 0) for x in lrows)[len(lrows) // 2]
                 if a.field:
                     extra["field_alignment_p50"] = sorted(x["align"] for x in rows)[len(rows) // 2]
                 print(json.dumps(dict({"seeds": a.range, "edges_p50": med("edges"), "blocks_p50": med("blocks"),
@@ -13223,6 +13299,8 @@ def main(argv=None):
             else:
                 g = streets(a.seed, a.segments, a.size, branch=a.branch, field=a.field)
                 L = street_lots(g, a.seed) if a.lots else None
+                if a.floors is not None:
+                    lot_floors(L, a.seed, a.floors)
                 if a.out:
                     streets_png(a.out, g, lots=L)
                 if a.json:
@@ -13236,6 +13314,8 @@ def main(argv=None):
                         st["field_alignment"] = field_alignment(g)
                     if L:
                         st["lots"] = lots_stats(g, L)
+                    if a.floors is not None:
+                        st["floors"] = floors_stats(L)
                     print(json.dumps(st))
         except ValueError as e:
             p.error("streets: %s" % e)

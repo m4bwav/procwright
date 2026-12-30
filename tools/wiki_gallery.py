@@ -34,6 +34,7 @@ JOBS += [
     ("life", "png", ["life", "--seed", "2", "--width", "96", "--height", "64", "--steps", "60", "--png", "{out}"]),
     ("galaxy", "png", ["galaxy", "--seed", "4", "--stars", "4000", "--out", "{out}"]),
     ("streets", "png", ["streets", "--seed", "1", "--out", "{out}"]),
+    ("streets-floors", "png", ["streets", "--seed", "7", "--floors", "45", "--out", "{out}"]),
     ("polymaze-hex", "svg", ["polymaze", "--seed", "3", "--shape", "hex", "--width", "18", "--height", "14",
                              "--svg", "{out}", "--path"]),
     ("polymaze-polar", "svg", ["polymaze", "--seed", "3", "--shape", "polar", "--width", "12", "--svg", "{out}", "--path"]),
