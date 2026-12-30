@@ -57,6 +57,7 @@ python skills/procwright/scripts/pcg.py autotile --gen cave --seed 3 --png tiles
 python skills/procwright/scripts/pcg.py dress --gen bsp --seed 3 --png dressed.png    # furniture by room role: torches, tables, chests, throne; never blocks a path
 python skills/procwright/scripts/pcg.py streets --seed 1 --segments 800 --out city.png   # planar city road graph; blocks from faces
 python skills/procwright/scripts/pcg.py streets --seed 1 --lots --out town.png     # a floorplan building on every street lot, doors on the street
+python skills/procwright/scripts/pcg.py streets --seed 7 --floors 45 --out skyline.png # floors for every building: tall ones clumped near the centre, as in real cities
 python skills/procwright/scripts/pcg.py galaxy --seed 1 --stars 4000 --arms 3 --out galaxy.png   # spiral arms; --system ID for one star's planets
 python skills/procwright/scripts/pcg.py golf --seed 1 --holes 18   # golf course: par 72, every green reachable in regulation by a shot graph
 python skills/procwright/scripts/pcg.py polymaze --shape polar --width 12 --svg round.svg --path   # hex, circular or square mazes, proven perfect and solvable

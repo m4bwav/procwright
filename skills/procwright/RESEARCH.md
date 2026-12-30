@@ -63,3 +63,12 @@ Testing (is a generator right, and varied):
 - Sources: https://doi.org/10.1145/3829340.3842354
 - Magnitude: minor
 - Applied: none (note from the institutions backfill, procwright added as a game-design target 2026-12-20)
+
+### R-20261229-1 · 2026-12-29 · Alain Bertaud, *Order without Design* (MIT Press, 2018), ch. 4: density falls from the centre along a curve
+- Summary: The book fits an exponential fall of density with distance to 11 of 12 world cities (R2 0.81 to 0.97 on rings of 1 km). Repeated on 40 US metros with 2020 census tracts it is weaker: median R2 0.74, above 0.8 in 13 of 40, Sun Belt cities nearly flat, and in 24 of 40 the densest ring is not the first. For single places the curve says little: distance settles a median 22% of the differences between tracts (spread around the curve times 2), and 18 to 23% of the log floors of single buildings (New York 758,234, Chicago 421,983 within 24 km), where neighbours are alike (r 0.58 to 0.64).
+- Consequence: a generated skyline needs three parts, a fall from the centre, district noise and each lot's own, and a check on the share of each. A smooth cone passes for a city only on a chart of rings.
+- Limits: US cities only; floors are counted per building, so a wide tower weighs as much as a house; San Francisco, not used for tuning, gave 0.14 (from roof heights); Philadelphia's tax file under-records towers and was dropped.
+- Track: subject
+- Sources: the book; US Census 2020 tracts; New York PLUTO (https://data.cityofnewyork.us/d/64uk-42ks), Chicago building footprints (https://data.cityofchicago.org/d/syp8-uezg), San Francisco building footprints (https://data.sfgov.org/d/ynuv-fyni)
+- Magnitude: moderate
+- Applied: `streets --floors`, C-20261229-floors

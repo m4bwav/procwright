@@ -1,5 +1,5 @@
 # Harvest id infinigen-scatter (https://arxiv.org/abs/2306.09310): scatter layer test, 2026-12-19.
-import hashlib, json, os, subprocess, sys, unittest
+import hashlib, json, math, os, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SK = os.path.join(HERE, "..", "skills", "procwright")
 sys.path.insert(0, os.path.join(SK, "scripts"))
@@ -236,6 +236,76 @@ class TestGrids(unittest.TestCase):
         bad = copy.deepcopy(L)
         bad["lots"][2]["grid"] = [r + "##########" for r in bad["lots"][2]["grid"]]
         self.assertGreater(pcg.lots_stats(g, bad)["out_of_lot"], 0)
+
+    def test_street_floors_high_and_clumped_near_the_centre_but_loosely(self):
+        # The band is what real buildings show: distance settles a part of the height, never most of it, and tall ones clump.
+        share, near, middle, rim = [], [], [], []
+        for sd in range(1, 9):
+            g = pcg.streets(sd, 1200)
+            L = pcg.lot_floors(pcg.street_lots(g, sd), sd, 45)
+            f = [o["floors"] for o in L["lots"]]
+            self.assertEqual((max(f), min(f)), (45, 1), sd)
+            st = pcg.floors_stats(L)
+            middle.append(st["floors_p50_centre"])
+            rim.append(st["floors_p50_edge"])
+            share.append(st["distance_share"])
+            near.append(st["neighbour_r"])
+        self.assertTrue(0.15 < sorted(share)[4] < 0.35, share)
+        self.assertTrue(0.45 < sorted(near)[4] < 0.70, near)
+        self.assertGreaterEqual(sorted(middle)[4], 5, middle)  # one seed in some is a flat town with its towers elsewhere
+        self.assertLessEqual(max(rim), 3)
+        # the floors dealt out at random: nothing left of the shape, and the check says so
+        for o, v in zip(L["lots"], pcg.Rng(3, "shuffle").shuffle(f)):
+            o["floors"] = v
+        st = pcg.floors_stats(L)
+        self.assertLess(st["distance_share"], 0.08)
+        self.assertLess(abs(st["neighbour_r"]), 0.2)
+
+    def test_street_floors_are_seeded_and_leave_the_lots_alone(self):
+        g = pcg.streets(3, 300)
+        plain = pcg.street_lots(g, 3)
+        L = pcg.lot_floors(pcg.street_lots(g, 3), 3, 20)
+        self.assertEqual(L, pcg.lot_floors(pcg.street_lots(g, 3), 3, 20))
+        self.assertNotEqual([o["floors"] for o in L["lots"]], [o["floors"] for o in pcg.lot_floors(pcg.street_lots(g, 3), 4, 20)["lots"]])
+        golden = hashlib.sha256(json.dumps([o["floors"] for o in L["lots"]]).encode()).hexdigest()[:16]
+        self.assertEqual(golden, "d23afb2970a3f5a2")
+        for o in L["lots"]:
+            del o["floors"]
+        self.assertEqual(L, plain)
+        self.assertEqual({o["floors"] for o in pcg.lot_floors(plain, 3, 1)["lots"]}, {1})
+        # a middle without lots (a park, a lake) still leaves the tallest building at the number asked for
+        away = {"tile": plain["tile"], "setback": plain["setback"], "lots": [o for o in plain["lots"] if math.hypot(*o["origin"]) > 150]}
+        self.assertGreater(len(away["lots"]), 20)
+        self.assertEqual(max(o["floors"] for o in pcg.lot_floors(away, 3, 60)["lots"]), 60)
+        # another centre moves the tall ones there
+        far = pcg.lot_floors(pcg.street_lots(g, 3), 3, 40, centre=(200.0, 0.0))
+        self.assertGreater(pcg.floors_stats(far, (200.0, 0.0))["floors_p50_centre"], pcg.floors_stats(far, (-200.0, 0.0))["floors_p50_centre"])
+        self.assertEqual(pcg.lot_floors({"lots": []}, 1, 5), {"lots": []})
+        self.assertEqual(pcg.floors_stats({"lots": []}), {"floors_max": 0})
+        for bad in (0, -3, 201):
+            with self.assertRaises(ValueError):
+                pcg.lot_floors(plain, 1, bad)
+
+    def test_street_floors_on_the_command_line(self):
+        run = lambda *x: subprocess.run([sys.executable, os.path.join(SK, "scripts", "pcg.py"), "streets", "--segments", "200"] + list(x),
+                                        capture_output=True, text=True)
+        self.assertNotIn("floors", run("--seed", "3", "--lots").stdout)
+        st = json.loads(run("--seed", "3", "--floors", "12").stdout)
+        self.assertEqual((st["floors"]["floors_max"], st["lots"]["rule_breaks"]), (12, 0))
+        rows = json.loads(run("--range", "3", "--floors", "12").stdout)
+        self.assertEqual((rows["floors_max_mid"], rows["lot_rule_breaks"]), (12, 0))
+        self.assertTrue({"distance_share_mid", "neighbour_r_mid", "floors_p50_edge_mid"} <= set(rows))
+        r = run("--floors", "0")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("--floors must be 1-200", r.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            pics = []
+            for extra in (["--lots"], ["--floors", "12"], ["--floors", "1"]):
+                f = os.path.join(tmp, "a.png")
+                self.assertEqual(run("--seed", "3", "--out", f, *extra).returncode, 0)
+                with open(f, "rb") as fh:
+                    pics.append(fh.read())
+            self.assertEqual(len(set(pics)), 3)
 
     def test_streets_tensor_field_aligns_and_stays_planar(self):
         for kind in pcg.STREET_FIELDS:
