@@ -4314,7 +4314,7 @@ def lot_floors(L, seed, top=20, centre=(0.0, 0.0)):
 
 def floors_stats(L, centre=(0.0, 0.0), bins=8):
     """What a skyline should show: share of the log floors that distance explains (rings), and how much a lot's rest is
-    like that of its five nearest lots. Real: 0.18-0.29 and 0.47-0.64."""
+    like that of its five nearest lots. Real: 0.14-0.29 and 0.35-0.64."""
     lots = L["lots"]
     if len(lots) < 2 * bins:
         return {"floors_max": max([o["floors"] for o in lots] or [0])}
