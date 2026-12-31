@@ -131,6 +131,15 @@ python sprite.py sheet --seed 1 --count 16 --kind mix --png sprites.png
 python sprite.py range --kind monster --seeds 200
 ```
 
+## breed.py: offspring of two sprites
+
+`skills/procwright/scripts/breed.py` (standard library) crosses two finished sprites into as many seeded children as you like: outlines are paired and morphed, colours come only from the parents, and a small automaton roughens the edge without breaking the body. Works best on two sprites in the same pose, such as two weapons on the same diagonal.
+
+```
+python breed.py sheet club.png crossbow.png --hold bl --count 10 --png kids.png
+python breed.py gen icon:sword:3 icon:gem:2 --seed 4 --out child.png
+```
+
 ## ambience.py: seamless weather loops
 
 `skills/procwright/scripts/ambience.py` (standard library; ffmpeg for `--mp4`) makes seeded ambience loops that repeat without a click: rain, wind, thunder, crickets, storm and night. Slow modulations have whole cycles per loop, noise beds are cross-faded into their own head, and events wrap; every run checks its seam. `--mp4` shows the waveform with a playhead and lights the part that sounds (gust, thunder, chirp).

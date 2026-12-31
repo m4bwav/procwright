@@ -127,6 +127,22 @@ Since 0.99.0: rare and up earn a suffix affix from the second-best stat ("Searin
 
 `python scripts/icon.py sheet --seed 1 --count 16 --kind mix --png icons.png` draws inventory icons on a 16x16 canvas with a 1-cell frame. Unlike sprite.py's random mask, each kind is a parametric silhouette whose few numbers the seed picks on `Rng(seed, "icon", kind, attempt)`: potion (round, flask, square or vial body, neck 1-3, cork 1-2, liquid level 35-90 %, a shine pixel), sword (blade length, width 1-2, pointed/round/broad tip, guard width 6-12 with optional curl, grip, pommel), shield (heater, round, kite or tower at half width 5-7, rim from the border cells, emblem boss/pale/fess/chevron/cross/plain), gem (brilliant, oval, emerald, pear or trillion cut, table width and crown height rolled). The left half holds material labels; it is mirrored and outlined with sprite.py's `_outline`. Colours come per material from `Rng(seed, "icon-col", kind)`; rarity (common 50, uncommon 28, rare 14, epic 6, legendary 2 per 100) raises saturation, epic and up get gold fittings, rare and up a socket gem on swords and shields. `check()`: silhouette mirror-symmetric, one 4-connected piece, closed outline, fill band, and the kind's parts present (potion cork/glass/liquid, sword blade/guard/grip/pommel, shield rim/face, gem table/crown/pavilion). `range --seeds 200`: 0 failures; distinct potion 164, sword 177, shield 126, gem 115. Uses: loot drops beside `loot` and `raygun`, shop stock, placeholder inventory art. Follow-ups: more kinds (bow, staff, helmet, ring, scroll), diagonal 45-degree swords as most RPG icons show them, palette lock to NES/GB, a bundle mode tying icon rarity to a `loot` table roll.
 
+## Breeding two sprites (`scripts/breed.py`, since 0.108.0)
+
+`python scripts/breed.py sheet club.png crossbow.png --hold bl --count 10 --png kids.png` crosses two finished sprites; `gen A B --seed 4 --out child.png` writes one child at its own size with transparency. A parent is a PNG with transparency (up to 128 a side) or a generated one: `sprite:monster:3`, `icon:sword:7`.
+
+The method comes from three sentences by [@badpantssituation](https://bsky.app/profile/badpantssituation.bsky.social/post/3mc3aczallc2p), who breeds the weapons of a game that way: find both outlines and pair points on them, morph with the colours mixed by closeness to the outline, then about five automaton steps for organic distortion. The details here are our own:
+
+- **Pairing.** 48 points spread over each outline look for the nearest edge point of the other sprite that faces the same way, within a sixth of the canvas. A point with no partner stays where it is, so a bow or a spike survives instead of melting into the other sprite.
+- **Mixing.** Where both sprites have a pixel, each weighs by the square of its depth in its own sprite; the result is snapped to a colour one parent owns, so the palette does not grow. A part only one parent has is kept or dropped whole, never as crumbs.
+- **Automaton.** Smooth noise decides where the edge grows and where it is eaten. A pixel is eaten only when its neighbours stay joined without it. `--steps 0` gives the plain morph, `--rough` sets the strength.
+- **Outline and symmetry.** When both parents have a dark outline it is taken off first and drawn anew at the end (bred with it, the outline spreads into blobs). Two mirrored parents get a mirrored child. `--outline` and `--mirror` override both.
+- **Check.** No more pieces than the parents had, only parents' colours, at least a tenth of each parent, 15 % different from both, the `--hold` part untouched by the automaton.
+
+Measured on 18 pairs of CC0 roguelike tiles (12 weapon, 6 animal), 20 seeds a pair: 0 of 360 children broken, all distinct. Averaging the two sprites gives one child per pair and new colours; a coin flip per pixel broke 347 of 360, a cut across the middle 51.
+
+What it cannot judge: whether the child reads as a thing. Pairs drawn in the same pose breed well (weapons on the same diagonal, creatures seen from the front). A snake and a pig in different poses give a lump that passes every check, so look at a sheet and pick. `--anchor bl` lines up grips when the canvases differ.
+
 ## Agate and geode slices (`scripts/agate.py`, since 0.95.0)
 Since 0.99.0: `--eyes N` adds eye-agate spots in the outer bands; 0 keeps slices byte-identical.
 
