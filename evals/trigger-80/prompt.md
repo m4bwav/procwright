@@ -1,0 +1,1 @@
+I have two finished 32x32 weapon sprites, a spiked club and a crossbow. For a roguelike I want seeded crossbreeds of the two: each seed a new weapon that keeps parts of both, uses only their colours and does not fall apart into loose pixels. Make a sheet of ten.

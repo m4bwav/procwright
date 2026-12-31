@@ -573,6 +573,7 @@ RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, 
            "ambience": lambda out: render_ambience(out),
            "sprite": lambda out: render_sprite(out),
            "icon": lambda out: render_icon(out),
+           "breed": lambda out: render_breed(out),
            "agate": lambda out: render_agate(out),
            "agate-eyes": lambda out: render_agate(out, eyes=5),
            "norinori": lambda out: render_norinori(out),
@@ -772,6 +773,13 @@ def render_sprite(out):
     script = os.path.join(os.path.dirname(PCG), "sprite.py")
     subprocess.run([sys.executable, script, "sheet", "--seed", "1", "--count", "16", "--kind", "mix", "--png", out],
                    capture_output=True, check=True)
+
+
+def render_breed(out):
+    """breed.py (not pcg.py): a monster and a ship, then their 10 offspring, seeds 1-1 .. 1-10."""
+    script = os.path.join(os.path.dirname(PCG), "breed.py")
+    subprocess.run([sys.executable, script, "sheet", "sprite:monster:3", "sprite:ship:4", "--seed", "1", "--count", "10",
+                    "--png", out], capture_output=True, check=True)
 
 
 def render_icon(out):
@@ -990,8 +998,8 @@ CATEGORIES = [
      "galaxies, constellations, creatures, circuit boards and agates", ["lsys", "wfc", "autotile", "life", "texsynth",
                                                "galaxy", "constellation", "creature", "dla", "spacecol", "pcb",
                                                "agate"]),
-    ("Visual", "Items-and-sprites", "Items and sprites", "pixel sprites, item icons and ray guns",
-     ["sprite", "icon", "raygun"]),
+    ("Visual", "Items-and-sprites", "Items and sprites", "pixel sprites, item icons, bred sprites and ray guns",
+     ["sprite", "icon", "breed", "raygun"]),
     ("Text", "Text", "Text and tables", "names, languages, verse, dialogue, quests, sagas, cards, loot "
      "and cocktails", ["grammar", "markov", "verse", "conlang", "history", "saga", "dialogue", "quest",
                        "affix", "loot", "pieces", "cards", "cocktail"]),
@@ -1105,6 +1113,7 @@ EXTRA_CMDS = {
     "raygun": ["python skills/procwright/scripts/raygun.py sheet --seed 1 --count 8 --png raygun.png"],
     "sprite": ["python skills/procwright/scripts/sprite.py sheet --seed 1 --count 16 --kind mix --png sprite.png"],
     "icon": ["python skills/procwright/scripts/icon.py sheet --seed 1 --count 16 --kind mix --png icon.png"],
+    "breed": ["python skills/procwright/scripts/breed.py sheet sprite:monster:3 sprite:ship:4 --seed 1 --count 10 --png breed.png"],
     "agate": ["python skills/procwright/scripts/agate.py sheet --seed 1 --count 8 --png agate.png"],
     "agate-eyes": ["python skills/procwright/scripts/agate.py sheet --seed 1 --count 8 --eyes 5 --png agate-eyes.png"],
     "norinori": ["python skills/procwright/scripts/norinori.py sheet --seed 1 --count 4 --png norinori.png"],
