@@ -1,0 +1,1 @@
+For our steampunk game I want wall clocks with visible gears, a different one per seed, that really show the right time: the tooth counts have to work out for hour, minute and second hand, and the wheels must not run into each other. How do I generate those?

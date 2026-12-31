@@ -131,6 +131,15 @@ python sprite.py sheet --seed 1 --count 16 --kind mix --png sprites.png
 python sprite.py range --kind monster --seeds 200
 ```
 
+## clockwork.py: clocks that keep time
+
+`skills/procwright/scripts/clockwork.py` (standard library) rolls a new gear train for every seed, and each one is right: exact tooth counts for 12:1 and 60:1, meshing teeth, no wheel in the way of another, and a pendulum as long as its beat asks for. The SVG turns by itself in a browser.
+
+```
+python clockwork.py gen --seed 3 --svg clock.svg --speed 60
+python clockwork.py sheet --seed 1 --count 12 --png clocks.png
+```
+
 ## critter.py: creatures with an idle loop
 
 `skills/procwright/scripts/critter.py` (standard library) grows seeded pixel creatures from a mirrored cellular automaton and plays its generations as an idle loop: the edge ripples, the inside stays still. Every frame is checked (mirrored, one piece, closed outline, no flicker).
