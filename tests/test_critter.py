@@ -1,4 +1,5 @@
 """Tests for critter.py (creatures grown by a cellular automaton). Written for procwright 2026-12-31."""
+# harvestwright: bsky-ca-critter https://bsky.app/profile/badpantssituation.bsky.social/post/3mbym5dk5c22t tier - 2026-12-31
 import hashlib, io, json, os, struct, sys, tempfile, unittest, zlib
 from contextlib import redirect_stderr, redirect_stdout
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,6 +19,22 @@ class TestCritter(unittest.TestCase):
             crs = [critter.generate(str(s), size) for s in range(1, n + 1)]
             self.assertEqual([c["check"] for c in crs], [[]] * n, size)
             self.assertEqual(len({json.dumps(c["loop"][0]) for c in crs}), n)
+
+    def test_no_hole_blinks_inside(self):
+        ring = {(x, y) for x in range(8) for y in range(8)}
+        shut, open_ = ring - {(3, 3)}, ring - {(3, 3), (5, 5)}
+        self.assertEqual(critter._calm([shut, open_], 8), [shut, shut])
+        for seed in ("held-2", "7"):
+            c = critter.generate(seed, 48)
+            self.assertEqual(c["check"], [])
+
+    def test_still_frame_is_a_parent_for_breed(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, "a.png"), os.path.join(d, "b.png")
+            with redirect_stdout(io.StringIO()):
+                for seed, p in (("1-3", a), ("1-5", b)):
+                    self.assertEqual(critter.main(["gen", "--seed", seed, "--still", p]), 0)
+                self.assertEqual(breed.main(["gen", a, b, "--out", os.path.join(d, "k.png")]), 0)
 
     def test_loop_goes_forward_and_back(self):
         for frames in (2, 3, 6):

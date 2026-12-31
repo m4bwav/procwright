@@ -133,12 +133,12 @@ Since 0.99.0: rare and up earn a suffix affix from the second-best stat ("Searin
 
 The method comes from a [post by @badpantssituation](https://bsky.app/profile/badpantssituation.bsky.social/post/3mbym5dk5c22t), who credits Reddit user Deep-Fold: a mirrored cellular automaton under the rule B3/S45678 (born on 3 neighbours, alive on 4 or more), its generations played as animation so that the edge ripples, colours by Voronoi cells. The rest is our own:
 
-- **Body.** Noise inside an ellipse, denser near the middle, is mirrored and run under the rule. The largest piece stays and holes of up to 3 cells are closed; without that step the body is lace.
-- **Frames.** The automaton runs on until `--frames` generations in a row each change 1 to 12 % of the body. Early generations change far more, and a fixed waiting time left a quarter of the seeds without a usable stretch even after 60 rerolls. The frames play forward and back, so the loop has 2N - 2 frames and no jump.
+- **Body.** Noise inside an ellipse, denser near the middle, is mirrored and run under the rule. The largest piece stays. Holes of up to 3 cells are closed, and so is every hole that is not there in all frames; otherwise dark spots blink inside the body.
+- **Frames.** The automaton runs on until `--frames` generations in a row each change 1 to 12 % of the body. Early generations change far more, and how long that lasts differs from seed to seed, so search for the stretch instead of waiting a fixed time. The frames play forward and back, so the loop has 2N - 2 frames and no jump.
 - **Colour.** Five Voronoi cells share three hues; the tone follows the distance from the edge of the part that is solid in every frame. Both stay fixed over the loop, so only the edge moves and nothing flickers inside.
-- **Eyes.** The highest place with a ring of solid body around it in every frame. `--no-eyes` leaves them out.
+- **Eyes.** A place high up and near the middle with a ring of solid body around it in every frame. `--no-eyes` leaves them out.
 
-`range --seeds 60`: 0 failures and 60 distinct at 16, 24, 32 and 48 px. Uses: slimes, spirits, sea life, enemies that need to look alive without an animator; two of them can be crossed with `breed.py`. For figures with arms and legs take `sprite.py humanoid`: the automaton does not know what a limb is.
+`range --seeds 60`: 0 failures and 60 distinct at 16, 24, 32 and 48 px. Uses: slimes, spirits, sea life, enemies that need to look alive without an animator; `gen --still a.png` writes one frame that `breed.py` takes as a parent. For figures with arms and legs take `sprite.py humanoid`: the automaton does not know what a limb is.
 
 ## Breeding two sprites (`scripts/breed.py`, since 0.108.0)
 

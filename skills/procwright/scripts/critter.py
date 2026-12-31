@@ -7,17 +7,17 @@ Reddit user Deep-Fold: a mirrored automaton under the rule B3/S45678 (born on 3 
 its generations played as animation so that the edge ripples, colours by Voronoi cells. No code was read or taken.
 
   1. Noise on the left half, denser near the middle, is mirrored and run under the rule until it has settled
-     into a body with a restless edge. The largest piece stays, small holes are closed.
+     into a body with a restless edge. The largest piece stays; holes are closed unless every frame has them.
   2. The next generations are the frames. Played forward and back they close into a loop.
   3. Voronoi cells give each region its hue, distance from the edge its tone. Both are fixed over the loop, so only
      the edge moves. Eyes sit where every frame has solid body.
 
 Commands:
-  gen     one creature (--out strip.png at 1x, --anim loop.png as animated PNG, --png view.png, --json)
+  gen     one creature (--out strip.png and --still one.png at 1x, --anim loop.png as animated PNG, --png view.png, --json)
   sheet   first frames of N creatures, seeds <seed>-1..N (--png)
   range   stats over many seeds (check failures, distinct, share of the body that moves)
-Every creature is checked: mirrored, one piece and closed outline in every frame, a size band, no colour that
-changes under a still pixel, an edge that moves in every step but not too much.
+Every creature is checked: mirrored, one piece and closed outline in every frame, a size band, no hole that
+opens or closes, no colour that changes under a still pixel, an edge that moves in every step but not too much.
 """
 import argparse, colorsys, json, os, struct, sys, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -49,15 +49,27 @@ def _largest4(cells):
     return set(best)
 
 
-def _close(cells, w, h, most):
-    """Fill holes of up to `most` cells."""
-    empty = {(x, y) for x in range(-1, w + 1) for y in range(-1, h + 1)} - cells
+def _holes(cells, w, h):
+    """Enclosed empty areas, as sets of cells."""
+    empty, out = {(x, y) for x in range(-1, w + 1) for y in range(-1, h + 1)} - cells, []
     while empty:
         hole = _largest4(empty)
         empty -= hole
-        if (-1, -1) not in hole and len(hole) <= most:
-            cells |= hole
-    return cells
+        if (-1, -1) not in hole:
+            out.append(hole)
+    return out
+
+
+def _close(cells, w, h, most):
+    """Fill holes of up to `most` cells."""
+    return cells.union(*[hole for hole in _holes(cells, w, h) if len(hole) <= most])
+
+
+def _calm(bodies, size):
+    """Fill every hole that is not a hole in all frames, so that nothing opens and closes inside the body."""
+    holes = [set().union(*_holes(b, size, size)) for b in bodies]
+    still = set.intersection(*holes)
+    return [b | (h - still) for b, h in zip(bodies, holes)]
 
 
 def _shape(g, w, h):
@@ -142,6 +154,7 @@ def generate(seed, size=24, frames=4, eyes=True, tries=100):
         bodies = _grow(rng, size, frames)
         if bodies is None:
             continue
+        bodies = _calm(bodies, size)
         solid, ever = set.intersection(*bodies), set.union(*bodies)
         cr = {"seed": str(seed), "size": size, "attempt": attempt, "version": VERSION, "eyes": None}
         tones, line = _paint(Rng(str(seed), "critter-col"), size, solid, ever)
@@ -183,6 +196,8 @@ def check(cr, bodies, solid):
             bad.append("frame %d is not one piece" % k)
         if any((x + i, y + j) not in drawn for x, y in body for i, j in N4):
             bad.append("frame %d has an open outline" % k)
+    if len({frozenset().union(*_holes(b, size, size)) for b in bodies}) > 1:
+        bad.append("a hole opens or closes inside")
     if any(_moved(a, b) < MOVE[0] for a, b in zip(bodies, bodies[1:])):
         bad.append("a step without motion")
     if any(_moved(a, b) > MOVE[1] for a, b in zip(bodies, bodies[1:])):
@@ -230,6 +245,7 @@ def main(argv=None):
             s.add_argument("--scale", type=int, default=8)
         if name == "gen":
             s.add_argument("--out", help="the loop as a strip at its own size, with transparency")
+            s.add_argument("--still", help="the first frame alone at its own size, a parent for breed.py")
             s.add_argument("--anim", help="the loop as an animated PNG, scaled")
             s.add_argument("--ms", type=int, default=140, help="milliseconds a frame")
             s.add_argument("--json", action="store_true")
@@ -252,6 +268,8 @@ def main(argv=None):
             sheet_png(crs[0]["loop"] if a.cmd == "gen" else [c["loop"][0] for c in crs], a.png, scale=a.scale)
         if a.cmd == "gen" and a.out:
             write_rgba(a.out, [[c for f in crs[0]["loop"] for c in f[y]] for y in range(a.size)])
+        if a.cmd == "gen" and a.still:
+            write_rgba(a.still, crs[0]["loop"][0])
         if a.cmd == "gen" and a.anim:
             write_apng(a.anim, crs[0]["loop"], a.ms, a.scale)
     except (ValueError, OSError) as e:
