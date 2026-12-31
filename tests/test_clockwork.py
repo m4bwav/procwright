@@ -1,4 +1,5 @@
 """Tests for clockwork.py (gear trains that keep time). Written for procwright 2026-12-31."""
+# harvestwright: bsky-everyclock https://bsky.app/profile/badpantssituation.bsky.social/post/3n5weu7fslk23 tier - 2026-12-31
 import io, json, math, os, re, struct, sys, tempfile, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from fractions import Fraction as F
@@ -65,9 +66,32 @@ class TestClockwork(unittest.TestCase):
 
     def test_svg_hands_turn_at_the_right_speed(self):
         s = cw.svg(cw.generate("2"), speed=60)
-        turns = re.findall(r'to="(-?360) \S+ \S+" dur="([\d.]+)s"', s)
+        turns = re.findall(r'from="0 \S+ \S+" to="(-?\d+) \S+ \S+" dur="([\d.]+)s"', s)
         self.assertEqual([(int(a), float(b)) for a, b in turns[-6:]],
                          [(360, 720.0)] * 2 + [(360, 60.0)] * 2 + [(360, 1.0)] * 2)
+
+    def test_svg_wheels_stay_in_step_for_hours(self):
+        for speed in (1, 60, 3600, 2.5):
+            for seed in ("2", "3", "4"):
+                ck = cw.generate(seed)
+                s = cw.svg(ck, speed)
+                turns = re.findall(r'from="0 \S+ \S+" to="(-?\d+) \S+ \S+" dur="([\d.]+)s"', s)
+                gears = sorted(ck["gears"], key=lambda g: (-g["layer"], -g["radius"]))
+                for g, (deg, dur) in zip(gears, turns[::2]):
+                    off = F(int(deg), 360) / F(dur) * 3600 - F(g["per_hour"]) * F(str(speed))
+                    self.assertLess(abs(off), 0.001 if speed < 3600 else 0.05)     # turns after an hour of watching
+                n, dur = re.search(r'values="([^"]+)".*? dur="([\d.]+)s"', s).groups()
+                self.assertAlmostEqual(float(dur) / (len(n.split(";")) // 2) / (float(F(ck["swing_s"])) / speed), 1, 4)
+
+    def test_escape_teeth_lean_the_way_they_turn(self):
+        ways = set()
+        for seed in range(12):
+            g = next(g for g in cw.generate(seed)["gears"] if g["escape"])
+            tooth = [math.atan2(y, x) for x, y in cw.outline(g)[:4]]
+            lean = (tooth[1] + tooth[2]) - (tooth[0] + tooth[3])
+            self.assertGreater(lean * float(F(g["per_hour"])), 0)
+            ways.add(lean > 0)
+        self.assertEqual(len(ways), 2)
 
     def test_cli(self):
         with tempfile.TemporaryDirectory() as d:

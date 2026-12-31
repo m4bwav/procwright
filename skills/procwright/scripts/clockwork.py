@@ -114,9 +114,20 @@ def hidden(tr, pos):
     return sum(any(math.dist(p, q) < r for q, r in wheels) for p in ((x, y), (px, py + ln)))
 
 
+def dial_size(gears):
+    """Inner radius of the minute ring; gears: (arbor, pitch radius)."""
+    return max(26.0, max(r for a, r in gears if a == 0) + 8)
+
+
+def crowded(tr, pos):
+    """Does the small second dial lie on the minute ring?"""
+    r, d = dial_size([(a, r) for a, _, _, r in _gears(tr)]), math.hypot(*pos[3])
+    return r - 10.4 < d < r + 15.4
+
+
 def place(tr, rng, tries=400):
     """Arbor positions at exact distances; of the first placements without a collision the most compact one,
-    where an escapement in plain view is worth half the size."""
+    where an escapement in plain view and a second dial clear of the minute ring count for more than size."""
     best, found = None, 0
     for _ in range(tries):
         pos = {0: (0.0, 0.0)}
@@ -126,11 +137,11 @@ def place(tr, rng, tries=400):
                 pos[b] = (pos[a][0] + r * math.cos(t), pos[a][1] + r * math.sin(t))
         if collisions(tr, pos):
             continue
-        size = max(math.hypot(*pos[a]) + r for a, _, _, r in _gears(tr)) * (1 + 0.5 * hidden(tr, pos))
+        size = max(math.hypot(*pos[a]) + r for a, _, _, r in _gears(tr)) * (1 + 0.6 * hidden(tr, pos) + 0.6 * crowded(tr, pos))
         if best is None or size < best[0]:
             best = (size, pos)
         found += 1
-        if found >= 24:
+        if found >= 48:
             break
     return best and best[1]
 
@@ -217,6 +228,8 @@ def outline(g):
     shape = ((-0.30, -1.25), (-0.13, TOOTH), (0.13, TOOTH), (0.30, -1.25))
     if g["escape"]:
         shape = ((-0.30, -2.2), (0.10, TOOTH + 0.4), (0.16, TOOTH + 0.4), (0.16, -2.2))
+        if F(g["per_hour"]) < 0:       # the teeth lean the way the wheel turns
+            shape = tuple((-u, d) for u, d in shape[::-1])
     for k in range(z):
         pts += [((r + d) * math.cos((k + u) * p), (r + d) * math.sin((k + u) * p)) for u, d in shape]
     return pts
@@ -237,6 +250,13 @@ def windows(g):
     return out
 
 
+def anchor(r):
+    """The two arms that the pendulum rocks over the escape wheel, around their pivot 5 above the wheel."""
+    x, y = (r + 3) * math.sin(0.6), r + 5 - (r + 3) * math.cos(0.6)
+    half = [(x + 0.5, y - 0.8), (x - 0.3, y + 0.9), (x - 1.0, y - 0.7)]
+    return [(0, -1.6)] + half + [(0, 1.0)] + [(-a, b) for a, b in half[::-1]]
+
+
 def parts(ck, t=0.0):
     """Everything to draw, back to front, at t seconds after 10:08:00: (kind, colour, list of rings)."""
     start = 10 * 3600 + 8 * 60
@@ -251,15 +271,20 @@ def parts(ck, t=0.0):
         return [(x + r * math.cos(2 * math.pi * i / n), y + r * math.sin(2 * math.pi * i / n)) for i in range(n)]
     esc = next(g for g in ck["gears"] if g["escape"])
     top = max(g["layer"] for g in ck["gears"])
+    (px, py), ln = pendulum(F(ck["swing_s"]), esc["x"], esc["y"], esc["radius"])
+    swung = 0.16 * math.cos(2 * math.pi * t / float(F(ck["swing_s"])))
     for g in sorted(ck["gears"], key=lambda g: (-g["layer"], -g["radius"])):
         a = g["turn"] + 2 * math.pi * float(F(g["per_hour"])) * t / 3600
         shade = 0.62 + 0.38 * (top - g["layer"]) / max(1, top)
         col = tuple(int(shade * c) for c in (steel if g["escape"] or g["teeth"] < 24 else gold))
-        out.append(("gear", tuple(c // 3 for c in col), [ring(outline(dict(g, radius=g["radius"] + 0.25)), g["x"], g["y"], a)]))
-        out.append(("gear", col, [ring(outline(g), g["x"], g["y"], a)] + [ring(w, g["x"], g["y"], a) for w in windows(g)]))
+        holes = [ring(w, g["x"], g["y"], a) for w in windows(g)]
+        out.append(("gear", tuple(c // 3 for c in col), [ring(outline(dict(g, radius=g["radius"] + 0.25)), g["x"], g["y"], a)] + holes))
+        out.append(("gear", col, [ring(outline(g), g["x"], g["y"], a)] + holes))
+        if g["escape"]:
+            out.append(("pendulum", tuple(int(0.8 * c) for c in steel), [ring(anchor(g["radius"]), px, py, -swung)]))
         if g["layer"] == min(h["layer"] for h in ck["gears"] if h["arbor"] == g["arbor"]):
             out.append(("arbor", ink, [disc(g["x"], g["y"], SHAFT, 16)]))
-    dial = max(26.0, max(g["radius"] for g in ck["gears"] if g["arbor"] == 0) + 8)
+    dial = dial_size([(g["arbor"], g["radius"]) for g in ck["gears"]])
     out.append(("dial", ink, [disc(0, 0, dial + 5.4, 96), disc(0, 0, dial - 0.4, 96)]))
     out.append(("dial", paper, [disc(0, 0, dial + 5, 96), disc(0, 0, dial, 96)]))
     for k in range(60):
@@ -276,10 +301,8 @@ def parts(ck, t=0.0):
             w = width + grow
             out.append(("hand", c, [ring([(-3 - grow, -w), (length * 0.8, -w), (length + grow, 0), (length * 0.8, w), (-3 - grow, w)], x, y, a)]))
     out.append(("arbor", ink, [disc(0, 0, 1.6, 16)]))
-    (px, py), ln = pendulum(F(ck["swing_s"]), esc["x"], esc["y"], esc["radius"])
-    a = 0.16 * math.cos(2 * math.pi * t / float(F(ck["swing_s"])))
-    ex, ey = px + ln * math.sin(a), py + ln * math.cos(a)
-    nx, ny = 0.35 * math.cos(a), -0.35 * math.sin(a)
+    ex, ey = px + ln * math.sin(swung), py + ln * math.cos(swung)
+    nx, ny = 0.35 * math.cos(swung), -0.35 * math.sin(swung)
     rod = [(px - nx, py - ny), (px + nx, py + ny), (ex + nx, ey + ny), (ex - nx, ey - ny)]
     out[:0] = [("pendulum", steel, [rod]), ("pendulum", tuple(int(0.8 * c) for c in gold), [disc(ex, ey, 4.2)])]
     return out
@@ -316,8 +339,17 @@ def raster(ps, size, bg=(28, 30, 38), box=None):
                   for x in range(size) for c in range(3)) for y in range(size)]
 
 
-def svg(ck, speed=1.0):
+def loop(seconds, most):
+    """(turns, duration) with duration = turns * seconds as close to whole microseconds as `most` turns allow: browsers
+    round a duration to that, and a rounding repeated each turn would let the teeth drift apart."""
+    us = F(seconds) * 1000000
+    n = min(range(1, most + 1), key=lambda k: (abs(k * us - round(k * us)) / k, k))
+    return n, "%d.%06d" % divmod(max(1, round(n * us)), 1000000)
+
+
+def svg(ck, speed=1):
     """The clock as an SVG that turns by itself; speed 60 = a minute a second."""
+    speed = F(str(speed))
     x0, y0, x1, y1 = bounds(parts(ck) + parts(ck, float(F(ck["swing_s"])) / 2))
     hexa = lambda c: "#%02x%02x%02x" % c  # noqa: E731
     path = lambda rings: "".join("M" + "L".join("%.2f %.2f" % p for p in r) + "Z" for r in rings)  # noqa: E731
@@ -328,18 +360,20 @@ def svg(ck, speed=1.0):
     esc = next(g for g in gears if g["escape"])
     spins = [(g["x"], g["y"], F(g["per_hour"])) for g in gears for _ in (0, 1)]
     hands = [(0, 0, F(1, 12))] * 2 + [(0, 0, F(1))] * 2 + [(pos["3"][0], pos["3"][1], F(60))] * 2
-    swing = float(F(ck["swing_s"])) / speed
     for kind, col, rings in parts(ck):
         move = ""
         if kind in ("gear", "hand"):
             x, y, v = (spins if kind == "gear" else hands).pop(0)
-            move = ('<animateTransform attributeName="transform" type="rotate" from="0 %.4f %.4f" to="%d %.4f %.4f" dur="%.6fs" repeatCount="indefinite"/>'
-                    % (x, y, 360 if v > 0 else -360, x, y, float(3600 / abs(v)) / speed))
+            n, dur = loop(3600 / abs(v) / speed, 200)
+            move = ('<animateTransform attributeName="transform" type="rotate" from="0 %.4f %.4f" to="%d %.4f %.4f" dur="%ss" repeatCount="indefinite"/>'
+                    % (x, y, 360 * n if v > 0 else -360 * n, x, y, dur))
         elif kind == "pendulum":
             (x, y), _ = pendulum(F(ck["swing_s"]), esc["x"], esc["y"], esc["radius"])
-            d = 2 * math.degrees(0.16)
-            move = ('<animateTransform attributeName="transform" type="rotate" values="0 %.4f %.4f;%.3f %.4f %.4f;0 %.4f %.4f" keyTimes="0;0.5;1" calcMode="spline" keySplines="0.37 0 0.63 1;0.37 0 0.63 1" dur="%.6fs" repeatCount="indefinite"/>'
-                    % (x, y, d, x, y, x, y, max(swing, 0.05)))
+            n, dur = loop(F(ck["swing_s"]) / speed, 30)
+            rest, far = "0 %.4f %.4f" % (x, y), "%.3f %.4f %.4f" % (2 * math.degrees(0.16), x, y)
+            move = ('<animateTransform attributeName="transform" type="rotate" values="%s" keyTimes="%s" calcMode="spline" keySplines="%s" dur="%ss" repeatCount="indefinite"/>'
+                    % (";".join([rest, far] * n + [rest]), ";".join("%.7g" % (k / (2.0 * n)) for k in range(2 * n + 1)),
+                       ";".join(["0.37 0 0.63 1"] * (2 * n)), dur))
         out.append('<path fill="%s" fill-rule="evenodd" d="%s">%s</path>' % (hexa(col), path(rings), move))
     return "".join(out) + "</svg>\n"
 

@@ -129,15 +129,15 @@ Since 0.99.0: rare and up earn a suffix affix from the second-best stat ("Searin
 
 ## Clocks and gear trains (`scripts/clockwork.py`, since 0.110.0)
 
-`python scripts/clockwork.py gen --seed 3 --svg clock.svg --speed 60` writes a clock that runs in any browser, a minute a second; `sheet --count 12 --png s.png` shows many, `range --seeds 1000` checks many.
+`python scripts/clockwork.py gen --seed 3 --svg clock.svg --speed 60` writes a clock that runs in any browser, a minute a second (above about `--speed 10` the pendulum beats faster than a screen can show; it still keeps time); `sheet --count 12 --png s.png` shows many, `range --seeds 1000` checks many.
 
 The idea of a clock that is rolled anew and still right is the [Everyclock by @badpantssituation](https://bsky.app/profile/badpantssituation.bsky.social/post/3n5weu7fslk23), shown as a clip without its method. The construction here is our own, and the general lesson is **solve the constraints first, roll only what is left free**:
 
 1. Two gear steps multiply: `b/a x d/c`. For the hour hand that must be exactly 12, and the last wheel must sit on the axis it started from, so also `a + b = c + d` (gears of one module). With pinions of 8 to 16 teeth and wheels of 24 to 96 only 8 pairs of steps exist; for 60:1 to the second hand, without the way back, 144. List them all and pick; never roll tooth counts and test.
 2. Whatever lies between the second hand and the escape wheel needs no exact ratio, because the pendulum comes last: full swing = 3600 / (turns an hour x escape teeth) seconds, length = g (T / 2 pi)^2. Any odd train still keeps time with the right pendulum.
-3. Ratios stay fractions (`fractions.Fraction`). As floats, an error of one tooth in a long train can hide in the rounding.
+3. Ratios stay fractions (`fractions.Fraction`). Then "exactly 12" is a test for equality, with no tolerance to choose.
 4. Direction: every mesh turns it round, so hands that go clockwise need an even number of meshes between them.
-5. Layout: each pair of gears has its own layer, the next arbor lies on a circle around the last one at the sum of the pitch radii, and the seed picks the angle. Refused: two gears of one layer that touch without meshing, and an arbor that runs through a wheel in a layer it crosses. Of the first 24 good layouts the most compact wins, with a bonus when escape wheel and pendulum are in view.
+5. Layout: each pair of gears has its own layer, the next arbor lies on a circle around the last one at the sum of the pitch radii, and the seed picks the angle. Refused: an arbor that runs through a wheel in a layer it crosses. Of the first 48 good layouts the most compact wins, with a bonus when escape wheel and pendulum are in view and the second dial is clear of the minute ring.
 6. Teeth in gaps: at the line between the centres the tooth phases of both gears must add up to a half tooth. Get that right once at rest and it holds while they turn, since the pitch speeds are equal.
 
 Limits: the drawn teeth are plain trapezoids, not involutes, so do not cut these gears for a real clock; the escape wheel glides instead of ticking; the weight and its drum are not drawn; pendulums over 70 cm or under 14 cm are drawn at those lengths (the printed length is right).
