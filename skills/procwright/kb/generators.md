@@ -127,6 +127,23 @@ Since 0.99.0: rare and up earn a suffix affix from the second-best stat ("Searin
 
 `python scripts/icon.py sheet --seed 1 --count 16 --kind mix --png icons.png` draws inventory icons on a 16x16 canvas with a 1-cell frame. Unlike sprite.py's random mask, each kind is a parametric silhouette whose few numbers the seed picks on `Rng(seed, "icon", kind, attempt)`: potion (round, flask, square or vial body, neck 1-3, cork 1-2, liquid level 35-90 %, a shine pixel), sword (blade length, width 1-2, pointed/round/broad tip, guard width 6-12 with optional curl, grip, pommel), shield (heater, round, kite or tower at half width 5-7, rim from the border cells, emblem boss/pale/fess/chevron/cross/plain), gem (brilliant, oval, emerald, pear or trillion cut, table width and crown height rolled). The left half holds material labels; it is mirrored and outlined with sprite.py's `_outline`. Colours come per material from `Rng(seed, "icon-col", kind)`; rarity (common 50, uncommon 28, rare 14, epic 6, legendary 2 per 100) raises saturation, epic and up get gold fittings, rare and up a socket gem on swords and shields. `check()`: silhouette mirror-symmetric, one 4-connected piece, closed outline, fill band, and the kind's parts present (potion cork/glass/liquid, sword blade/guard/grip/pommel, shield rim/face, gem table/crown/pavilion). `range --seeds 200`: 0 failures; distinct potion 164, sword 177, shield 126, gem 115. Uses: loot drops beside `loot` and `raygun`, shop stock, placeholder inventory art. Follow-ups: more kinds (bow, staff, helmet, ring, scroll), diagonal 45-degree swords as most RPG icons show them, palette lock to NES/GB, a bundle mode tying icon rarity to a `loot` table roll.
 
+## Builds from toy bricks (`scripts/bricks.py`, since 0.111.0)
+
+`python scripts/bricks.py gen tower:1 --png t.png --steps s.png --ldr t.ldr` builds a seeded tower (`tree:SEED` a tree, a PNG or `sprite:monster:3` a sprite standing up, `model.obj --studs 24` a mesh); `sheet tower` shows many, `range tree --seeds 100` checks many.
+
+The task is a cover with a global demand: every cell filled once by a part from a short list, and all parts hanging together over their studs. Largest-first filling alone never managed the second half on 47 test shapes; between 12 and 93 % of the shape hung loose. The way out is **ruin and recreate**, taken as an idea from [BRICKPACK by @nicoptere](https://github.com/nicoptere/brickpack) (MIT; that one also fits slopes and round parts to the surface):
+
+1. Cells of one stud by one stud by one plate (0.4 stud high); a brick is three plates. From a mesh, a cell is inside when two of three rays along the axes say so, which forgives small holes; bodies pushed into each other count as one.
+2. Fill lowest layer first; the part worth most wins: its size, plus 3 for each further part it ties together below, plus 3 for each cell that nothing else would hold, and never a part with nothing above and below it if there is a choice. Every layer starts at another corner. Cells nobody sees take any colour, which lets long parts run under the pattern; so does the back row of a sprite, except at its rim.
+3. Group the parts with union-find over the studs. While there is more than one group, take a place where a loose group touches another sideways, clear a few studs around it, lay one random part across the gap, fill the rest again. Keep the result when no more cells hang loose than before. Counting loose cells works, counting loose groups gets stuck: a tie often splits the remainder in two.
+4. Then the same without the bridge, kept only when it saves parts.
+
+Some shapes cannot be done: a rim one plate thick that sticks out two studs cannot hold its corner, and pixels that meet only at a corner share no face. What stays loose is left out and counted; more than 3 % is a failed check. Give your own shapes overhangs two plates thick.
+
+Same idea elsewhere: a tiling, a wall of stones or a dungeon that must end up connected can start from any quick filling and mend the place where two groups touch.
+
+Limits: plain bricks and plates only; steps go up layer by layer, so a part that hangs from the one above appears before its holder; the strength of long arms is not checked (`stands` says whether the weight lies over the foot).
+
 ## Clocks and gear trains (`scripts/clockwork.py`, since 0.110.0)
 
 `python scripts/clockwork.py gen --seed 3 --svg clock.svg --speed 60` writes a clock that runs in any browser, a minute a second (above about `--speed 10` the pendulum beats faster than a screen can show; it still keeps time); `sheet --count 12 --png s.png` shows many, `range --seeds 1000` checks many.

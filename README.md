@@ -131,6 +131,15 @@ python sprite.py sheet --seed 1 --count 16 --kind mix --png sprites.png
 python sprite.py range --kind monster --seeds 200
 ```
 
+## bricks.py: builds that hold together
+
+`skills/procwright/scripts/bricks.py` (standard library) turns a sprite, an OBJ model or a seeded tower or tree into a build of plain toy bricks and plates in which every part hangs on the rest. It draws the model and its building steps and writes an LDraw file for brick editors.
+
+```
+python bricks.py gen tower:1 --png tower.png --steps steps.png --ldr tower.ldr
+python bricks.py gen model.obj --studs 24 --png model.png
+```
+
 ## clockwork.py: clocks that keep time
 
 `skills/procwright/scripts/clockwork.py` (standard library) rolls a new gear train for every seed, and each one is right: exact tooth counts for 12:1 and 60:1, meshing teeth, no wheel in the way of another, and a pendulum as long as its beat asks for. The SVG turns by itself in a browser.

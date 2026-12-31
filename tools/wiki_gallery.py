@@ -576,6 +576,7 @@ RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, 
            "breed": lambda out: render_breed(out),
            "critter": lambda out: render_critter(out),
            "clockwork": lambda out: render_clockwork(out),
+           "bricks": lambda out: render_bricks(out),
            "agate": lambda out: render_agate(out),
            "agate-eyes": lambda out: render_agate(out, eyes=5),
            "norinori": lambda out: render_norinori(out),
@@ -774,6 +775,13 @@ def render_sprite(out):
     """sprite.py (not pcg.py): sheet of 16 sprites (humanoid, monster, ship in turn), seeds 1-1 .. 1-16."""
     script = os.path.join(os.path.dirname(PCG), "sprite.py")
     subprocess.run([sys.executable, script, "sheet", "--seed", "1", "--count", "16", "--kind", "mix", "--png", out],
+                   capture_output=True, check=True)
+
+
+def render_bricks(out):
+    """bricks.py (not pcg.py): 6 brick towers, seeds 1-1 .. 1-6."""
+    script = os.path.join(os.path.dirname(PCG), "bricks.py")
+    subprocess.run([sys.executable, script, "sheet", "tower", "--seed", "1", "--count", "6", "--png", out],
                    capture_output=True, check=True)
 
 
@@ -1011,8 +1019,8 @@ CATEGORIES = [
      "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
                                     "poisson", "forest", "ecosim"]),
     ("Visual", "Patterns-and-space", "Patterns, tiles and space", "L-systems, tiles, automata, textures, "
-     "galaxies, constellations, creatures, circuit boards, clocks and agates", ["lsys", "wfc", "autotile", "life", "texsynth",
-                                               "galaxy", "constellation", "creature", "dla", "spacecol", "pcb", "clockwork",
+     "galaxies, constellations, creatures, circuit boards, clocks, brick builds and agates", ["lsys", "wfc", "autotile", "life", "texsynth",
+                                               "galaxy", "constellation", "creature", "dla", "spacecol", "pcb", "clockwork", "bricks",
                                                "agate"]),
     ("Visual", "Items-and-sprites", "Items and sprites", "pixel sprites, animated creatures, item icons, bred sprites and ray guns",
      ["sprite", "critter", "icon", "breed", "raygun"]),
@@ -1129,6 +1137,7 @@ EXTRA_CMDS = {
     "raygun": ["python skills/procwright/scripts/raygun.py sheet --seed 1 --count 8 --png raygun.png"],
     "sprite": ["python skills/procwright/scripts/sprite.py sheet --seed 1 --count 16 --kind mix --png sprite.png"],
     "icon": ["python skills/procwright/scripts/icon.py sheet --seed 1 --count 16 --kind mix --png icon.png"],
+    "bricks": ["python skills/procwright/scripts/bricks.py sheet tower --seed 1 --count 6 --png bricks.png"],
     "clockwork": ["python skills/procwright/scripts/clockwork.py sheet --seed 1 --count 12 --png clockwork.png"],
     "critter": ["python skills/procwright/scripts/critter.py sheet --seed 1 --count 24 --png critter.png"],
     "breed": ["python skills/procwright/scripts/breed.py sheet sprite:monster:3 sprite:ship:4 --seed 1 --count 10 --png breed.png"],

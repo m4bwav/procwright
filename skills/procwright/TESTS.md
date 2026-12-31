@@ -139,3 +139,12 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261231-breed trigger-80 (0.108.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-80 --ablation with-without` (offspring of two finished sprites): with 1.00, without 0.00, +1.00 (6 runs, $0.69).
+
+## T-20261231-critter trigger-81 (0.109.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-81 --ablation with-without` (animated pixel creatures without art): with 1.00, without 0.00, +1.00 (6 runs, $2.23, 1235 s; one baseline run timed out at 300 s and scored 0).
+
+## T-20261231-clockwork trigger-82 (0.110.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-82 --ablation with-without` (clocks with visible gears that show the right time): with 1.00, without 0.00, +1.00 (6 runs, $2.78, 1073 s).
+
+## T-20261231-bricks trigger-83 (0.111.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-83 --ablation with-without` (a brick model with building steps that holds together): with 1.00, without 0.00, +1.00 (6 runs, $0.90).
