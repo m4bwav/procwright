@@ -1,0 +1,1 @@
+Our game has little castles and trees that should look as if they were built from toy bricks, a different one per seed. Every part must be a real brick or plate size and the whole thing has to hold together, no floating pieces, plus pictures of the building steps. How do I generate that?

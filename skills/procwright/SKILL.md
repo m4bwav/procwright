@@ -3,7 +3,7 @@ name: procwright
 description: "Procedural generation for games and art, with the checks that prove it works: seeded RNG and hashing, noise (Perlin, fBm, domain warp), Poisson-disc scatter, cellular-automata caves, BSP and drunkard-walk dungeons, wave function collapse, L-systems, Tracery grammars, rhyming metered verse, Markov names, loot tables, music and sound effects, NPC dialogue graphs, plus determinism tests, solvability checks, expressive range over seeds and contact sheets. Use on 'procedurally generate', 'procgen', 'make a level/dungeon/cave generator', 'noise terrain', 'wave function collapse', 'L-system tree', 'hex maze', 'breed two sprites', 'logic puzzles', 'no-guess minesweeper', 'seeded 8-bit sound effects', 'why does my seed give different output', 'is my generator samey', 'check my generator'. Also 'refresh procwright'. Not for world, region or campaign maps with cities, rivers or kingdoms, or D&D and tabletop maps (mapwright), fractal art (fractalwright), or whether a game should use procgen at all (ludowright)."
 license: MIT
 metadata:
-  version: "0.110.0"
+  version: "0.111.0"
 ---
 
 # procwright
@@ -35,7 +35,7 @@ Ask at most three questions together only if the request leaves them open: what 
 | Heyawake logic puzzles with one answer | guillotine-cut rectangular rooms, rooms split where a second answer differs, then clues dropped while still unique; `scripts/heyawake.py gen`, `sheet`, `range`, `solve` | [kb/generators.md](kb/generators.md) |
 | ray guns and modular weapons (sci-fi loot, part-built guns with rolled stats) | pcg.creature typed sockets with a weapon part library, per-part stat rolls, rarity from roll quality, name from best stat plus a suffix affix for rare and up, self-check; `scripts/raygun.py gen`, `sheet`, `range` | [kb/generators.md](kb/generators.md) |
 | pixel sprites; item icons (potions, swords, shields, gems); offspring of two finished sprites; animated creatures | mirrored mask, shape or automaton, outline, self-check; `scripts/sprite.py`, `icon.py`, `breed.py A.png B.png`, `critter.py` | [kb/generators.md](kb/generators.md) |
-| circuit boards (PCB art, hacking minigames, sci-fi panels); clocks and gear trains | parts + nets, two-layer grid A* with 45-degree turns and vias, no crossings, self-check; `scripts/pcb.py`; exact tooth ratios, `scripts/clockwork.py` | [kb/generators.md](kb/generators.md) |
+| circuit boards (PCB art, hacking minigames, sci-fi panels); clocks and gear trains; toy-brick builds | parts + nets, two-layer grid A* with 45-degree turns and vias, no crossings; `scripts/pcb.py`; exact tooth ratios, `clockwork.py`; one connected build, `bricks.py` | [kb/generators.md](kb/generators.md) |
 | tiles that must fit, towns from a sample | WFC, model synthesis, MarkovJunior | [kb/wfc-and-constraints.md](kb/wfc-and-constraints.md) |
 | scatter, plants, buildings | Poisson-disc, Voronoi/Lloyd, L-systems, space colonisation, shape grammars | [kb/placement-plants-buildings.md](kb/placement-plants-buildings.md) |
 | names, descriptions, quests, loot text | Tracery, Markov, tagged tables | [kb/text-and-tables.md](kb/text-and-tables.md) |
