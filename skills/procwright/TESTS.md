@@ -136,3 +136,6 @@ Unit tests for pcg.py: `python -m unittest discover -s tests` (23 pass, 2026-12-
 
 ## T-20261220-c120 trigger-79 (0.106.0)
 `claude plugin eval . --no-publish --trust-plugin --case trigger-79 --ablation with-without` (seeded seamless rain/wind/thunder/cricket loops with a waveform-position video): with 1.00, without 0.00, +1.00 (6 runs, $2.03, 740 s; one baseline run timed out at 300 s and scored 0). SKILL.md change: audio row names `ambience.py`. Full suite 331 tests OK.
+
+## T-20261231-breed trigger-80 (0.108.0)
+`claude plugin eval . --no-publish --trust-plugin --case trigger-80 --ablation with-without` (offspring of two finished sprites): with 1.00, without 0.00, +1.00 (6 runs, $0.69).
