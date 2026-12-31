@@ -133,15 +133,15 @@ Since 0.99.0: rare and up earn a suffix affix from the second-best stat ("Searin
 
 The method comes from three sentences by [@badpantssituation](https://bsky.app/profile/badpantssituation.bsky.social/post/3mc3aczallc2p), who breeds the weapons of a game that way: find both outlines and pair points on them, morph with the colours mixed by closeness to the outline, then about five automaton steps for organic distortion. The details here are our own:
 
-- **Pairing.** 48 points spread over each outline look for the nearest edge point of the other sprite that faces the same way, within a sixth of the canvas. A point with no partner stays where it is, so a bow or a spike survives instead of melting into the other sprite.
+- **Pairing.** 48 points spread over each outline look for an edge point of the other sprite that is near and faces much the same way, within a sixth of the canvas. A point with no partner stays where it is, so a bow or a spike survives instead of melting into the other sprite.
 - **Mixing.** Where both sprites have a pixel, each weighs by the square of its depth in its own sprite; the result is snapped to a colour one parent owns, so the palette does not grow. A part only one parent has is kept or dropped whole, never as crumbs.
 - **Automaton.** Smooth noise decides where the edge grows and where it is eaten. A pixel is eaten only when its neighbours stay joined without it. `--steps 0` gives the plain morph, `--rough` sets the strength.
-- **Outline and symmetry.** When both parents have a dark outline it is taken off first and drawn anew at the end (bred with it, the outline spreads into blobs). Two mirrored parents get a mirrored child. `--outline` and `--mirror` override both.
-- **Check.** No more pieces than the parents had, only parents' colours, at least a tenth of each parent, 15 % different from both, the `--hold` part untouched by the automaton.
+- **Outline and symmetry.** When both parents have a dark outline it is taken off first and drawn anew at the end (bred with it, the outline spreads into blobs). Two mirrored parents get a mirrored child, unless `--hold` names one side or the two cannot share a middle (one an odd, one an even number of pixels wide). `--outline` and `--mirror` override both.
+- **Check.** No more pieces than the parents had (touching by a corner counts as joined), only parents' colours, each parent with a share in the child's pixels (at the default mix at least a tenth), and at least 15 % of the pixels different from either parent; both limits shrink with `--mix`. The `--hold` part stays as the morph left it: no automaton there, though the new outline may take a few pixels.
 
 Measured on 18 pairs of CC0 roguelike tiles (12 weapon, 6 animal), 20 seeds a pair: 0 of 360 children broken, all distinct. Averaging the two sprites gives one child per pair and new colours; a coin flip per pixel broke 347 of 360, a cut across the middle 51.
 
-What it cannot judge: whether the child reads as a thing. Pairs drawn in the same pose breed well (weapons on the same diagonal, creatures seen from the front). A snake and a pig in different poses give a lump that passes every check, so look at a sheet and pick. `--anchor bl` lines up grips when the canvases differ.
+What it cannot judge: whether the child reads as a thing. Pairs with the same body plan breed well: weapons on the same diagonal, two bears, generated creatures seen from the front. A snake and a pig, or even a wolf and a rat that both face left, give a lump that passes every check. In an independent look at 10 pairs about 6 children in 10 read as a mix, so make a sheet and pick. `--anchor bl` lines up grips when the canvases differ.
 
 ## Agate and geode slices (`scripts/agate.py`, since 0.95.0)
 Since 0.99.0: `--eyes N` adds eye-agate spots in the outer bands; 0 keeps slices byte-identical.

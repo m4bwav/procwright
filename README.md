@@ -133,7 +133,7 @@ python sprite.py range --kind monster --seeds 200
 
 ## breed.py: offspring of two sprites
 
-`skills/procwright/scripts/breed.py` (standard library) crosses two finished sprites into as many seeded children as you like: outlines are paired and morphed, colours come only from the parents, and a small automaton roughens the edge without breaking the body. Works best on two sprites in the same pose, such as two weapons on the same diagonal.
+`skills/procwright/scripts/breed.py` (standard library) crosses two finished sprites into as many seeded children as you like: outlines are paired and morphed, colours come only from the parents, and a small automaton roughens the edge without breaking the body. Works best on two sprites with the same body plan, such as two weapons on the same diagonal; make a sheet and pick.
 
 ```
 python breed.py sheet club.png crossbow.png --hold bl --count 10 --png kids.png

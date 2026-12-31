@@ -32,7 +32,7 @@ class TestBreed(unittest.TestCase):
         k = breed.breed(pa, pb, "1")
         self.assertEqual(k, breed.breed(pa, pb, "1"))
         self.assertNotEqual(k["pix"], breed.breed(pa, pb, "2")["pix"])
-        self.assertEqual(hashlib.sha256(json.dumps(k["pix"]).encode()).hexdigest()[:16], "b8567a1ec11e5cb6")
+        self.assertEqual(hashlib.sha256(json.dumps(k["pix"]).encode()).hexdigest()[:16], "c1f8fbec540e1665")
 
     def test_offspring_pass_and_differ(self):
         for a, b in PAIRS:
@@ -61,15 +61,38 @@ class TestBreed(unittest.TestCase):
         for s in range(12):
             cells = {p: pa[p[1]][p[0]] for p in breed._cells(pa)}
             held, n = {p: cells.get(p) for p in keep}, len(breed._pieces(cells))
-            breed.grow(cells, {p: "a" for p in cells}, w, h, breed.Rng("t", s), 12, 1.0, keep)
+            breed.grow(cells, {p: 1.0 for p in cells}, w, h, breed.Rng("t", s), 12, 1.0, keep)
             self.assertLessEqual(len(breed._pieces(cells)), n)
             self.assertEqual({p: cells.get(p) for p in keep}, held)
+
+    def test_similar_parents_and_uneven_mixes_pass(self):
+        pa, _ = parents(*PAIRS[0])
+        red = [[c and (c[2], c[0] // 2, c[1]) for c in r] for r in pa]
+        self.assertEqual([breed.breed(pa, red, str(s))["check"] for s in range(5)], [[]] * 5)
+        ga, gb = parents("icon:gem:3", "icon:gem:11")
+        for mix in (0.2, 0.8):
+            self.assertEqual([breed.breed(ga, gb, str(s), mix=mix)["check"] for s in range(10)], [[]] * 10)
+
+    def test_held_part_stays_also_in_mirrored_children(self):
+        pa, pb = parents(*PAIRS[1])
+        h, w = len(pa), len(pa[0])
+        for hold in ("l", "bl", "b", "c"):
+            keep = breed._held(w, h, hold)
+            for s in range(6):
+                kid = breed.breed(pa, pb, str(s), hold=hold, outline="off")
+                self.assertEqual(kid["check"], [])
+                self.assertEqual(kid["mirrored"], hold in "bc")
+        with self.assertRaises(ValueError):
+            breed.breed(pa, pb, hold="l", mirror="on")
 
     def test_check_names_the_faults(self):
         pa, pb = parents(*PAIRS[0])
         k = breed.breed(pa, pb, "1")
         pix = [r[:] for r in k["pix"]]
-        pix[0][0] = (1, 2, 3)
+        full = breed._cells(pix)
+        x, y = next((x, y) for y in range(k["h"]) for x in range(k["w"])
+                    if not any((x + i, y + j) in full for i in (-1, 0, 1) for j in (-1, 0, 1)))
+        pix[y][x] = (1, 2, 3)
         bad = dict(k, pix=pix, share_a=0.99, **breed.measure(pix, pa, pb))
         msgs = " ".join(breed.check(bad, pa, pb))
         for word in ("pieces", "neither parent", "missing"):
@@ -87,7 +110,7 @@ class TestBreed(unittest.TestCase):
         raw = b"\x00\x01" + b"\x00\x03" + b"\x00\x07\x09" + b"\x00\x02" + b"\x00\x08" + b"\x00\x04\x05\x06"
         self.assertEqual(self.read(png(3, 3, 8, 0, raw, inter=1)),
                          [[(v,) * 3 for v in r] for r in ((1, 2, 3), (4, 5, 6), (7, 8, 9))])
-        for broken in (b"nothing", png(2, 1, 8, 6, b"\x00\x01"), png(200, 1, 8, 0, b"\x00" * 201), png(1, 1, 8, 3, b"\x00\x00")):
+        for broken in (b"nothing", png(2, 1, 8, 6, b"\x00\x01"), png(1, 1, 8, 0, b"\x00\x05")[:-20] + b"\x00" * 20, png(200, 1, 8, 0, b"\x00" * 201), png(1, 1, 8, 3, b"\x00\x00")):
             with self.assertRaises(ValueError):
                 self.read(broken)
 
@@ -116,6 +139,8 @@ class TestBreed(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             self.assertEqual(breed.main(["gen", "no.png", "icon:gem:1"]), 2)
             self.assertEqual(breed.main(["gen", "icon:axe:1", "icon:gem:1"]), 2)
+            for flag in ("--out", "--png"):
+                self.assertEqual(breed.main(["gen", *PAIRS[0], flag, os.path.join(HERE, "no", "such", "x.png")]), 2)
         with self.assertRaises(ValueError):
             breed.align([[None]], [[(1, 2, 3)]])
 

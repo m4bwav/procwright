@@ -14,7 +14,7 @@ organic distortion. No code was published; the pairing, the rules and the checks
   3. The automaton grows and eats the edge where a smooth noise says so. A pixel is only eaten
      when nothing falls apart by it.
 Outlined parents are bred without their outline and the child gets a new one; two mirrored parents
-have a mirrored child.
+have a mirrored child (unless --hold names one side).
 
 A parent is a PNG with transparency (at most 128 a side), or a generated one: sprite:KIND:SEED,
 icon:KIND:SEED (sprite:monster:3, icon:sword:7).
@@ -24,7 +24,7 @@ Commands:
   sheet  A B   both parents, then N offspring, seeds <seed>-1..N (--png)
   range  A B   stats over many seeds (check failures, distinct, share of each parent)
 Every offspring is checked: no more pieces than the parents had, colours only from the parents,
-both parents present, a copy of neither, --hold area untouched by the automaton.
+both parents present, a copy of neither, the --hold part as the morph left it (a new outline excepted).
 """
 import argparse, json, os, struct, sys, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -80,6 +80,8 @@ def read_png(path):
     while pos + 8 <= len(data):
         n, tag = struct.unpack(">I4s", data[pos:pos + 8])
         body = data[pos + 8:pos + 8 + n]
+        if data[pos + 8 + n:pos + 12 + n] != struct.pack(">I", zlib.crc32(tag + body) & 0xFFFFFFFF):
+            raise ValueError("%s is damaged" % path)
         pos += 12 + n
         if tag == b"IHDR" and len(body) == 13:
             head = struct.unpack(">IIBBBBB", body)
@@ -336,13 +338,13 @@ def _nearest(c, palette):
 
 
 def _mix(warp, t, rng, palette):
-    """Colours and origins. Parts only one parent has are kept or dropped whole, by the mix."""
+    """Colours, and how much of each pixel is A's (0 to 1). Parts only one parent has are kept or dropped whole."""
     pix, src, memo = {}, {}, {}
     for own, other, chance in ((0, 2, 2 * (1 - t)), (2, 0, 2 * t)):
         for part in _pieces({p for p, v in warp.items() if v[own] is not None and v[other] is None}):
             if rng.unit() < chance:
                 for p in part:
-                    pix[p], src[p] = warp[p][own], "ab"[own // 2]
+                    pix[p], src[p] = warp[p][own], 1.0 - own / 2.0
     for p, (a, d1, b, d2) in sorted(warp.items()):
         if a is None or b is None:
             continue
@@ -352,7 +354,7 @@ def _mix(warp, t, rng, palette):
         key = tuple(int((ka * i + kb * j) / (ka + kb) + 0.5) for i, j in zip(a, b))
         if key not in memo:
             memo[key] = _nearest(key, palette)
-        pix[p], src[p] = memo[key], "a" if ka >= kb else "b"
+        pix[p], src[p] = memo[key], ka / (ka + kb)
     return pix, src
 
 
@@ -402,6 +404,16 @@ def grow(pix, src, w, h, rng, steps, rough, keep):
     return pix, src
 
 
+def _fold(pix, src, w, h, side):
+    """Mirror one half over the other: side 0 keeps the left, 1 the right, None does nothing."""
+    for x, y in [(x, y) for y in range(h) for x in range(w // 2)] if side is not None else ():
+        p, q = ((x, y), (w - 1 - x, y))[::1 - 2 * side]
+        if p in pix:
+            pix[q], src[q] = pix[p], src[p]
+        else:
+            pix.pop(q, None), src.pop(q, None)
+
+
 def _drop(pix, src, most):
     """Keep the `most` largest pieces."""
     for comp in _pieces(pix)[most:]:
@@ -427,7 +439,10 @@ def breed(pa, pb, seed="1", mix=0.5, steps=5, rough=0.5, hold="none", anchor="au
     if redraw:
         dark = min(palette, key=lambda c: (_luma(c), c))
         lines = tuple(c or dark for c in lines)
-    fold = mirror == "on" or (mirror == "auto" and _mirrored(pa) and _mirrored(pb))
+    aside = "l" in hold or "r" in hold
+    if mirror == "on" and aside:
+        raise ValueError("--mirror on cannot keep a part held at one side; hold t, b or c")
+    fold = mirror == "on" or (mirror == "auto" and not aside and _mirrored(pa) and _mirrored(pb))
     qa, qb = (_peel(pa, lines[0]), _peel(pb, lines[1])) if redraw else (pa, pb)
     if not _cells(qa) or not _cells(qb):
         qa, qb = pa, pb
@@ -437,28 +452,23 @@ def breed(pa, pb, seed="1", mix=0.5, steps=5, rough=0.5, hold="none", anchor="au
         rng = Rng(seed_int(seed, "breed", attempt))
         t = min(1.0, max(0.0, mix + (0.2 * rng.unit() - 0.1 if 0 < mix < 1 else 0)))
         pix, src = _mix(_warp(qa, qb, t, max(w, h) / 6.0), t, rng, palette)
+        side = rng.below(2) if fold else None
+        _fold(pix, src, w, h, side)
         _drop(pix, src, most)
         before = {p: pix.get(p) for p in keep}
         grow(pix, src, w, h, rng, steps, rough, keep)
+        _fold(pix, src, w, h, side)
+        _drop(pix, src, most)
         held_ok = all(pix.get(p) == c for p, c in before.items())
-        if fold:
-            side = rng.below(2)
-            for x, y in [(x, y) for y in range(h) for x in range(w // 2)]:
-                p, q = ((x, y), (w - 1 - x, y))[::1 - 2 * side]
-                if p in pix:
-                    pix[q], src[q] = pix[p], src[p]
-                else:
-                    pix.pop(q, None), src.pop(q, None)
-            _drop(pix, src, most)
         if redraw:
             for p in sorted({(x + i, y + j) for x, y in pix for i, j in N4} - set(pix)):
                 if 0 <= p[0] < w and 0 <= p[1] < h:
                     by = [src[q] for q in ((p[0] + i, p[1] + j) for i, j in N4) if q in src]
-                    pix[p] = lines[0] if by.count("a") * 2 >= len(by) else lines[1]
+                    pix[p] = lines[0] if 2 * len([v for v in by if v >= 0.5]) >= len(by) else lines[1]
         kid = {"seed": str(seed), "w": w, "h": h, "attempt": attempt, "mix": round(t, 3), "version": VERSION,
                "outlined": redraw, "mirrored": fold, "pix": [[pix.get((x, y)) for x in range(w)] for y in range(h)]}
         kid.update(measure(kid["pix"], pa, pb))
-        kid["share_a"] = round(sum(s == "a" for s in src.values()) / float(max(1, len(src))), 3)
+        kid["share_a"] = round(sum(int(1000 * v + 0.5) for v in src.values()) / (1000.0 * max(1, len(src))), 3)
         kid["check"] = check(kid, pa, pb, mix) + ([] if held_ok else ["the held part changed"])
         if not kid["check"]:
             break
@@ -488,10 +498,11 @@ def check(kid, pa, pb, mix=0.5):
         bad.append("a colour neither parent has")
     if kid["pixels"] < min(len(ca), len(cb)) * 0.6 or kid["pixels"] > (len(ca) + len(cb)) * 1.2:
         bad.append("%d pixels from parents of %d and %d" % (kid["pixels"], len(ca), len(cb)))
-    if 0.2 <= mix <= 0.8 and pa != pb:
-        if not 0.1 <= kid["share_a"] <= 0.9:
+    less = min(mix, 1 - mix)  # the parent that is meant to show less must still show
+    if less >= 0.1 and pa != pb:
+        if not less / 5 <= kid["share_a"] <= 1 - less / 5:
             bad.append("one parent is missing (share of A %.2f)" % kid["share_a"])
-        if min(kid["differs_a"], kid["differs_b"]) < 0.15:
+        if min(kid["differs_a"], kid["differs_b"]) < less * 0.3:
             bad.append("almost a copy of a parent")
     return bad
 
@@ -512,7 +523,7 @@ def sheet_png(tiles, path, cols=6, scale=8, bg=(34, 36, 46), mark=0):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("gen", "sheet", "range"):
         s = sub.add_parser(name)
@@ -524,7 +535,7 @@ def main(argv=None):
         s.add_argument("--rough", type=float, default=0.5, help="how hard the automaton works, 0 to 1 (default 0.5)")
         s.add_argument("--anchor", choices=ANCHORS, default="auto", help="line the parents up at this side")
         s.add_argument("--hold", choices=("none",) + ANCHORS[1:], default="none",
-                       help="leave the third at this side alone, e.g. bl for a grip")
+                       help="keep the automaton out of the third at this side (a corner: a third by a third), e.g. bl for a grip")
         s.add_argument("--outline", choices=("auto", "on", "off"), default="auto",
                        help="redraw the dark outline (auto: when both parents have one)")
         s.add_argument("--mirror", choices=("auto", "on", "off"), default="auto",
@@ -533,7 +544,7 @@ def main(argv=None):
             s.add_argument("--png", help="picture with both parents first")
             s.add_argument("--scale", type=int, default=8)
         if name == "gen":
-            s.add_argument("--out", help="the offspring alone, at its own size, with transparency")
+            s.add_argument("--out", help="the offspring alone, at its own size, with transparency; not written when the check fails")
             s.add_argument("--json", action="store_true")
         elif name == "sheet":
             s.add_argument("--count", type=int, default=10)
@@ -541,24 +552,24 @@ def main(argv=None):
             s.add_argument("--seeds", type=int, default=50)
     a = ap.parse_args(argv)
     count = 1 if a.cmd == "gen" else a.count if a.cmd == "sheet" else a.seeds
-    if count < 1:
-        ap.error("--count and --seeds start at 1")
+    if not 1 <= count <= 1000:
+        ap.error("--count and --seeds go from 1 to 1000")
     if a.cmd != "range" and not 1 <= a.scale <= 64:
         ap.error("--scale goes from 1 to 64")
     try:
         pa, pb = align(load_parent(a.a), load_parent(a.b), a.anchor)
         kids = [breed(pa, pb, a.seed if a.cmd == "gen" else "%s-%d" % (a.seed, i + 1), a.mix, a.steps, a.rough,
                       a.hold, "auto", a.outline, a.mirror) for i in range(count)]
+        if a.cmd != "range" and a.png:
+            sheet_png([pa, pb] + [k["pix"] for k in kids], a.png, scale=a.scale, mark=2)
+        if a.cmd == "gen" and a.out and not kids[0]["check"]:
+            write_rgba(a.out, kids[0]["pix"])
     except (ValueError, OSError) as e:
         print("breed: %s" % e, file=sys.stderr)
         return 2
     fails = sum(bool(k["check"]) for k in kids)
-    if a.cmd != "range" and a.png:
-        sheet_png([pa, pb] + [k["pix"] for k in kids], a.png, scale=a.scale, mark=2)
     if a.cmd == "gen":
         k = kids[0]
-        if a.out:
-            write_rgba(a.out, k["pix"])
         if a.json:
             print(json.dumps(k))
         else:
