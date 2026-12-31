@@ -7,7 +7,7 @@ Provenance: written fresh for procwright (2026-12-31) from a three-sentence desc
 pixel colours by closeness to the outline, then run a few steps of a cellular automaton for
 organic distortion. No code was published; the pairing, the rules and the checks are our own.
 
-  1. Pair points of the two outlines that are near and face the same way. Both sprites are
+  1. Pair points of the two outlines that are near and face much the same way. Both sprites are
      warped along the pairs to a shared shape. A part with no partner (a bow, a spike) stays put.
   2. Where both have a pixel, the one lying deeper inside its own sprite weighs more, and the
      mix is snapped to a colour one of the parents owns. A part only one has is kept or dropped whole.
@@ -439,6 +439,7 @@ def breed(pa, pb, seed="1", mix=0.5, steps=5, rough=0.5, hold="none", anchor="au
     if redraw:
         dark = min(palette, key=lambda c: (_luma(c), c))
         lines = tuple(c or dark for c in lines)
+    hold = hold or "none"
     aside = "l" in hold or "r" in hold
     if mirror == "on" and aside:
         raise ValueError("--mirror on cannot keep a part held at one side; hold t, b or c")
