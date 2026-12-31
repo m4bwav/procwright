@@ -1,4 +1,5 @@
 """Tests for breed.py (offspring of two sprites). Written for procwright 2026-12-31."""
+# harvestwright: bsky-sprite-breed https://bsky.app/profile/badpantssituation.bsky.social/post/3mc3aczallc2p tier - 2026-12-31
 import hashlib, io, json, os, struct, sys, tempfile, unittest, zlib
 from contextlib import redirect_stderr, redirect_stdout
 HERE = os.path.dirname(os.path.abspath(__file__))

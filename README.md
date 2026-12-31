@@ -131,6 +131,15 @@ python sprite.py sheet --seed 1 --count 16 --kind mix --png sprites.png
 python sprite.py range --kind monster --seeds 200
 ```
 
+## critter.py: creatures with an idle loop
+
+`skills/procwright/scripts/critter.py` (standard library) grows seeded pixel creatures from a mirrored cellular automaton and plays its generations as an idle loop: the edge ripples, the inside stays still. Every frame is checked (mirrored, one piece, closed outline, no flicker).
+
+```
+python critter.py sheet --seed 1 --count 24 --png critters.png
+python critter.py gen --seed 1-3 --out strip.png --anim loop.png
+```
+
 ## breed.py: offspring of two sprites
 
 `skills/procwright/scripts/breed.py` (standard library) crosses two finished sprites into as many seeded children as you like: outlines are paired and morphed, colours come only from the parents, and a small automaton roughens the edge without breaking the body. Works best on two sprites with the same body plan, such as two weapons on the same diagonal; make a sheet and pick.
