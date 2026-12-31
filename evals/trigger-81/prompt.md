@@ -1,0 +1,1 @@
+My cave game needs little pixel creatures I do not have to draw: 24x24, each seed a different symmetrical blob monster with eyes, and a short idle loop where only the edge of the body ripples. Make a sheet and one animated example, and prove that no frame falls apart.
