@@ -60,6 +60,29 @@ class TestBricks(unittest.TestCase):
             self.assertGreater(top[(3, 0)], top[(0, 3)])
             self.assertGreater(top[(0, 3)], top[(0, 0)])
 
+    def test_bodies_pushed_into_each_other_are_one(self):
+        def box(o, x0, x1):
+            return "".join("v %g %g %g\n" % (x, y, z) for x in (x0, x1) for y in (0, 1) for z in (0, 1)) + "".join(
+                "f " + " ".join(str(int(v) + o) for v in l.split()[1:]) + "\n" for l in CUBE.splitlines() if l[0] == "f")
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "two.obj")
+            with open(p, "w") as f:
+                f.write(box(0, 0, 2) + box(8, 1, 4))
+            self.assertEqual(len(bk.from_obj(p, 8, (1, 2, 3))), 8 * 2 * 5)
+
+    def test_the_larger_body_is_kept_and_stands(self):
+        low = {(x, y, 0): (9, 9, 9 * x) for x in range(3) for y in range(3)}          # many small parts, on the ground
+        high = {(x + 9, y, z + 4): (9, 9, 9) for x in range(8) for y in range(4) for z in range(6)}
+        o = bk.build({**low, **high})
+        self.assertEqual(o["dropped"], 9)
+        self.assertTrue(o["stands"])
+
+    def test_sprite_rim_has_the_colour_of_its_pixel(self):
+        c = bk.shape("sprite:ship:4")
+        for (x, y, z), v in c.items():
+            if y == 0 and any((x + i, 0, z + k) not in c for i, k in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                self.assertEqual(v, c[(x, 1, z)])
+
     def test_check_sees_faults(self):
         cells = bk.tower("3")
         low = [min(p[k] for p in cells) for k in range(3)]

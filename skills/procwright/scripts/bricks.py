@@ -36,7 +36,7 @@ PARTS = {(1, 1, 3): "3005", (2, 1, 3): "3004", (3, 1, 3): "3622", (4, 1, 3): "30
 SIZES = sorted({(l, w, h) for l, w, h in PARTS} | {(w, l, h) for l, w, h in PARTS}, key=lambda s: (-s[0] * s[1] * s[2], s))
 TIE = 3.0        # what one more part tied together below is worth, in cells
 ALONE = 100.0    # and what a part loses that could hold on to others and does not
-MOST = 60000     # cells
+MOST = 90000     # cells; a full sprite of 64 x 64 has 81,920
 BACK = (92, 96, 104)     # parts nobody sees from the front
 SIDES = ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1))
 
@@ -118,10 +118,13 @@ def tree(seed):
 def from_sprite(spec):
     pix = load_parent(spec)
     h = len(pix)
-    if h * len(pix[0]) * 20 > MOST * 2:
-        raise ValueError("%s is too large for bricks; take a sprite of up to 64 x 64" % spec)
-    return {(2 * x + i, j, 5 * (h - 1 - y) + k): tuple(c[:3]) if j else None for y, r in enumerate(pix) for x, c in enumerate(r) if c is not None
-            for i in range(2) for j in range(2) for k in range(5)}
+    front = {(2 * x + i, 5 * (h - 1 - y) + k): tuple(c[:3]) for y, r in enumerate(pix) for x, c in enumerate(r) if c is not None
+             for i in range(2) for k in range(5)}
+    out = {}
+    for (x, z), c in front.items():                          # the back row shows at the rim only; elsewhere any colour will do
+        rim = any(q not in front for q in ((x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)))
+        out[(x, 1, z)], out[(x, 0, z)] = c, c if rim else None
+    return out
 
 
 def from_obj(path, studs, colour, up="y"):
@@ -164,10 +167,18 @@ def from_obj(path, studs, colour, up="y"):
                     s = ((b[u] - pu) * (c[v] - pv) - (c[u] - pu) * (b[v] - pv)) / area
                     q = ((c[u] - pu) * (a[v] - pv) - (a[u] - pu) * (c[v] - pv)) / area
                     if s >= 0 and q >= 0 and s + q <= 1:
-                        hits.setdefault((i, j), []).append(s * a[ax] + q * b[ax] + (1 - s - q) * c[ax])
+                        hits.setdefault((i, j), []).append((s * a[ax] + q * b[ax] + (1 - s - q) * c[ax], 1 if area > 0 else -1))
         for (i, j), zs in hits.items():
             zs.sort()
-            for z0, z1 in zip(zs[::2], zs[1::2]):
+            if sum(way for _, way in zs):                    # walls that face both ways at random: every second one leads out
+                zs = [(z, 1 - 2 * (n & 1)) for n, (z, _) in enumerate(zs)]
+            deep, runs = 0, []                               # else count in and out, so that bodies may overlap
+            for z, way in zs:
+                if not deep:
+                    runs.append([z, z])
+                deep += way
+                runs[-1][1] = z
+            for z0, z1 in runs:
                 for k in range(max(0, int(math.ceil(z0 - 0.5))), min(dims[ax] - 1, int(math.floor(z1 - 0.5))) + 1):
                     p = [0, 0, 0]
                     p[ax], p[u], p[v] = k, i, j
@@ -280,7 +291,7 @@ class Build:
 
 
 def groups(parts):
-    """Sets of part ids that hang together over studs, largest first. Worked out from the parts alone."""
+    """Sets of part ids that hang together over studs, the one with most cells first. Worked out from the parts alone."""
     top, up = {}, {n: n for n in parts}
 
     def root(n):
@@ -301,7 +312,7 @@ def groups(parts):
     out = {}
     for n in parts:
         out.setdefault(root(n), []).append(n)
-    return sorted(out.values(), key=lambda g: (-len(g), g[0]))
+    return sorted(out.values(), key=lambda g: (-sum(parts[n][3] * parts[n][4] * parts[n][5] for n in g), g[0]))
 
 
 def _alone(b, group):
@@ -395,7 +406,8 @@ def stands(parts):
     w = [(sx * sy * h, x + sx / 2.0, y + sy / 2.0) for x, y, z, sx, sy, h, _ in parts]
     total = float(math.fsum(m for m, _, _ in w))
     cx, cy = math.fsum(m * x for m, x, _ in w) / total, math.fsum(m * y for m, _, y in w) / total
-    pts = sorted({(x + i * sx, y + j * sy) for x, y, z, sx, sy, h, _ in parts if z == 0 for i in (0, 1) for j in (0, 1)})
+    low = min(p[2] for p in parts)
+    pts = sorted({(x + i * sx, y + j * sy) for x, y, z, sx, sy, h, _ in parts if z == low for i in (0, 1) for j in (0, 1)})
     hull = []
     for run in (pts, pts[::-1]):
         part = []
@@ -584,7 +596,7 @@ def main(argv=None):
     fails = sum(bool(o["check"]) for o in outs)
     if a.cmd == "gen":
         o = outs[0]
-        print(json.dumps(o) if a.json else "%d parts for %d cells, %d loose groups tied in %d rounds, %d cells left out, %s, check: %s" % (
+        print(json.dumps(o) if a.json else "%d parts for %d cells, %d loose groups at first, %d rounds of repair, %d cells left out, %s, check: %s" % (
             len(o["parts"]), o["cells"], o["loose_at_first"], o["rounds"], o["dropped"],
             "stands" if o["stands"] else "falls over without a base", "; ".join(o["check"]) or "ok"))
     elif a.cmd == "sheet":
