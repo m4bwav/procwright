@@ -92,6 +92,26 @@ def render_poisson(out):
     cv.save(out)
 
 
+def render_scatter(out):
+    """Four layers on one noise terrain, lighter = higher: dark boulders, green trees, grey rocks, small light shrubs."""
+    w = h = 96
+    s, res, seed = 6, pcg.scatter(1, w, h), pcg.seed_int(1, "height")
+    H = [[pcg.fbm(pcg.perlin, seed, i * 0.03 / s, j * 0.03 / s, 5) for i in range(w * s)] for j in range(h * s)]
+    lo, hi = min(map(min, H)), max(map(max, H))
+    cv = Canvas(w * s, h * s)
+    for y, row in enumerate(H):
+        for x, v in enumerate(row):
+            f = int(5 * (v - lo) / (hi - lo + 1e-9)) / 4
+            cv.put(x, y, tuple(int(a + (b - a) * f) for a, b in zip((0x9c, 0xa8, 0x78), (0xec, 0xe4, 0xcc))))
+    for q in res["points"]:
+        k, x, y = q["kind"], int(q["x"] * s), int(q["y"] * s)
+        size = {"boulder": 12, "tree": 11, "rock": 5, "shrub": 3}[k] * q["scale"]
+        _disc(cv, x + 2, y + 2, int(size), (0x70, 0x74, 0x5c))
+        _disc(cv, x, y, int(size), {"boulder": (0x5a, 0x50, 0x46), "tree": (0x1e, 0x6e, 0x28),
+                                    "rock": (0x8c, 0x88, 0x84), "shrub": (0x78, 0xaa, 0x3c)}[k])
+    cv.save(out)
+
+
 def render_wfc(out):
     """examples/tubes.json, 16 pipe tiles that must meet open side to open side."""
     # pipes.json has only straights and crossings, which draws a plain grid of lines
@@ -565,7 +585,7 @@ def render_hashi(out):
 
 
 RENDERS = {"poisson": render_poisson, "wfc": render_wfc, "rooms": render_rooms, "path": render_path,
-           "dmap": render_dmap, "populate": render_populate,
+           "dmap": render_dmap, "populate": render_populate, "scatter": render_scatter,
            "minesweeper": render_minesweeper, "texsynth": render_texsynth, "platform": render_platform,
            "voxcave": lambda out: render_voxcave(out),
            "pcb": lambda out: render_pcb(out),
@@ -1017,7 +1037,7 @@ CATEGORIES = [
      "each with a player", ["chip-NES", "chip-GB", "chip-SNES", "chip-GEN", "chip-SID", "chip-APPLE2", "chip-PCSPK", "chip-OPL2", "chip-SB", "chip-PAULA"]),
     ("Visual", "Terrain-and-nature", "Terrain and nature", "noise, erosion, regions, roads, planets, "
      "scatter and living systems", ["noise", "erode", "voronoi", "roads", "streets", "planet", "voxcave",
-                                    "poisson", "forest", "ecosim"]),
+                                    "poisson", "scatter", "forest", "ecosim"]),
     ("Visual", "Patterns-and-space", "Patterns, tiles and space", "L-systems, tiles, automata, textures, "
      "galaxies, constellations, creatures, circuit boards, clocks, brick builds and agates", ["lsys", "wfc", "autotile", "life", "texsynth",
                                                "galaxy", "constellation", "creature", "dla", "spacecol", "pcb", "clockwork", "bricks",
@@ -1131,6 +1151,13 @@ EXTRA_CMDS = {
                  "python skills/procwright/scripts/ambience.py gen --preset storm --seed 1 --mp4 ambience-storm-seed1.mp4",
                  "python skills/procwright/scripts/ambience.py gen --preset night --seed 1 --mp4 ambience-night-seed1.mp4"],
     "planet": ["python skills/procwright/scripts/planet.py sheet --seed 1 --out planet-out"],
+    "planet-space": ["python skills/procwright/scripts/planet.py space earthlike --seed 1 --width 1024 --dist 4.5 --phase 60 "
+                     "--moon moon --w 960 --h 540 --out planet-out"],
+    "planet-mars": ["python skills/procwright/scripts/planet.py ground mars --seed 1 --width 1024 --site land --views 1 "
+                    "--w 960 --h 400 --sun-el 3 --sun-az -12 --out planet-out"],
+    "planet-cubemap": ["python skills/procwright/scripts/planet.py cubemap earthlike --seed 1 --width 1024 --out planet-out"],
+    "scatter": ["python skills/procwright/scripts/pcg.py scatter --seed 1 --width 96 --height 96 --png scatter.png",
+                "# larger, on its terrain: python tools/wiki_gallery.py images --only scatter"],
     "voxcave": ["python skills/procwright/scripts/voxcave.py ca --seed 1 --width 48 --height 48 --depth 8 "
                 "--connect tunnel --sheet voxcave.png"],
     "pcb": ["python skills/procwright/scripts/pcb.py gen --seed 3 --png pcb.png"],
