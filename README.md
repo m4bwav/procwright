@@ -74,7 +74,7 @@ python skills/procwright/scripts/pcg.py dmap level.txt --sources 3,4 --out dist.
 python skills/procwright/scripts/pcg.py range cave --seeds 200 --diversity --heatmap heat.png
 ```
 
-Also `seed` (stable sub-seeds) and `poisson` (Bridson scatter with a spacing check).
+Also `seed` (stable sub-seeds), `poisson` (Bridson scatter with a spacing check) and `scatter` (boulders, trees, rocks and shrubs in layers, thinned by noise, slope and height).
 
 ## norinori.py: Norinori logic puzzles
 
@@ -210,8 +210,10 @@ python voxcave.py range --method worms --seeds 20
 ```
 python planet.py list
 python planet.py make mars --width 2048 --out out/      # height16, albedo, emission, normal, globe and surface renders, stats JSON
-python planet.py sheet --out out/                       # all eight archetypes
+python planet.py sheet --out out/                       # all 26 kinds of planet side by side
 python planet.py check                                  # hypsometry, relief vs gravity, crater SFD slope
+python planet.py space earthlike --phase 60 --moon moon --out out/   # the ship's view; also orbit, and ground for a landing site
+python planet.py cubemap earthlike --lod 2 --out out/   # six cube faces and a strip for an engine, tiles for a globe you zoom into
 ```
 
 ![eight planet archetypes](docs/images/planet-sheet.png)
