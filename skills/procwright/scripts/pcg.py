@@ -43,15 +43,16 @@ import heapq
 import json
 import math
 import os
+import re
 import struct
 import subprocess
 import sys
 import zlib
 
-VERSION = "0.111.0"
+VERSION = "0.112.0"
 
 
-# ---------------------------------------------------------------- seeds / rng
+# ---- seeds / rng
 def seed_int(*parts):
     """Stable 64-bit seed from any labels (str/int). Never uses hash()."""
     text = "\x1f".join(str(p) for p in parts)
@@ -119,7 +120,7 @@ def hash2(seed, x, y):
     return (h >> 11) / float(1 << 53)
 
 
-# ---------------------------------------------------------------- image out
+# ---- image out
 def write_png(path, w, h, rows, rgb=False):
     """rows: list of bytes-like rows (grey: w bytes, rgb: 3w bytes)."""
     raw = b"".join(b"\x00" + bytes(r) for r in rows)
@@ -133,7 +134,7 @@ def write_png(path, w, h, rows, rgb=False):
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-# ---------------------------------------------------------------- noise
+# ---- noise
 def _fade(t):
     return t * t * t * (t * (t * 6 - 15) + 10)
 
@@ -208,7 +209,7 @@ def noise_field(args):
     print(json.dumps(stats))
 
 
-# ---------------------------------------------------------------- poisson
+# ---- poisson
 def poisson(seed, w, h, r, k=30):
     """Bridson 2007. Returns points with pairwise distance >= r."""
     rng = Rng(seed, "poisson")
@@ -259,7 +260,7 @@ def min_spacing(pts):
     return best
 
 
-# ---------------------------------------------------------------- scatter
+# ---- scatter
 # Infinigen (Raistrick et al. 2023, BSD-3) style layered scatter, method only: each layer's density is a product
 # of masks (noise, slope, altitude) on the terrain; points come from a Poisson set thinned by that density, so the
 # spacing floor survives; later layers keep clear of earlier ones; an optional camera drops what it cannot see.
@@ -334,7 +335,7 @@ def scatter_png(path, res, w, h):
     write_png(path, w, h, rows, rgb=True)
 
 
-# ---------------------------------------------------------------- grids
+# ---- grids
 WALL, FLOOR = "#", "."
 
 
@@ -471,7 +472,7 @@ def prim(seed, w, h):
 
 
 
-# ------------------------------------------------ polymaze: hex, polar and square graph mazes
+# ---- polymaze: hex, polar and square graph mazes
 def polymaze_grid(shape, w, h):
     """Cell graph for a maze shape. Returns (cells, nbrs): cells are tuples
     ("sq"/"hex": (x, y); "polar": (ring, index)), nbrs[i] the neighbour ids.
@@ -1667,7 +1668,7 @@ def _floorplan(seed, w, h, min_room=3, max_room=9, loops=1, notch=50):
     return g, [rooms[i] for i in keep], [(ix[a], ix[b], c) for a, b, c in doors]
 
 
-# ---------------------------------------------------------------- prefab
+# ---- prefab
 # Prefab stitching: hand-made room templates with door sockets (+ on the rim) are
 # attached socket to socket. A candidate is rotated, aligned so its door sits on the
 # open socket, and rejected if any of its cells lands on a different existing cell
@@ -1876,7 +1877,7 @@ GENERATORS = {
 }
 
 
-# ---------------------------------------------------------------- wfc
+# ---- wfc
 def wfc(seed, tileset, w, h, restarts=20):
     """Simple tiled model. tileset: {"tiles": {"name": weight}, "adj": {"name": {"R":[..],"D":[..]}}}
     R = tiles allowed to the right, D = tiles allowed below. L/U are derived."""
@@ -1932,7 +1933,7 @@ def wfc(seed, tileset, w, h, restarts=20):
     return None, restarts
 
 
-# ---------------------------------------------------------------- lsystem
+# ---- lsystem
 def lsys(axiom, rules, n, seed=None):
     """rules: {"F": "F+F"} or stochastic {"F": [["F+F", 2], ["F-F", 1]]}."""
     rng = Rng(seed, "lsys") if seed is not None else None
@@ -1985,7 +1986,7 @@ def turtle_svg(s, angle, step=5.0):
             % (minx, miny, vw, vh, step / 4, lines))
 
 
-# ---------------------------------------------------------------- loot tables
+# ---- loot tables
 
 def prd_c(p):
     """Pseudo-random distribution constant: the per-try increment C whose
@@ -2059,7 +2060,7 @@ def loot_stats(draws, items):
     return {"n": len(draws), "counts": counts, "longest_drought": drought}
 
 
-# ---------------------------------------------------------------- pieces (Tetris randomizers)
+# ---- pieces (Tetris randomizers)
 PIECES = "IJLOSTZ"
 PIECE_MODES = ["random", "nes", "bag7", "bag14", "tgm1", "tgm2", "tgm3"]
 
@@ -2167,7 +2168,7 @@ def pieces_compare(seeds=20, n=700, modes=None):
     return {"seeds": seeds, "n": n, "modes": rows}
 
 
-# ---------------------------------------------------------------- platform (Spelunky-style room stitching)
+# ---- platform (Spelunky-style room stitching)
 def _plat_solid(g, x, y):
     return not (0 <= y < len(g) and 0 <= x < len(g[0])) or g[y][x] == "#"
 
@@ -2399,7 +2400,7 @@ def platform_stats(lvl):
             "solid": round(sum(r.count("#") for r in rows) / float(W * H), 3)}
 
 
-# ---------------------------------------------------------------- item affixes
+# ---- item affixes
 def _affix_check(spec):
     rar = spec.get("rarities")
     aff = spec.get("affixes")
@@ -2495,7 +2496,7 @@ def affix_stats(items):
             "group_clashes": clash, "over_budget": over}
 
 
-# ---------------------------------------------------------------- rhythm / melody
+# ---- rhythm / melody
 def euclid(k, n, rot=0):
     """Bjorklund's algorithm: k onsets spread as evenly as possible over n
     steps (Toussaint's Euclidean rhythms), as a string of x and '.', rotated
@@ -2597,7 +2598,7 @@ def rhythm_stats(res, low, high):
             "span": (max(ms) - min(ms)) if ms else 0}
 
 
-# ---------------------------------------------------------------- chord progressions
+# ---- chord progressions
 # Functional harmony as a Markov chain over Roman numerals (Piston's table of
 # usual root progressions, Kostka-Payne's T -> PD -> D -> T flow): tonic chords
 # go anywhere, predominants (ii, IV) go to dominants, dominants (V, vii) resolve
@@ -2758,7 +2759,7 @@ def chords_stats(res):
                                        / max(1, 3 * (len(vs) - 1)), 3)}
 
 
-# ---------------------------------------------------------------- audio render
+# ---- audio render
 # Stdlib WAV renderer for the music generators (rhythm, chords): additive
 # tones with an attack/release envelope, synthesized kick/snare/hat from an
 # integer xorshift noise source, mixed in floats, peak-normalized to -1 dBFS
@@ -3028,7 +3029,7 @@ def render_chords_wav(res, path, bpm=80, beats=2, rate=WAV_RATE, events=None):
     return write_wav(path, buf, rate)
 
 
-# ---------------------------------------------------------------- melody over chords
+# ---- melody over chords
 # A lead line over a `chords` progression, one bar (16 sixteenths) per chord.
 # Rhythm: per beat a weighted cell of note lengths; the final bar is one held
 # note. Pitch: onsets on beats 1 and 3 must be chord tones; other onsets are
@@ -3156,7 +3157,7 @@ def render_melody_wav(mel, path, bpm=100, rate=WAV_RATE, events=None):
     return write_wav(path, buf, rate)
 
 
-# ---------------------------------------------------------------- MIDI export
+# ---- MIDI export
 # Standard MIDI File type 1 writer and reader, stdlib only. Track 0 holds the
 # tempo and 4/4 meter; each part gets its own track and channel; drums go on
 # channel 10 (index 9) with General MIDI keys. 480 ticks per quarter note.
@@ -3323,7 +3324,7 @@ def midi_parts_melody(mel, prog=None, voices="kick:4,snare:2:4,hat:8", ppq=MIDI_
     return parts
 
 
-# ---------------------------------------------------------------- quest grammar
+# ---- quest grammar
 # Doran & Parberry 2011, "A prototype quest generator based on a structural
 # analysis of quests from four MMORPGs": an NPC motivation picks a strategy (a
 # sequence of actions); <nonterminal> actions expand by rules, recursively, until
@@ -3493,7 +3494,7 @@ def quest_text(q):
     return "\n".join(lines)
 
 
-# ---------------------------------------------------------------- creature part assembly
+# ---- creature part assembly
 # A body plan grown from a root torso: every part offers typed sockets, every
 # socket gets a part that fits its type or a cap (stump, blank), so nothing is
 # left open. Sockets marked "mirror" grow one subtree for the left side and copy
@@ -3655,7 +3656,7 @@ def creature_text(c):
     return "\n".join(lines)
 
 
-# ---------------------------------------------------------------- galaxy / star systems
+# ---- galaxy / star systems
 # Spiral arms as logarithmic spirals r = r0 * exp(theta * tan(pitch)), stars
 # scattered about each arm with a Gaussian angular spread plus a central bulge.
 # Each star's planetary system is seeded by (seed, "system", id) alone, so a
@@ -3788,7 +3789,7 @@ def galaxy_png(path, g, size=512):
     write_png(path, size, size, px, rgb=True)
 
 
-# ---------------------------------------------------------------- streets / city road network
+# ---- streets / city road network
 # Parish and Mueller 2001 road growth, as simplified in Kelly and McCabe's
 # Citygen: a priority queue of proposed segments, each run through local
 # constraints before it is kept: (1) an end within `snap` of a node joins it,
@@ -4204,7 +4205,7 @@ def streets_png(path, g, size=512, blocks=True, lots=None):
     write_png(path, size, size, px, rgb=True)
 
 
-# ---------------------------------------------------------------- street lots + floorplans
+# ---- street lots + floorplans
 # Each block edge (a street segment) is walked inward-facing: lots are rectangles in
 # the edge's frame (along the street, inward by a setback), kept only when every
 # corner is inside the block, no block edge cuts them and they overlap no other lot.
@@ -4383,21 +4384,51 @@ def lots_stats(g, L):
             "rule_breaks": out_lot + out_block + overlaps + bad_door}
 
 
-# ---------------------------------------------------------------- grammar / markov
-def expand(grammar, symbol, rng, depth=0):
-    if depth > 40:
-        raise ValueError("grammar recursion over 40 levels at #%s#" % symbol)
-    opts = grammar[symbol]
-    if isinstance(opts, str):
-        opts = [opts]
-    text = rng.pick(opts)
+# ---- grammar / markov
+SAVE = r"\[([^\W\d][\w-]*):"  # the head of a Tracery save, [name:
+
+
+def expand(grammar, symbol, rng, depth=0, mem=None):
+    """One line of a Tracery grammar. `[hero:#name#]` saves a pick under a name: for the rest of the line, or inside a
+    tag, `#[hero:#name#]story#`, for that tag. Commas part several values, `[hero:POP]` ends it. `#[#setup#]story#`
+    runs the saves of another symbol first. A backslash before # [ ] prints it."""
+    if depth > 120:
+        raise ValueError("grammar recursion over 120 levels at #%s#" % symbol)
+    mem = {} if mem is None else mem
+    opts = mem.get(symbol) or grammar[symbol]
+    text = _fill(grammar, rng.pick([opts] if isinstance(opts, str) else opts), rng, depth, mem)
+    return text if depth else re.sub(r"\\([][#,])", r"\1", text)
+
+
+def _fill(grammar, text, rng, depth, mem):
     out, i = [], 0
+
+    def close(i, end):  # the next `end` that stands in no bracket
+        deep = 0
+        while deep or text[i] != end:
+            deep += (text[i] == "[") - (text[i] == "]")
+            i += 1 + (text[i] == "\\")
+        return i
+
+    def save(i, tag=False):  # the saves from i on: [name:value], in a tag [#symbol#] too
+        while re.match(SAVE, text[i:i + 60]) or tag and text[i:i + 2] == "[#":
+            j = close(i + 1, "]")
+            name, _, val = text[i + 1:j].partition(":")
+            if name[0] == "#":
+                _fill(grammar, text[i + 1:j], rng, depth + 1, mem)
+            else:
+                old.setdefault(name, mem.get(name))
+                mem[name] = None if val == "POP" else [_fill(grammar, v, rng, depth + 1, mem) for v in val.split(",")]
+            i = j + 1
+        return i
+
     while i < len(text):
+        old = {}
         if text[i] == "#":
-            j = text.index("#", i + 1)
-            name = text[i + 1:j]
-            mods = name.split(".")
-            val = expand(grammar, mods[0], rng, depth + 1)
+            i = save(i + 1, True)
+            j = close(i, "#")
+            mods = text[i:j].split(".")
+            val = expand(grammar, mods[0], rng, depth + 1, mem) if mods[0] else ""
             for m in mods[1:]:
                 if m == "capitalize":
                     val = val[:1].upper() + val[1:]
@@ -4405,19 +4436,47 @@ def expand(grammar, symbol, rng, depth=0):
                     val = ("an " if val[:1].lower() in "aeiou" else "a ") + val
                 elif m == "s":
                     val = val + ("es" if val.endswith(("s", "x", "ch", "sh")) else "s")
+                elif isinstance(grammar, _Refs):
+                    grammar.mods.add(m)
             out.append(val)
+            mem.update(old)
+            i = j + 1
+        elif re.match(SAVE, text[i:i + 60]):
+            i = save(i)
+        elif text[i:i + 2] == "[#":  # [#setup#] leaves nothing behind when it only saves
+            j = close(i + 1, "]")
+            val = _fill(grammar, text[i + 1:j], rng, depth + 1, mem)
+            out.append(val and "[%s]" % val)
             i = j + 1
         else:
-            out.append(text[i])
-            i += 1
+            n = 1 + (text[i] == "\\")
+            out.append(text[i:i + n])
+            i += n
     return "".join(out)
 
 
+class _Refs(dict):  # stands in for a grammar and notes what a rule asks of it
+    def __init__(self):
+        self.mods = set()
+
+    def __missing__(self, k):
+        self[k] = ""
+        return ""
+
+
 def grammar_lint(grammar, origin):
-    import re
-    refs = {k: set(m.split(".")[0] for o in ([v] if isinstance(v, str) else v)
-                   for m in re.findall(r"#([^#]+)#", o)) for k, v in grammar.items()}
-    undefined = sorted({r for rs in refs.values() for r in rs if r not in grammar})
+    refs, saved, broken, mods = {}, set(), set(), set()
+    for k, v in grammar.items():
+        refs[k] = _Refs()
+        for o in [v] if isinstance(v, str) else v:
+            mem = {}
+            try:
+                _fill(refs[k], o, Rng(0, "grammar"), 0, mem)
+            except IndexError:
+                broken.add(k)
+            saved.update(mem)
+        mods |= refs[k].mods
+    undefined = sorted({r for rs in refs.values() for r in rs if r not in grammar and r not in saved})
     seen, stack = set(), [origin]
     while stack:
         s = stack.pop()
@@ -4425,7 +4484,22 @@ def grammar_lint(grammar, origin):
             continue
         seen.add(s)
         stack.extend(refs[s])
-    return {"undefined": undefined, "unreachable": sorted(set(grammar) - seen)}
+    res = {"undefined": undefined, "unreachable": sorted(set(grammar) - seen)}
+    if saved and not undefined:  # tried, not proved: 500 lines
+        early = set()
+        for s in range(500):
+            try:
+                expand(grammar, origin, Rng(s, "grammar"))
+            except KeyError as e:
+                early.add(e.args[0])
+            except (ValueError, IndexError):
+                pass
+        res["used_before_saved"] = sorted(early)
+    if mods:
+        res["ignored_modifiers"] = sorted(mods)
+    if broken:
+        res["never_closed"] = sorted(broken)
+    return res
 
 
 def markov_names(words, n, order, seed, min_len=3, max_len=12):
@@ -4451,7 +4525,7 @@ def markov_names(words, n, order, seed, min_len=3, max_len=12):
     return out, tries
 
 
-# ---------------------------------------------------------------- autotile
+# ---- autotile
 # Blob autotiling (cr31 "blob" set): 8 neighbour bits, a corner bit kept only when
 # both edges beside it are set, which leaves exactly 47 distinct tiles.
 BLOB_BITS = ((0, -1, 1), (1, -1, 2), (1, 0, 4), (1, 1, 8), (0, 1, 16), (-1, 1, 32), (-1, 0, 64), (-1, -1, 128))
@@ -4552,7 +4626,7 @@ def autotile_png(path, tiles, scale=3):
     write_png(path, w * k, h * k, img, rgb=True)
 
 
-# ---------------------------------------------------------------- dress (dungeon furniture)
+# ---- dress (dungeon furniture)
 # Item glyphs. Blocking items stand on floor and must never cut the map; '!' torches sit
 # in wall cells next to a room; ',' rubble is passable clutter.
 DRESS_ITEMS = {"!": "torch", "$": "chest", "=": "table", "_": "chair", "~": "bed", '"': "bookshelf",
@@ -4935,7 +5009,7 @@ def wang_png(path, tiles, corner=False, scale=4):
     write_png(path, w * k, h * k, img, rgb=True)
 
 
-# ---------------------------------------------------------------- life
+# ---- life
 # Life-like and Generations cellular automata from a rule string. "B3/S23" (Life),
 # "S23/B3", "23/3" (S/B), Generations "B2/S/C3" or "/2/3" (S/B/C, Brian's Brain).
 LIFE_RULES = {"life": "B3/S23", "highlife": "B36/S23", "seeds": "B2/S", "daynight": "B3678/S34678",
@@ -5341,7 +5415,7 @@ def life_range(n, w, h, rule="B3/S23", fill=35, steps=200, wrap=False):
             "distinct_finals": len(finals), "rule_breaks": bad}
 
 
-# ---------------------------------------------------------------- cli
+# ---- cli
 def read_grid(path, parser=None):
     try:
         with open(path, encoding="utf-8") as f:
@@ -5352,7 +5426,7 @@ def read_grid(path, parser=None):
         parser.error("cannot read grid file %s: %s" % (path, getattr(e, "strerror", None) or e))
 
 
-# ---------------------------------------------------------------- sokoban
+# ---- sokoban
 SOKO_DIRS = ((0, -1, "U"), (0, 1, "D"), (-1, 0, "L"), (1, 0, "R"))
 
 
@@ -5651,7 +5725,7 @@ def sokoban_range(n, w=9, h=8, boxes=3, pulls=300, tries=20, limit=200000):
             "pushes": {"min": pushes[0] if pushes else None, "p50": q(0.5), "p90": q(0.9), "max": pushes[-1] if pushes else None}}
 
 
-# ---------------------------------------------------------------- conlang
+# ---- conlang
 CL_STOPS = ["p", "t", "k", "b", "d", "g", "q", "ʔ"]
 CL_FRIC = ["f", "s", "ʃ", "x", "h", "v", "z", "θ"]
 CL_NASAL = ["m", "n", "ŋ"]
@@ -5885,7 +5959,7 @@ def conlang_text(cl):
     return out
 
 
-# ---------------------------------------------------------------- history
+# ---- history
 HIST_SYL = ["ar", "bel", "cor", "dun", "el", "fal", "gor", "har", "is", "kel", "lor", "mar", "nor", "or", "quel",
             "ran", "sar", "tor", "ul", "val", "wen", "yr", "zan", "ath", "eth", "ond"]
 
@@ -6131,7 +6205,7 @@ def history_range(n, regions=16, factions=4, years=200):
 
 
 
-# ---------------------------------------------------------------- saga: history + conlang + quest hooks
+# ---- saga: history + conlang + quest hooks
 # One seed drives three generators: `history` makes the chronicle, `conlang` names
 # every region, faction and ruler in one language, and the open threads at the
 # end of the chronicle (unended wars, betrayals, fallen realms, lost regions)
@@ -6547,7 +6621,7 @@ def ecosim_text(sim, every=10):
     return lines
 
 
-# ---------------------------------------------------------------- forest
+# ---- forest
 
 FOREST_SPECIES = {
     # grow: height per year in full light; hmax; tol: least light % to grow; endure: shaded years survived;
@@ -6714,7 +6788,7 @@ def forest_map(sim):
     return ["".join(r) for r in g]
 
 
-# ---------------------------------------------------------------- dialogue
+# ---- dialogue
 
 DLG_ROLES = {
     "innkeeper": {"name": ["Marta", "Old Bren", "Hollis", "Wenna"], "place": ["the Gilded Goose", "the Broken Oar", "the Last Lamp"],
@@ -6845,10 +6919,11 @@ def _dlg_ok(cond, fl):
     return True
 
 
-def dialogue_stats(d, cap=200000):
+def dialogue_stats(d, cap=200000, loops_ok=False):
     """Independent checks by walking the (node, flags) state graph from the start: every node reachable,
     every choice enabled somewhere, no condition names a flag nothing sets, every set flag actually set on
-    a taken path, no stuck state (no enabled choice), no loop (so every path ends), all gotos exist."""
+    a taken path, no stuck state (no enabled choice), an ending within reach of every state, all gotos exist,
+    no loop (loops_ok: a loop that can be left is listed under "loops", and paths are not counted)."""
     nodes, breaks = d["nodes"], []
     if d["start"] not in nodes:
         return {"rule_breaks": ["start %r missing" % d["start"]]}
@@ -6899,41 +6974,53 @@ def dialogue_stats(d, cap=200000):
         breaks.append("flag %s never set on a reachable path" % f)
     for nid, fl in stuck:
         breaks.append("stuck at %s with flags %s" % (nid, ",".join(sorted(fl)) or "-"))
+    back = {}
+    for s in succ:
+        for kind, t, _ in succ[s]:
+            if kind == "GO":
+                back.setdefault(t, []).append(s)
+    stack = [s for s in succ if any(o[0] == "END" for o in succ[s])]
+    alive = set(stack)
+    while stack:
+        for s in back.get(stack.pop(), []):
+            if s not in alive:
+                alive.add(s)
+                stack.append(s)
+    if start not in alive:
+        breaks.append("no ending can be reached from the start")
+    traps = {}
+    for s in succ:
+        for kind, t, i in succ[s]:
+            if s in alive and kind == "GO" and t not in alive:
+                traps.setdefault((s[0], i, t[0]), ",".join(sorted(t[1])) or "-")
+    breaks += ["%s choice %d leads to %s with flags %s: no ending can be reached from there" % (k + (v,))
+               for k, v in traps.items()]
     # loop check (iterative DFS colouring) and path count by memo over the DAG
-    colour, paths, endings, longest, loop = {}, {}, {}, {}, None
-    for root in [start]:
-        it = [(root, 0)]
-        colour[root] = 1
-        while it and loop is None:
-            s, k = it[-1]
-            if k < len(succ[s]):
-                it[-1] = (s, k + 1)
-                kind, t, _ = succ[s][k]
-                if kind == "GO":
-                    if colour.get(t) == 1:
-                        loop = t
-                    elif t not in colour:
-                        colour[t] = 1
-                        it.append((t, 0))
-                continue
-            colour[s] = 2
-            p, e, L = 0, set(), 0
-            for kind, t, _ in succ[s]:
-                if kind == "END":
-                    p, L = p + 1, max(L, 1)
-                    e.add(t)
-                else:
-                    p += paths[t]
-                    e |= endings[t]
-                    L = max(L, longest[t] + 1)
-            paths[s], endings[s], longest[s] = p, e, L
-            it.pop()
-    if loop is not None:
-        breaks.append("loop through %s: a path can go on forever" % loop[0])
-        return {"rule_breaks": breaks, "states": len(seen)}
-    return {"rule_breaks": breaks, "nodes": len(nodes), "choices": sum(len(n["choices"]) for n in nodes.values()),
-            "flags": len(set_any), "states": len(seen), "paths": paths[start], "endings": sorted(endings[start]),
-            "longest": longest[start]}
+    colour, paths, longest, loops, it = {start: 1}, {}, {}, set(), [(start, 0)]
+    while it:
+        s, k = it[-1]
+        if k < len(succ[s]):
+            it[-1] = (s, k + 1)
+            kind, t, _ = succ[s][k]
+            if kind == "GO" and colour.get(t) == 1:
+                loops.add(t)
+            elif kind == "GO" and t not in colour:
+                colour[t] = 1
+                it.append((t, 0))
+            continue
+        colour[s] = 2
+        paths[s] = sum(1 if o[0] == "END" else paths.get(o[1], 0) for o in succ[s])
+        longest[s] = max([1 if o[0] == "END" else longest.get(o[1], 0) + 1 for o in succ[s]], default=0)
+        it.pop()
+    res = {"rule_breaks": breaks, "nodes": len(nodes), "choices": sum(len(n["choices"]) for n in nodes.values()),
+           "flags": len(set_any), "states": len(seen), "paths": paths[start],
+           "endings": sorted({o[1] for v in succ.values() for o in v if o[0] == "END"}), "longest": longest[start]}
+    if loops:
+        if not loops_ok:
+            breaks.append("loop through %s: a path can go on forever" % min(t[0] for t in loops))
+            return {"rule_breaks": breaks, "states": len(seen)}
+        res.update(loops=sorted({t[0] for t in loops if t in alive}), paths=None, longest=None)
+    return res
 
 
 def dialogue_range(n, role=None, topics=4):
@@ -7039,7 +7126,7 @@ def grid_png(path, grids, cols, scale=3, gap=2):
     write_png(path, W, H, img, rgb=True)
 
 
-# ---------------------------------------------------------------- more noise
+# ---- more noise
 def worley(seed, x, y):
     """Cellular (Worley) noise: F1 distance to one hashed feature point per cell, mapped to about [-1, 1]."""
     xi, yi = math.floor(x), math.floor(y)
@@ -7095,7 +7182,7 @@ def chunk_check(seed, kind, size, count):
             "order_independent": bad == 0}
 
 
-# ---------------------------------------------------------------- room graphs
+# ---- room graphs
 def delaunay(pts):
     """Bowyer-Watson. pts: list of (x, y). Returns sorted list of (i, j) edges, i < j."""
     xs, ys = [p[0] for p in pts], [p[1] for p in pts]
@@ -7184,7 +7271,7 @@ def room_metrics(g):
             "mean_degree": round(2 * len(g["edges"]) / n, 3) if n else 0}
 
 
-# ---------------------------------------------------------------- key and lock
+# ---- key and lock
 def _valve_ok(ch, dx):
     """One-way valve rule: a > tile is crossed only moving right, a < only moving left."""
     return ch not in "<>" or dx == (1 if ch == ">" else -1)
@@ -7230,7 +7317,7 @@ def keylock(g, secrets=True):
     return {"solvable": False, "steps": None, "keys_used": []}
 
 
-# ---------------------------------------------------------------- erosion
+# ---- erosion
 def erode(heights, seed, drops, inertia=0.05, capacity=4.0, deposit=0.3, erosion=0.3,
           evaporate=0.02, gravity=4.0, lifetime=30):
     """Particle (droplet) hydraulic erosion, after Mei et al. 2007 and Lague's write-up.
@@ -7296,7 +7383,7 @@ def grey_rows(vals):
     return [bytes(int(round((v - lo) / span * 255)) for v in r) for r in vals]
 
 
-# ---------------------------------------------------------------- range extras
+# ---- range extras
 def diversity(grids):
     """Mean pairwise share of differing cells (0 = all identical, about 0.5 = unrelated noise)."""
     flat = ["".join(g) for g in grids]
@@ -7331,7 +7418,7 @@ def heat_png(path, rows, xk, yk, bins=32, scale=6):
     return {"heatmap": path, "x": [xk, x0, x1], "y": [yk, y0, y1], "points": len(pts)}
 
 
-# ---------------------------------------------------------------- thermal erosion
+# ---- thermal erosion
 def thermal(heights, iterations, talus=0.01, rate=0.5):
     """Thermal erosion (Musgrave et al. 1989): where a cell is steeper than talus to a
     4-neighbour, move part of the excess downhill. Edits heights in place; total mass is kept.
@@ -7364,7 +7451,7 @@ def thermal(heights, iterations, talus=0.01, rate=0.5):
     return moved
 
 
-# ---------------------------------------------------------------- voronoi regions
+# ---- voronoi regions
 def voronoi(seed, w, h, n, relax=0):
     """Label each cell with its nearest of n seeded sites; relax runs Lloyd steps
     (move each site to its region's centroid). Returns (grid of labels, sites, stats)."""
@@ -7421,7 +7508,7 @@ def voronoi_png(path, g, seed, scale=3):
     write_png(path, len(g[0]) * scale, len(g) * scale, img, rgb=True)
 
 
-# ---------------------------------------------------------------- A* path cost
+# ---- A* path cost
 def astar(g, start, goal, costs=None):
     """A* over a character grid, 4-connected. costs maps a glyph to its entry cost
     (default 1; WALL and glyphs mapped to None block). Returns (cost, path) or (None, [])."""
@@ -7650,7 +7737,7 @@ def patrol(seed, g, points=3, leash=8, keep=3):
     return routes, stats
 
 
-# ---------------------------------------------------------------- rivers and roads on a heightmap
+# ---- rivers and roads on a heightmap
 ROAD_GLYPHS = {"~": b"\x2a\x4a\x7a", "w": b"\x3c\x78\xc8", "=": b"\xc8\x8c\x3c", "H": b"\xf0\xf0\xf0",
                "T": b"\xe0\x28\x28"}
 N8 = ((1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0),
@@ -7853,7 +7940,7 @@ def roads_png(path, maps, cols, scale=4, gap=2):
     write_png(path, W, H, img, rgb=True)
 
 
-# ---------------------------------------------------------------- texture synthesis
+# ---- texture synthesis
 TEXSYNTH_EXEMPLARS = {
     "bricks": ["##########", "#...#....#", "##########", "...#....#.", "##########",
                "#...#....#", "##########", "...#....#."],
@@ -8081,7 +8168,7 @@ def texsynth_emit(out, rgb, path):
             f.write(b"P6\n%d %d\n255\n" % (W, H) + bytes(v for r in out for c in r for v in c))
 
 
-# ---------------------------------------------------------------- verse: meter and rhyme constrained poems
+# ---- verse: meter and rhyme constrained poems
 # Lexicon rows "word stress rhyme pos". stress: per syllable 1 stressed, 0 unstressed, x a content
 # monosyllable that may take either. rhyme: key of the last stressed vowel onward ("-" cannot end a rhymed line).
 # pos letters: d determiner, a adjective, n noun, t transitive verb, i intransitive verb, p preposition, v adverb, c conjunction.
@@ -8347,7 +8434,7 @@ def verse_text(v):
 
 
 
-# ---------------------------------------------------------------- nonogram
+# ---- nonogram
 
 def nono_clue(line):
     """Run lengths of 1s in a 0/1 line; [] for an empty line."""
@@ -8568,7 +8655,7 @@ def nonogram_range(n, w, h, fill, smooth, sym, tries, edits):
             "sweeps_p50": p50(sw), "sweeps_max": max(sw) if sw else None, "fill_p50": p50(fl)}
 
 
-# ---------------------------------------------------------------- kakuro
+# ---- kakuro
 
 def search_count(start, propagate, branch, cap=2, nodes=20000):
     """Shared propagate-and-branch solution counter (nonogram and kakuro). `propagate(state)` returns a
@@ -8948,7 +9035,7 @@ def kakuro_range(n, w, h, white, sym, tries, edits, min_white=0.35):
 
 
 
-# ---------------------------------------------------------------- slitherlink
+# ---- slitherlink
 
 def slither_geom(w, h):
     """Edges of a w x h cell grid: horizontal (x, y) for y 0..h, then vertical. Returns (n edges, cell -> 4 edge
@@ -9221,7 +9308,7 @@ def slitherlink_range(n, w, h, fill, tries):
             "grades": grades, "nodes_p50": p50(nd), "nodes_max": max(nd) if nd else None}
 
 
-# ---------------------------------------------------------------- hashi (bridges)
+# ---- hashi (bridges)
 
 def hashi_edges(isl):
     """Visible island pairs: each island to the nearest island right of it and below it. Returns (edges as index
@@ -10362,7 +10449,7 @@ def constellation_ascii(sky, cols=72, rows=24):
 
 
 
-# ---------------------------------------------------------------- ship / vehicle deck plan
+# ---- ship / vehicle deck plan
 # Top-down deck plan, bow to the right: a mirror-symmetric hull from a half-width profile, a spine corridor on the
 # centre line, rooms packed along both sides of it with one door each onto the spine, engine room at the stern and
 # bridge at the bow. `--wreck` shears the hull, holes it, scatters debris and jams doors, then checks which rooms a
@@ -10688,7 +10775,7 @@ def ship_range(n, kind=None, wreck=False):
             "reachable_p50": med(lambda r: r["reachable"]), "reachable_min": min(r["reachable"] for r in rows)}
 
 
-# ---------------------------------------------------------------- card / deck generator
+# ---- card / deck generator
 # Vanilla test: a card of mana cost c is worth budget(c) = 2c + 1 points (a 3-mana 3/4). Stats cost 1 point each,
 # keywords and spell effects have fixed point prices. Rarity buys a small premium, so power creep stays bounded.
 CD_KEYWORDS = {"taunt": 1.0, "charge": 2.0, "lifesteal": 1.5, "shield": 1.5, "poison": 2.5, "stealth": 1.0, "ranged": 1.5}
@@ -10927,7 +11014,7 @@ def deck_stats(deck, sims=2000, seed=0, turns=6):
     return out
 
 
-# ---------------------------------------------------------------- cocktail recipe grammar
+# ---- cocktail recipe grammar
 # Ingredient: role, ABV %, sugar g/100 ml, acid %, flavour tags. Numbers after Arnold, Liquid Intelligence (2014).
 CK_INGREDIENTS = {
     "gin": ("base", 41, 0, 0, "herbal floral"), "rye whiskey": ("base", 50, 0, 0, "spicy"),
@@ -11156,7 +11243,7 @@ def cocktail_text(rec):
     return lines
 
 
-# ---------------------------------------------------------------- crossword fill
+# ---- crossword fill
 # Bundled word list: tier 2 = everyday words, tier 1 = valid but weaker fill. 3 to 5 letters.
 CW_WORDS_2 = """
 ace act add age ago aid aim air all and ant any ape arc are arm art ash ask ate awe axe bad bag ban bar bat bay bed bee beg bet bid big bin bit bow box boy bud bug bun bus but buy cab can cap car cat cow cry cub cup cut dad dam day den dew did die dig dim dip dog dot dry due dug dye ear eat egg ego elf elk elm end era eve eye fan far fat fed fee few fig fin fir fit fix fly foe fog for fox fry fun fur gap gas gel gem get gin god got gum gun gut guy gym had ham has hat hay hen her hid him hip his hit hog hop hot how hub hue hug hum hut ice icy ill ink inn ion its ivy jam jar jaw jet job jog joy jug key kid kin kit lab lad lap law lay led leg let lid lie lip lit log lot low mad man map mat may men met mid mix mob mom mop mud mug nap net new nil nod nor not now nut oak oar oat odd off oft oil old one opt orb ore our out owe owl own pad pal pan par pat paw pay pea pen pet pie pig pin pit ply pod pop pot pro pub pun pup put rag ram ran rap rat raw ray red rib rid rim rip rob rod rot row rub rug rum run rut sad sag sap sat saw say sea see set sew she shy sin sip sir sit six ski sky sly sob sod son sow soy spa spy sub sum sun tab tag tan tap tar tea ten the tie tin tip toe ton too top tow toy try tub tug two urn use van vat vet via vow wag war was wax way web wed wet who why wig win wit woe won wow yak yam yap yes yet you zip zoo
@@ -12440,7 +12527,7 @@ def main(argv=None):
             if not isinstance(d, dict) or not isinstance(d.get("nodes"), dict) or "start" not in d:
                 p.error("dialogue --check: need a JSON object with start and nodes")
             try:
-                st = dialogue_stats(d)
+                st = dialogue_stats(d, loops_ok=True)
             except (KeyError, TypeError, AttributeError) as e:
                 p.error("dialogue --check: malformed node or choice (%s: %s)" % (type(e).__name__, e))
             print(json.dumps(st))
@@ -12789,8 +12876,13 @@ def main(argv=None):
             print(json.dumps(grammar_lint(gr, a.origin)))
         else:
             rng = Rng(a.seed, "grammar")
-            for _ in range(a.n):
-                print(expand(gr, a.origin, rng))
+            try:
+                for _ in range(a.n):
+                    print(expand(gr, a.origin, rng))
+            except KeyError as e:
+                p.error("grammar: no symbol %s (--lint names them all)" % e)
+            except (ValueError, IndexError) as e:
+                p.error("grammar: %s" % (e if "over 120" in str(e) else "a # or [ is never closed"))
     elif a.cmd == "loot":
         table = read_json(a.file, p, "loot table")
         try:

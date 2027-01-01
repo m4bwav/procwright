@@ -1,5 +1,5 @@
 # Harvest id infinigen-scatter (https://arxiv.org/abs/2306.09310): scatter layer test, 2026-12-19.
-import hashlib, json, math, os, subprocess, sys, tempfile, unittest
+import contextlib, hashlib, io, json, math, os, shutil, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SK = os.path.join(HERE, "..", "skills", "procwright")
 sys.path.insert(0, os.path.join(SK, "scripts"))
@@ -761,6 +761,25 @@ class TestGrids(unittest.TestCase):
         dead = {"start": "a", "nodes": {"a": {"choices": [{"text": "x", "end": "done"}]},
                                        "b": {"choices": [{"text": "y", "end": "done", "set": ["k"]}]}}}
         self.assertTrue(any("flag k never set" in b for b in pcg.dialogue_stats(dead)["rule_breaks"]))
+        # a graph by hand may loop, as long as every state still reaches an ending
+        st = pcg.dialogue_stats(loop, loops_ok=True)
+        self.assertEqual((st["rule_breaks"], st["loops"], st["paths"], st["endings"]), ([], ["a"], None, ["done"]))
+        trap = {"start": "a", "nodes": {"a": {"choices": [{"goto": "a"}, {"goto": "b"}, {"goto": "k", "set": ["key"]}, {"end": "out"}]},
+                                       "k": {"choices": [{"goto": "b"}]},
+                                       "b": {"choices": [{"goto": "b"}, {"end": "free", "if": ["key"]}]}}}
+        st = pcg.dialogue_stats(trap, loops_ok=True)  # b is a trap only for who comes without the key
+        self.assertEqual(st["rule_breaks"], ["a choice 1 leads to b with flags -: no ending can be reached from there"])
+        self.assertEqual(st["loops"], ["a", "b"])
+        trap["nodes"]["a"]["choices"][3] = {"goto": "a"}
+        del trap["nodes"]["b"]["choices"][1]
+        self.assertIn("no ending can be reached from the start", pcg.dialogue_stats(trap, loops_ok=True)["rule_breaks"])
+        for g, code in ((loop, 0), (trap, 1)):
+            with tempfile.TemporaryDirectory() as tmp:
+                f = os.path.join(tmp, "g.json")
+                with open(f, "w", encoding="utf-8") as h:
+                    json.dump(g, h)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(pcg.main(["dialogue", "--check", f]), code)
         for t in (1, 4, 7):
             r = pcg.dialogue_range(20, topics=t)
             self.assertEqual(r["rule_breaks"], 0)
@@ -979,6 +998,53 @@ class TestOthers(unittest.TestCase):
     def test_grammar_lint(self):
         self.assertEqual(pcg.grammar_lint({"origin": "#a# #b#", "a": "x", "z": "y"}, "origin"),
                          {"undefined": ["b"], "unreachable": ["z"]})
+        self.assertEqual(pcg.grammar_lint({"origin": ["#hero.ed#", "[hero:#name#]#hero#"], "name": "x", "q": "#never"}, "origin"),
+                         {"undefined": [], "unreachable": ["q"], "used_before_saved": ["hero"], "ignored_modifiers": ["ed"], "never_closed": ["q"]})
+
+    def test_inkwalk(self):
+        node, walk = shutil.which("node"), os.path.join(SK, "scripts", "inkwalk.mjs")
+        if not node:
+            self.skipTest("no node")
+        with tempfile.TemporaryDirectory() as tmp:
+            r = subprocess.run([node, walk, "a.ink", "b.json"], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual((r.returncode, "npm i inkjs" in r.stderr), (2, True))
+            where = os.environ.get("INKJS_DIR")  # a folder in which `npm i inkjs` was run
+            if not where:
+                self.skipTest("INKJS_DIR is not set")
+            ink, out = os.path.join(tmp, "a.ink"), os.path.join(tmp, "a.json")
+            with open(os.path.join(tmp, "far.ink"), "w", encoding="utf-8") as h:
+                h.write("== far\n* [fall] You fall.\n* [round] -> round\n* [end] -> END\n== round\n-> round2\n== round2\n-> round\n")
+            with open(ink, "w", encoding="utf-8") as h:
+                h.write("INCLUDE far.ink\n-> hub\n== hub\n+ [push] It wobbles. -> hub\n* [look] You look. -> hub\n+ [cellar] -> cellar\n"
+                        "+ [out] -> far\n== cellar\n+ [feel] -> cellar\n")
+            subprocess.run([node, walk, ink, out], cwd=where, check=True, capture_output=True)
+            with open(out, encoding="utf-8") as h:
+                st = pcg.dialogue_stats(json.load(h), loops_ok=True)
+            said = "\n".join(st["rule_breaks"])
+            self.assertEqual((st["endings"], st["loops"]), (["end"], ["hub#0", "hub#1"]))
+            for part in ("leads to cellar#", "> the text runs out", "> text without end"):
+                self.assertIn(part, said)
+
+    def test_grammar_saves(self):
+        def lines(g, n=60):
+            return {pcg.expand(g, "origin", pcg.Rng(s, "grammar")) for s in range(n)}
+        name = {"name": ["Ana", "Bo", "Cy"]}
+        same = {n + " left. " + n + " came back." for n in name["name"]}
+        story = {"story": "#hero# left. #hero# came back."}
+        self.assertEqual(lines(dict(name, origin="#[hero:#name#]story#", **story)), same)  # for one tag
+        self.assertEqual(lines(dict(name, origin="[hero:#name#]#story#", **story)), same)  # for the rest of the line
+        self.assertEqual(lines(dict(name, origin="#[#setup#]story#", setup="[hero:#name#]", **story)), same)
+        self.assertEqual(lines(dict(name, origin="[#setup#]#story#", setup="[hero:#name#]", **story)), same)
+        self.assertEqual(lines({"origin": "[a-b:x][c:1,2]#a-b##c# #[a-b:y]a-b# #a-b#[a-b:POP] #a-b#", "a-b": "old"}), {"x1 y x old", "x2 y x old"})
+        self.assertEqual(lines({"origin": r"\#fff \[a:b\] [c] [#d#] \n #[x:\#1]x#", "d": "e"}), {"#fff [a:b] [c] [e] \\n #1"})
+        with contextlib.redirect_stderr(io.StringIO()) as err, tempfile.TemporaryDirectory() as tmp:
+            f = os.path.join(tmp, "g.json")
+            for text, said in (('{"origin": "#hero#"}', "no symbol 'hero'"), ('{"origin": "a #b"}', "never closed")):
+                with open(f, "w", encoding="utf-8") as h:
+                    h.write(text)
+                with self.assertRaises(SystemExit):
+                    pcg.main(["grammar", f])
+                self.assertIn(said, err.getvalue())
 
     def test_markov_excludes_training(self):
         words = open(os.path.join(SK, "examples", "names.txt")).read().split()
