@@ -72,3 +72,13 @@ Testing (is a generator right, and varied):
 - Sources: the book; US Census 2020 tracts; New York PLUTO (https://data.cityofnewyork.us/d/64uk-42ks), Chicago building footprints (https://data.cityofchicago.org/d/syp8-uezg), San Francisco building footprints (https://data.sfgov.org/d/ynuv-fyni), Boston roofprints (https://gis.bostonplans.org/hosting/rest/services/Boston_Building_Roofprints/FeatureServer)
 - Magnitude: moderate
 - Applied: `streets --floors`, C-20261229-floors
+
+### R-20270101-1 · 2027-01-01 · Daniel Cox, *Dynamic Story Scripting with the ink Scripting Language* (Packt, 2021), ch. 2, 4, 5, 12
+- Summary: Loops are ordinary in written dialogue; the fault is a loop without a way out (ch. 2). A random pick that later text refers to has to be stored first (ch. 4, 12). The book says nothing on testing a story, and one of its own examples repeats a single choice for ever (ch. 3).
+- Tested: 198 public ink stories walked to the last state. 20 hold a loop, 13 of those always leave a way to an ending. 17 have a state without one, among them 10 where the text runs out in mid-story. 100 public Tracery grammars: 39 save picks.
+- Limits: stories with more than 3,000 states (about a quarter of those that compile) were left out; visits count as yes or no; one seed for chance.
+- Not taken over: a page for ludowright on pools of pieces with conditions. Two language models found the two planted faults no more often with it than without.
+- Track: subject
+- Sources: the book; ink stories and Tracery grammars on GitHub; https://github.com/y-lohse/inkjs; https://github.com/galaxykate/tracery
+- Magnitude: moderate
+- Applied: C-20270101-saves, C-20270101-traps, C-20270101-inkwalk
