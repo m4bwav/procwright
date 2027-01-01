@@ -4476,7 +4476,7 @@ def grammar_lint(grammar, origin):
                 broken.add(k)
             saved.update(mem)
         mods |= refs[k].mods
-    undefined = sorted({r for rs in refs.values() for r in rs if r not in grammar and r not in saved})
+    undefined = sorted({r for rs in [[origin], *refs.values()] for r in rs if r not in grammar and r not in saved})
     seen, stack = set(), [origin]
     while stack:
         s = stack.pop()
@@ -12872,15 +12872,21 @@ def main(argv=None):
             print(s)
     elif a.cmd == "grammar":
         gr = read_json(a.file, p, "grammar")
+        if not isinstance(gr, dict):
+            p.error("grammar: need a JSON object of symbols")
+        odd = [k for k, v in gr.items() if not isinstance(v, str)
+               and not (isinstance(v, list) and v and all(isinstance(x, str) for x in v))]
+        for k in odd:
+            del gr[k]
         if a.lint:
-            print(json.dumps(grammar_lint(gr, a.origin)))
+            print(json.dumps(dict(grammar_lint(gr, a.origin), **({"not_a_list_of_texts": odd} if odd else {}))))
         else:
             rng = Rng(a.seed, "grammar")
             try:
                 for _ in range(a.n):
                     print(expand(gr, a.origin, rng))
             except KeyError as e:
-                p.error("grammar: no symbol %s (--lint names them all)" % e)
+                p.error("grammar: no symbol %s%s (--lint names them all)" % (e, " with a list of texts" * (e.args[0] in odd)))
             except (ValueError, IndexError) as e:
                 p.error("grammar: %s" % (e if "over 120" in str(e) else "a # or [ is never closed"))
     elif a.cmd == "loot":

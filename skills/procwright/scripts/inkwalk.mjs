@@ -83,5 +83,5 @@ for (let i = 0; i < todo.length; i++) {
   nodes[id].choices.forEach((c, j) => { from = id; story.state.LoadJson(was); story.ChooseChoiceIndex(j); Object.assign(c, arrive()); });
 }
 if (first.end) node('start', '', [{text: '', end: 'end'}]);
-fs.writeFileSync(out, JSON.stringify({start: first.goto || 'start', nodes}, null, 1));
+try { fs.writeFileSync(out, JSON.stringify({start: first.goto || 'start', nodes}, null, 1)); } catch { stop('cannot write ' + out); }
 console.log(`${ids.size} states, ${Object.values(nodes).reduce((n, x) => n + x.choices.length, 0)} choices -> ${out}`);

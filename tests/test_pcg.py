@@ -1039,12 +1039,22 @@ class TestOthers(unittest.TestCase):
         self.assertEqual(lines({"origin": r"\#fff \[a:b\] [c] [#d#] \n #[x:\#1]x#", "d": "e"}), {"#fff [a:b] [c] [e] \\n #1"})
         with contextlib.redirect_stderr(io.StringIO()) as err, tempfile.TemporaryDirectory() as tmp:
             f = os.path.join(tmp, "g.json")
-            for text, said in (('{"origin": "#hero#"}', "no symbol 'hero'"), ('{"origin": "a #b"}', "never closed")):
+            for text, said in (('{"origin": "#hero#"}', "no symbol 'hero'"), ('{"origin": "a #b"}', "never closed"),
+                               ('[1]', "JSON object"), ('{"origin": null}', "list of texts"), ('{"origin": []}', "list of texts"),
+                               ('{"origin": ["#n#"], "n": [1, 2]}', "'n' with a list")):
                 with open(f, "w", encoding="utf-8") as h:
                     h.write(text)
                 with self.assertRaises(SystemExit):
                     pcg.main(["grammar", f])
                 self.assertIn(said, err.getvalue())
+            with open(f, "w", encoding="utf-8") as h:
+                h.write('{"start": "#a#", "a": "x", "notes": 3}')
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                pcg.main(["grammar", f, "--lint"])
+                pcg.main(["grammar", f, "--origin", "start", "-n", "1"])
+        lint, line = out.getvalue().splitlines()
+        self.assertEqual(json.loads(lint), {"undefined": ["origin"], "unreachable": ["a", "start"], "not_a_list_of_texts": ["notes"]})
+        self.assertEqual(line, "x")
 
     def test_markov_excludes_training(self):
         words = open(os.path.join(SK, "examples", "names.txt")).read().split()
