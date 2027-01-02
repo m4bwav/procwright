@@ -507,6 +507,15 @@ def show(r):
         print("not in the dictionary, stress guessed: " + ", ".join(r["unknown"][:20]))
 
 
+def read_file(name):
+    """The text of a file: UTF-8, else the Windows code page old text files are in."""
+    raw = Path(name).read_bytes()
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -557,7 +566,7 @@ def main(argv=None):
             feet = [int(x) for x in a.feet.split(",")]
         if a.rhyme and (a.form or not re.fullmatch(r"\s*(?:(?:[A-Z]\d|[a-z])\s*)+\*?", a.rhyme)):
             raise ValueError("--rhyme wants a scheme such as 'abab cdcd' and no --form beside it")
-        text = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8-sig", errors="replace")
+        text = sys.stdin.read() if a.file == "-" else read_file(a.file)
         res = check(words, text, a.meter, feet, a.form, a.rhyme)
     except (ValueError, OSError) as e:
         print("scansion: %s" % e, file=sys.stderr)

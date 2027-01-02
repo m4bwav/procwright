@@ -1,0 +1,1 @@
+A language model wrote a villanelle and some limericks for our tavern bard. I want to know line by line whether they really scan, whether the rhymes are true rhymes and whether the refrains come back where they should, not just its word for it. How do I check that?

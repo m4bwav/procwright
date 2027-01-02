@@ -68,6 +68,20 @@ class TestScan(unittest.TestCase):
     def test_weak_ending(self):
         self.assertEqual(scan("And our poor cat is only there in winter")["notes"], ["weak ending"])
 
+    def test_weak_ending_is_cheap(self):
+        line = "And still the silence of the sea and season"
+        self.assertLessEqual(scan(line)["cost"], 0.5)
+        self.assertFalse(scan(line)["off"])
+
+    def test_syllables_run_together_or_spelled_out(self):
+        w = sc.Words(DICT)
+        w.d["heaven"] = ["HH EH1 V AH0 N".split()]
+        self.assertEqual(dict(w.say("heaven")), {(2, 0): 0, (2,): 0.4})
+        self.assertLess(dict(W.say("banishèd"))[(2, 0, 0)], dict(W.say("banished"))[(2, 0, 0)])
+
+    def test_quotes_are_no_part_of_a_word(self):
+        self.assertEqual([x for x, _ in sc.tokens("'Good day,' he said, 'tis I")], ["good", "day", "he", "said", "'tis", "i"])
+
     def test_main_stress_between_the_beats_is_off(self):
         s = scan("The cat decay and winter say the day")
         self.assertFalse(s["off"])
@@ -107,11 +121,27 @@ class TestRhyme(unittest.TestCase):
             self.assertEqual(self.kind(a, b), want, (a, b))
             self.assertEqual(self.kind(b, a), want, (b, a))
 
+    def test_near_sounds_and_one_letter(self):
+        w = sc.Words(DICT)
+        w.d.update(roses=["R OW1 Z IH0 Z".split()], moses=["M OW1 Z AH0 Z".split()], sew=["S OW1".split()], few=["F Y UW1".split()], do=["D UW1".split()], go=["G OW1".split()])
+        self.assertEqual([sc.rhyme(w, *p)[0] for p in (("roses", "moses"), ("sew", "few"), ("do", "go"))], ["perfect", "eye", "none"])
+
     def test_an_unstressed_last_syllable_alone_is_no_rhyme(self):
         self.assertNotIn(self.kind("nation", "ocean")[0], sc.GOOD)
 
 
 class TestForm(unittest.TestCase):
+    def test_rondeau_and_kyrielle_bring_lines_back(self):
+        def faults(lines, form):
+            return sc.check_form(W, lines, [sc.tokens(x) for x in lines], form)[0]
+        poem = ["Away, away, the winter day", "We stray and say", "in silence, sea", "and then to thee", "the summer play", "The bleak decay", "of moonlight, free", "there is a day",
+                "Away, away", "the gray, the day", "we play", "we stray", "the sea", "the free", "Away, away"]
+        plan = sc.FORMS["rondeau"][0]
+        self.assertEqual([x for x in faults(poem, plan) if "opening" in x], [])
+        poem[8] = "The ocean mist"
+        self.assertEqual([x for x in faults(poem, plan) if "opening" in x], ["line 9 should be the opening words of line 1"])
+        self.assertEqual(sc.expand("kyrielle", 12)[1], [(7, 3), (11, 3)])
+
     def test_villanelle_holds(self):
         r = sc.check(W, VILLANELLE, form="villanelle")
         self.assertEqual((r["ok"], r["problems"], r["notes"]), (True, [], []))
@@ -166,6 +196,13 @@ class TestCli(unittest.TestCase):
                 os.environ.pop("PROCWRIGHT_CACHE") if old is None else os.environ.update(PROCWRIGHT_CACHE=old)
         self.assertEqual(code, 2)
         self.assertIn("dict --fetch", err)
+
+    def test_old_code_page(self):
+        with tempfile.TemporaryDirectory() as d:
+            for enc in ("utf-8", "utf-8-sig", "cp1252"):
+                f = sc.Path(d) / enc
+                f.write_bytes("Shall I compare th\u00e9e to a summer\u2019s day?\r\n".encode(enc))
+                self.assertEqual(sc.read_file(f).strip(), "Shall I compare th\u00e9e to a summer\u2019s day?")
 
     def test_json_and_own_scheme(self):
         code, out, _ = run("--rhyme", "aabba", "--json", text=LIMERICK)
