@@ -167,6 +167,17 @@ python breed.py sheet club.png crossbow.png --hold bl --count 10 --png kids.png
 python breed.py gen icon:sword:3 icon:gem:2 --seed 4 --out child.png
 ```
 
+## scansion.py: does this poem scan?
+
+`skills/procwright/scripts/scansion.py` (standard library) checks English verse from anywhere, yours, a generator's or a language model's: it finds the meter or tests the one you meant, names each line that is off and why, and holds a poem against 23 forms (sonnet, villanelle, sestina, limerick, triolet and more) with their rhymes and refrains. Exit code 1 when something is off, so a generator can loop on it.
+
+```
+python scansion.py dict --fetch
+python scansion.py check poem.txt --meter iambic --feet 5
+python scansion.py check poem.txt --form villanelle
+python scansion.py rhyme love prove
+```
+
 ## ambience.py: seamless weather loops
 
 `skills/procwright/scripts/ambience.py` (standard library; ffmpeg for `--mp4`) makes seeded ambience loops that repeat without a click: rain, wind, thunder, crickets, storm and night. Slow modulations have whole cycles per loop, noise beds are cross-faded into their own head, and events wrap; every run checks its seam. `--mp4` shows the waveform with a playhead and lights the part that sounds (gust, thunder, chirp).

@@ -1,0 +1,150 @@
+# 149 rows of the CMU Pronouncing Dictionary, Copyright (C) 1993-2015 Carnegie Mellon University, BSD licence; only the words of tests/test_scansion.py
+a AH0
+a EY1
+again AH0 G EH1 N
+again AH0 G EY1 N
+all AO1 L
+an AE1 N
+an AH0 N
+and AE1 N D
+and AH0 N D
+are AA1 R
+are ER0
+arms AA1 R M Z
+around ER0 AW1 N
+around ER0 AW1 N D
+as AE1 Z
+as EH1 Z
+at AE1 T
+away AH0 W EY1
+banished B AE1 N IH0 SH T
+bleak B L IY1 K
+blow B L OW1
+broken B R OW1 K AH0 N
+but B AH1 T
+cat K AE1 T
+city S IH1 T IY0
+compare K AH0 M P EH1 R
+day D EY1
+decay D IH0 K EY1
+dove D AH1 V
+dove D OW1 V
+dream D R IY1 M
+eternity IH0 T ER1 N AH0 T IY0
+eternity IY0 T ER1 N AH0 T IY0
+exactly IH0 G Z AE1 K T L IY0
+fancy F AE1 N S IY0
+for F AO1 R
+for F ER0
+for F R ER0
+free F R IY1
+frog F R AA1 G
+gone G AO1 N
+good G IH0 D
+good G UH1 D
+gray G R EY1
+green G R IY1 N
+he HH IY1
+hill HH IH1 L
+house HH AW1 S
+i AY1
+ill IH1 L
+in IH0 N
+in IH1 N
+into IH0 N T AH0
+into IH0 N T UW1
+into IH1 N T UW0
+is IH0 Z
+is IH1 Z
+it IH0 T
+it IH1 T
+jumps JH AH1 M P S
+kent K EH1 N T
+knew N UW1
+knew N Y UW1
+knight N AY1 T
+knows N OW1 Z
+living L IH1 V IH0 NG
+love L AH1 V
+machine M AH0 SH IY1 N
+mean M IY1 N
+meant M EH1 N T
+mellow M EH1 L OW0
+mists M IH1 S T S
+moonlight M UW1 N L AY2 T
+more M AO1 R
+nation N EY1 SH AH0 N
+nobody N OW1 B AA2 D IY2
+nobody N OW1 B AH0 D IY0
+nor N AO1 R
+nose N OW1 Z
+nothing N AH1 TH IH0 NG
+ocean OW1 SH AH0 N
+of AH1 V
+old OW1 L D
+on AA1 N
+on AO1 N
+one W AH1 N
+or AO1 R
+or ER0
+planned P L AE1 N D
+play P L EY1
+pond P AA1 N D
+poor P UW1 R
+programmer P R OW1 G R AE2 M ER0
+prove P R UW1 V
+quietly K W AY1 AH0 T L IY0
+rhymed R AY1 M D
+ruin R UW1 AH0 N
+ruin R UW1 IH0 N
+sat S AE1 T
+say S EY1
+scanned S K AE1 N D
+sea S IY1
+season S IY1 Z AH0 N
+shall SH AE1 L
+shrill SH R IH1 L
+shut SH AH1 T
+silence S AY1 L AH0 N S
+silent S AY1 L AH0 N T
+sill S IH1 L
+skill S K IH1 L
+speak S P IY1 K
+splash S P L AE1 SH
+station S T EY1 SH AH0 N
+still S T IH1 L
+stray S T R EY1
+summer S AH1 M ER0
+summer's S AH1 M ER0 Z
+sunken S AH1 NG K AH0 N
+table T EY1 B AH0 L
+the DH AH0
+the DH AH1
+the DH IY0
+them DH AH0 M
+them DH EH1 M
+then DH EH1 N
+there DH EH1 R
+they DH EY1
+through TH R UW1
+to T AH0
+to T IH0
+to T UW1
+verses V ER1 S AH0 Z
+verses V ER1 S IH0 Z
+walls W AO1 L Z
+wasted W EY1 S T IH0 D
+we W IY1
+weld W EH1 L D
+went W EH1 N T
+what HH W AH1 T
+what W AH1 T
+wherever HH W EH0 R EH1 V ER0
+wherever W EH0 R EH1 V ER0
+why HH W AY1
+why W AY1
+wild W AY1 L D
+winds W AY1 N D Z
+winds W IH1 N D Z
+winter W IH1 N T ER0
+wrote R OW1 T

@@ -682,6 +682,15 @@ def render_verse(out):
     text_card(text, out, "pcg.py verse --seed 1 --form limerick, then --form haiku")
 
 
+def render_scansion(out):
+    """scansion.py (not pcg.py), on examples/poem.txt; the dictionary has to be there (scansion.py dict --fetch)."""
+    args = ["check", os.path.join(EX, "poem.txt"), "--meter", "iambic", "--feet", "5", "--rhyme", "abab"]
+    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(PCG), "scansion.py")] + args, capture_output=True)
+    if p.returncode != 1:  # the poem has two faults on purpose
+        raise RuntimeError(p.stderr.decode("utf-8") or "scansion.py found nothing wrong with examples/poem.txt")
+    text_card(p.stdout.decode("utf-8").replace("\r\n", "\n"), out, "scansion.py check poem.txt --meter iambic --feet 5 --rhyme abab", width=120)
+
+
 def render_affix(out):
     items = json.loads(_cliu("affix", os.path.join(EX, "affixes.json"), "--seed", "3", "-n", "12"))["items"]
     rows = ["%-10s %-28s %s" % (it["rarity"], it["name"], ", ".join(
@@ -876,6 +885,7 @@ SVG_RENDERS = {
     "grammar": card("grammar", os.path.join(EX, "tale.json"), "--seed", "1", "-n", "8"),
     "markov": render_markov,
     "verse": render_verse,
+    "scansion": render_scansion,
     "conlang": card("conlang", "--seed", "1", width=110),
     "history": card("history", "--seed", "1"),
     "saga": card("saga", "--seed", "1"),
@@ -1045,7 +1055,7 @@ CATEGORIES = [
     ("Visual", "Items-and-sprites", "Items and sprites", "pixel sprites, animated creatures, item icons, bred sprites and ray guns",
      ["sprite", "critter", "icon", "breed", "raygun"]),
     ("Text", "Text", "Text and tables", "names, languages, verse, dialogue, quests, sagas, cards, loot "
-     "and cocktails", ["grammar", "markov", "verse", "conlang", "history", "saga", "dialogue", "quest",
+     "and cocktails", ["grammar", "markov", "verse", "scansion", "conlang", "history", "saga", "dialogue", "quest",
                        "affix", "loot", "pieces", "cards", "cocktail"]),
 ]
 SPLIT_MARK = "<!-- split by tools/wiki_gallery.py --split; edit the sub-pages -->"
@@ -1147,6 +1157,8 @@ def sidebar_links(wiki, subpages):
 # drawn picture makes (recorded by running it), replaced on every run so it never goes stale.
 ATTACH = os.path.join(HERE, "wiki_attachments.json")
 EXTRA_CMDS = {
+    "scansion": ["python skills/procwright/scripts/scansion.py dict --fetch",
+                 "python skills/procwright/scripts/scansion.py check skills/procwright/examples/poem.txt --meter iambic --feet 5 --rhyme abab"],
     "ambience": ["python skills/procwright/scripts/ambience.py gen --preset rain --seed 1 --mp4 ambience-rain-seed1.mp4",
                  "python skills/procwright/scripts/ambience.py gen --preset storm --seed 1 --mp4 ambience-storm-seed1.mp4",
                  "python skills/procwright/scripts/ambience.py gen --preset night --seed 1 --mp4 ambience-night-seed1.mp4"],

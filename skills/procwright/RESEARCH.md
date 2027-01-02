@@ -73,6 +73,19 @@ Testing (is a generator right, and varied):
 - Magnitude: moderate
 - Applied: `streets --floors`, C-20261229-floors
 
+### R-20270101-2 · 2027-01-01 · Stephen Fry, *The Ode Less Travelled* (Hutchinson, 2005), ch. 1 to 3
+- Summary: A line of English verse is counted in beats, and poets move them by a few known habits: an unstressed syllable too many at the end, a turned first foot, a turned foot after a pause but not in mid-flow, a weak foot as long as a firm one follows (ch. 1). Rhyme comes in kinds, from perfect to eye rhyme (ch. 2). The closed forms are plans of rhyme and refrain that a program can hold a poem against (ch. 3).
+- Tested: as prices in a search over feet, on the poems of a teaching site that people scanned by hand (measured only, nothing copied). 46 poems to set the prices, 41 kept aside. Lines accepted in the poem's own meter, kept-aside half: iambic 523 of 556, anapestic 25 of 28, one trochaic line yes, one dactylic no. Meter found without being told: 38 of 40. Of 237 pairs the editors call rhymes, 9 got no kind at all; of 300 neighbours that do not rhyme, none was called perfect.
+- Prose: cut to ten syllables, 49% of the lines pass, so one line proves little. Mean price a foot: poems median 0.18, highest 0.43; 14-line blocks of prose lowest 0.34, median 0.47.
+- Second check, other poets (Project Gutenberg, meter given): *The Rape of the Lock* 10 of 463 lines off, sonnets of Shakespeare 9 of 560, *Hiawatha* 1 of 402, *Evangeline* (hexameter) 131 of 1,091, lines 1, 2 and 5 of Lear's limericks 50 of 636. Of 100 stanzas each, called prose-like: Rossetti 20, Kipling 36 (dialect, mixed meters), Whitman 74; prose wrapped to lines 170 of 173.
+- Words read as two others: hidden from the dictionary one at a time, 9,642 words went this way, 72% with the right stress; so it is a guess and is named as one.
+- Damaged lines: 14 stretches of ten sound pentameter lines, three of each damaged: 29 of 42 found, 5 of 98 sound ones blamed. A local language model told to count: 30 and 19.
+- Limits: American pronunciation, one reading of words with two; old spellings are respelled or guessed (named in the output); no free verse, no quantity, no song rhythm. Only English.
+- Track: subject
+- Sources: the book; For Better For Verse (University of Virginia), its poems with hand scansion; the CMU Pronouncing Dictionary, https://github.com/cmusphinx/cmudict; *Pride and Prejudice* and *Moby-Dick* at Project Gutenberg for the prose
+- Magnitude: moderate
+- Applied: C-20270101-scansion, C-20270101-verse-kb
+
 ### R-20270101-1 · 2027-01-01 · Daniel Cox, *Dynamic Story Scripting with the ink Scripting Language* (Packt, 2021), ch. 2, 4, 5, 12
 - Summary: Loops are ordinary in written dialogue; the fault is a loop without a way out (ch. 2). A random pick that later text refers to has to be stored first (ch. 4, 12). The book says nothing on testing a story, and one of its own examples repeats a single choice for ever (ch. 3).
 - Tested: 198 public ink stories walked to the last state. 20 hold a loop, 13 of those always leave a way to an ending. 17 have a state without one, among them 10 where the text runs out in mid-story. 100 public Tracery grammars: 39 save picks.
