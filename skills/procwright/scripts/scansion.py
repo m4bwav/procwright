@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.request
 from pathlib import Path
 
@@ -62,6 +63,7 @@ SWAPS = {"iambic": (("10", "turned"), ("001", "three")), "trochaic": (("01", "tu
 FRONT = {"iambic": (("1", 1.0, "first syllable missing"),), "trochaic": (("0", 1.0, "a syllable before the first beat"),), "anapestic": (),
          "dactylic": (("0", 1.2, "a syllable before the first beat"), ("00", 1.4, "two syllables before the first beat"))}
 FEET = {1: "monometer", 2: "dimeter", 3: "trimeter", 4: "tetrameter", 5: "pentameter", 6: "hexameter", 7: "heptameter", 8: "octameter"}
+PROSE = 0.37  # roughness above which the metre found is no steadier than prose cut to length
 FIGHT = 3.0  # a main stress off the beat, or a foot turned round where no pause covers it
 
 
@@ -94,7 +96,7 @@ class Words:
     """Pronunciations. A word nobody knows gets a guessed number of syllables with free stress, and is named."""
 
     def __init__(self, path=None):
-        self.d, self.memo = {}, {}
+        self.d, self.memo, self.two = {}, {}, {}  # two: words read as two others, a guess
         path = Path(path) if path else cache()
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             w, _, ph = line.split("#")[0].split(";;;")[0].partition(" ")
@@ -128,6 +130,7 @@ class Words:
                 return [add + p for p in self.d[w[len(pre):]]]
         for i in range(3, len(w) - 2):  # two words written as one: moonlit, deathbed
             if w[:i] in self.d and w[i:] in self.d and w[i:] not in SMALL:
+                self.two[w] = w[:i] + " + " + w[i:]
                 return [self.d[w[:i]][0] + [s.replace("1", "2") for s in self.d[w[i:]][0]]]
         return []
 
@@ -165,10 +168,9 @@ class Words:
                         out.append((tuple(lv[:n] + lv[n + 1:]), 0.4))
             if w.endswith("ed") and len(ph) > 2 and ph[-1] in ("D", "T") and ph[-2][-1] != "0":  # banished in three syllables
                 out.append((tuple(lv if len(lv) > 1 else [2]) + (0,), -0.1 if accent else 0.5))
-        if not out:
-            n = len(re.findall(r"[aeiouy]+", re.sub(r"(?<=[^aeiouyl])e$|(?<=[^aeiouytd])ed$", "", w))) or 1
-            out = [((None,) * k, 0.3 * abs(n - k)) for k in {n, n + 1, max(1, n - 1)}]
-            out.sort(key=lambda x: x[1])
+        if not out or w in self.two:  # moonlit is right as moon + lit, Persephone is not perse + phone: leave both readings open
+            n, more = len(re.findall(r"[aeiouy]+", re.sub(r"(?<=[^aeiouyl])e$|(?<=[^aeiouytd])ed$", "", w))) or 1, 0.6 if out else 0
+            out += sorted((((None,) * k, more + 0.3 * abs(n - k)) for k in {n, n + 1, max(1, n - 1)}), key=lambda x: x[1])
         best = {}
         for lv, c in out:
             best[lv] = min(c, best.get(lv, 9))
@@ -177,7 +179,9 @@ class Words:
 
 def tokens(line):
     """[(word, a pause follows)]"""
-    line = line.replace("&", " and ").replace("’", "'").replace("‘", "'").lower()
+    line = line.replace("&", " and ").replace("’", "'").replace("‘", "'").lower().replace("æ", "ae").replace("œ", "oe")
+    line = "".join(c if c in "èé" else unicodedata.normalize("NFD", c)[0] for c in unicodedata.normalize("NFC", line))  # Zoë, naïve
+    line = re.sub(r"\bth'\s*(?=[a-z])", "", line)  # th' affrighted skies: no syllable of its own
     out = []
     for m in re.finditer(r"('?[a-zèé]+(?:['-][a-zèé]+)*'?)([^a-z']*)", line):
         w = m[1]
@@ -213,8 +217,9 @@ def foots(metre, k, feet, pause):
         yield "1", 0.1 if metre == "trochaic" else 0.3, None
 
 
-def scan(words, toks, metre, feet):
-    """The cheapest way to say a line in so many feet: {"cost", "marks", "notes", "off"}, or None when it has another length."""
+def scan(words, toks, metre, feet, double=1.2):
+    """The cheapest way to say a line in so many feet: {"cost", "marks", "notes", "off"}, or None when it has another length.
+    double: the price of two syllables after the last beat."""
     weak = 0.2 if metre in ("iambic", "anapestic") else 1.2
     # a cell: (what is left of this foot, feet begun, syllables after the last beat) -> (cost, marks, notes)
     cells = {("", 0, 0): (0.0, "", ())}
@@ -234,7 +239,7 @@ def scan(words, toks, metre, feet):
                         elif kk < feet:
                             more += [(p, kk + 1, tt, cc + pc, mm, nn + ((note,) if note else ())) for p, pc, note in foots(metre, kk, feet, pause and n == 0)]
                         elif tt < 2:
-                            more.append(("0", kk, tt + 1, cc + (1.2 if tt else weak), mm, nn + ("two syllables after the last beat" if tt else "weak ending",)))
+                            more.append(("0", kk, tt + 1, cc + (double if tt else weak), mm, nn + ("two syllables after the last beat" if tt else "weak ending",)))
                     todo = []
                     for r, kk, tt, cc, mm, nn in more:
                         x = weight(level, r[0] == "1")
@@ -423,7 +428,7 @@ def check_form(words, lines, toks, form):
             (kind, n), k = min(((rhyme(words, ends[i], ends[k]), k) for k in idx[:j]), key=lambda x: KINDS.index(x[0][0]))
             pairs.append((i + 1, k + 1, kind, n))
             text = "line %d '%s' with line %d '%s': " % (i + 1, ends[i], k + 1, ends[k])
-            missing = [w for w in (ends[i], ends[k]) if not words.raw(w)]
+            missing = [w for w in (ends[i], ends[k]) if not words.raw(w) or w in words.two]
             if missing and kind == "none":
                 notes.append(text + "cannot say, '%s' is not in the dictionary" % missing[0])
             elif kind in ("none", "assonance"):
@@ -468,7 +473,7 @@ def check(words, text, metre=None, feet=None, form=None, scheme=None):
         short = expand(scheme, len(lines))[2] if scheme and "R" in scheme else ()
         for i, t in enumerate(toks):
             f = min(lengths(words, t, metre) or [(0, feet[0])])[1] if i in short else feet[i % len(feet)]
-            s = scan(words, t, metre, f)
+            s = scan(words, t, metre, f, 0.4 if metre == "anapestic" and not found else 1.2)  # a young lady of Portugal: at home in a limerick
             row = {"n": i + 1, "text": lines[i], "syllables": syllables(words, t)[1], "off": not s or s["off"], "marks": s["marks"] if s else "", "notes": s["notes"] if s else [],
                    "cost": min(s["cost"] if s else 4, 4) / f}
             if row["off"]:
@@ -482,9 +487,13 @@ def check(words, text, metre=None, feet=None, form=None, scheme=None):
             res["lines"].append(row)
     if res["metre"]:
         res["rough"] = round(sum(r.pop("cost") for r in res["lines"]) / len(lines), 2)
+        if res["rough"] > PROSE:  # the same with every line at its own length: a stanza of 5,3,5,2 feet is no prose
+            own = [min((c / f for c, f in lengths(words, t, metre)), default=4) for t in toks]
+            res["rough_any_length"] = round(sum(own) / len(own), 2)
     res["off"] = sum(r["off"] for r in res["lines"])
     res["problems"], res["notes"], res["rhymes"] = check_form(words, lines, toks, scheme) if scheme else ([], [], [])
     res["unknown"] = sorted({p for t in toks for w, _ in t for p in ([w] if words.raw(accentless(w)) else accentless(w).split("-")) if p and not words.raw(p)})
+    res["unknown"] += ["%s (read as %s)" % x for x in sorted(words.two.items()) if any(x[0] in w.split("-") for t in toks for w, _ in t)]
     res["ok"] = not res["off"] and not res["problems"]
     return res
 
@@ -494,7 +503,8 @@ def show(r):
         f = r["metre"]["feet"]
         print("%s %s%s: %d of %d lines off" % (r["metre"]["name"], FEET[f[0]] if len(f) == 1 else "/".join(map(str, f)) + " feet",
                                               " (found, not given)" if r["metre"]["found"] else "", r["off"], len(r["lines"])))
-        print("roughness %.2f a foot (half of the poems scanned by hand are under 0.2, prose cut to length is over 0.37)%s" % (r["rough"], ": no steadier than prose" if r["rough"] > 0.37 else ""))
+        print("roughness %.2f a foot (half of the poems scanned by hand are under 0.2, prose cut to length is over 0.37)%s" % (r["rough"], "" if r["rough"] <= PROSE else
+              ": the lines keep the metre but not one length, so name the lengths with --meter and --feet, such as 5,3,5,2" if r["rough_any_length"] < 0.3 else ": no steadier than prose (dialect and mixed metres end up here too)"))
     for x in r["lines"]:
         mark, head = "!" if x["off"] else " ", "%d syllables" % x["syllables"] if "want" in x or not x["marks"] else x["marks"]
         notes = ["the form wants %s" % x["want"]] if "want" in x and x["off"] else x.get("notes", [])
@@ -564,7 +574,7 @@ def main(argv=None):
             if not a.meter:
                 raise ValueError("--feet wants --meter too")
             feet = [int(x) for x in a.feet.split(",")]
-        if a.rhyme and (a.form or not re.fullmatch(r"\s*(?:(?:[A-Z]\d|[a-z])\s*)+\*?", a.rhyme)):
+        if a.rhyme is not None and (a.form or not re.fullmatch(r"\s*(?:(?:[A-Z]\d|[a-z])\s*)+\*?", a.rhyme)):
             raise ValueError("--rhyme wants a scheme such as 'abab cdcd' and no --form beside it")
         text = sys.stdin.read() if a.file == "-" else read_file(a.file)
         res = check(words, text, a.meter, feet, a.form, a.rhyme)

@@ -211,5 +211,56 @@ class TestCli(unittest.TestCase):
         self.assertLess(r["rough"], 0.37)
 
 
+class SecondCheck(unittest.TestCase):
+    """What other poets showed before the merge."""
+
+    def words(self, **more):
+        w = sc.Words(DICT)
+        w.d.update({k: [v.split()] for k, v in more.items()})
+        return w
+
+    def test_th_has_no_syllable(self):
+        self.assertEqual([w for w, _ in sc.tokens("rend th' affrighted skies, th'impending woe")], ["rend", "affrighted", "skies", "impending", "woe"])
+        self.assertEqual([w for w, _ in sc.tokens("with the thing")], ["with", "the", "thing"])
+
+    def test_foreign_letters_do_not_cut_a_word(self):
+        self.assertEqual([w for w, _ in sc.tokens("Simætha, Zoë, naïve façade and the banishèd")], ["simaetha", "zoe", "naive", "facade", "and", "the", "banishèd"])
+
+    def test_word_read_as_two_is_a_guess(self):
+        w = self.words(perse="P ER1 S", phone="F OW1 N", sea="S IY1")
+        self.assertIn(4, [len(lv) for lv, _ in w.say("persephone")])
+        r = sc.check(w, "persephone\nsea", "iambic", [2], scheme="aa")
+        self.assertEqual(r["unknown"], ["persephone (read as perse + phone)"])
+        self.assertEqual(r["problems"], [])
+        self.assertIn("cannot say", r["notes"][0])
+
+    def test_dactylic_ending_when_the_metre_is_given(self):
+        w = self.words(lady="L EY1 D IY0", portugal="P AO1 R CH AH0 G AH0 L", young="Y AH1 NG")
+        line = "a lady, a lady of Portugal"
+        self.assertEqual(sc.check(w, line, "anapestic", [3])["off"], 0)
+        self.assertLess(sc.scan(w, sc.tokens(line), "anapestic", 3, 0.4)["cost"], sc.scan(w, sc.tokens(line), "anapestic", 3)["cost"])
+
+    def test_changing_lengths_are_not_called_prose(self):
+        w = self.words(hill="HH IH1 L")
+        long, short = "the hill " * 6, "the hill " * 2
+        r = sc.check(w, "\n".join([long, short, short, long, short, long]))
+        self.assertGreater(r["rough"], sc.PROSE)
+        self.assertLess(r["rough_any_length"], 0.3)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            sc.show(r)
+        self.assertIn("name the lengths", out.getvalue())
+        self.assertNotIn("prose (", out.getvalue())
+        self.assertNotIn("rough_any_length", sc.check(w, "\n".join([long] * 4)))
+
+    def test_empty_scheme_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "p.txt")
+            with open(p, "w") as f:
+                f.write("the day")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(sc.main(["check", p, "--rhyme", "", "--dict", DICT]), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
